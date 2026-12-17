@@ -1,0 +1,23 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 900 600">
+  <rect width="900" height="600" fill="#ffffff"/>
+  <!-- Bottom crimson stripe -->
+  <rect x="0" y="500" width="900" height="100" fill="#b71234"/>
+  <!-- Top-left crimson star -->
+  <polygon points="145,58 164,116 225,116 175,152 194,210 145,174 96,210 115,152 65,116 126,116" fill="#b71234"/>
+  <!-- Green grass mound -->
+  <path d="M225,382 C310,335 595,335 675,382 C610,398 290,398 225,382 Z" fill="#38761d"/>
+  <!-- California Grizzly Bear walking left -->
+  <g fill="#6b4423" stroke="#3f2410" stroke-width="3" stroke-linejoin="round">
+    <!-- Far legs -->
+    <path d="M352,326 L338,374 L358,376 L372,328 Z" fill="#523218"/>
+    <path d="M510,322 L528,372 L548,370 L530,320 Z" fill="#523218"/>
+    <!-- Body & Shoulder Hump -->
+    <path d="M312,248 C335,204 388,184 446,192 C505,198 564,224 584,268 C594,292 586,324 568,332 L548,374 L518,374 L514,324 C478,334 422,334 384,322 L376,374 L346,374 L352,318 C326,308 308,292 302,272 L274,274 L268,256 L296,244 C298,224 312,216 324,222 Z"/>
+    <!-- Bear snout & ear highlight -->
+    <circle cx="315" cy="222" r="9" fill="#523218"/>
+    <circle cx="298" cy="248" r="4" fill="#1e293b"/>
+    <ellipse cx="273" cy="259" rx="5" ry="4" fill="#1e293b"/>
+  </g>
+  <!-- CALIFORNIA REPUBLIC wordmark -->
+  <text x="450" y="468" text-anchor="middle" font-family="Georgia, 'Times New Roman', serif" font-weight="900" font-size="54" fill="#523218" letter-spacing="3">CALIFORNIA REPUBLIC</text>
+</svg>

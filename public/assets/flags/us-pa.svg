@@ -1,0 +1,32 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 900 600">
+  <rect width="900" height="600" fill="#002b7f"/>
+  <!-- Cornstalk & Olive branches -->
+  <path d="M350,440 Q450,470 550,440" stroke="#4d7c0f" stroke-width="10" fill="none" stroke-linecap="round"/>
+  <!-- Left & Right Black Stallion Supporters -->
+  <g fill="#111827" stroke="#facc15" stroke-width="2">
+    <path d="M320,428 L314,350 L292,280 L306,225 L332,196 L354,215 L344,248 L368,284 L366,385 L348,430 Z"/>
+    <path d="M580,428 L586,350 L608,280 L594,225 L568,196 L546,215 L556,248 L532,284 L534,385 L552,430 Z"/>
+  </g>
+  <!-- White harnesses -->
+  <path d="M312,272 L364,296 M588,272 L536,296" stroke="#f8fafc" stroke-width="6"/>
+  <!-- Eagle Crest -->
+  <path d="M388,136 C410,96 436,112 450,118 C464,112 490,96 512,136 L478,156 L422,156 Z" fill="#5c3a21" stroke="#facc15" stroke-width="2"/>
+  <circle cx="450" cy="118" r="14" fill="#ffffff"/>
+  <polygon points="450,114 464,120 450,126" fill="#f59e0b"/>
+  <!-- Coat of Arms Shield -->
+  <path d="M366,174 L534,174 L534,322 C534,380 484,412 450,428 C416,412 366,380 366,322 Z" fill="#facc15" stroke="#ca8a04" stroke-width="6"/>
+  <rect x="378" y="186" width="144" height="72" fill="#38bdf8"/>
+  <path d="M420,248 L480,248 L470,224 L430,224 Z" fill="#78350f"/>
+  <path d="M446,224 L446,192 L468,214 L446,218" fill="#ffffff"/>
+  <rect x="378" y="258" width="144" height="58" fill="#facc15"/>
+  <path d="M412,286 L488,286 L474,300 L426,300 Z" fill="#dc2626"/>
+  <path d="M378,316 L522,316 C522,368 480,400 450,415 C420,400 378,368 378,316 Z" fill="#15803d"/>
+  <g fill="#facc15">
+    <ellipse cx="416" cy="354" rx="12" ry="20"/>
+    <ellipse cx="450" cy="364" rx="12" ry="20"/>
+    <ellipse cx="484" cy="354" rx="12" ry="20"/>
+  </g>
+  <!-- Red Motto Ribbon -->
+  <path d="M275,468 Q450,440 625,468 L612,508 Q450,482 288,508 Z" fill="#dc2626" stroke="#facc15" stroke-width="3"/>
+  <text x="450" y="492" text-anchor="middle" font-family="Arial Black, sans-serif" font-weight="900" font-size="18" fill="#ffffff" letter-spacing="1">VIRTUE, LIBERTY AND INDEPENDENCE</text>
+</svg>

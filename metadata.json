@@ -1,0 +1,6 @@
+{
+  "name": "Monolith Studio — 3D Comparison Video Template",
+  "description": "Universal 3D pillar comparison video generator with customizable themes, camera paths, AI topic generation, and browser-native MP4 export.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

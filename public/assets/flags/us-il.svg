@@ -1,0 +1,30 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 900 600">
+  <rect width="900" height="600" fill="#ffffff"/>
+  <!-- Rising Sunburst over Lake -->
+  <path d="M260,360 A190,115 0 0,1 640,360 Z" fill="#fde047" opacity="0.65"/>
+  <circle cx="450" cy="354" r="46" fill="#f59e0b"/>
+  <rect x="250" y="362" width="400" height="32" fill="#38bdf8" opacity="0.7"/>
+  <!-- Eagle Spread Wings -->
+  <path d="M205,180 C285,126 375,165 415,212 L485,212 C525,165 615,126 695,180 C642,240 572,268 505,270 L395,270 C328,268 258,240 205,180 Z" fill="#5c3a21"/>
+  <!-- White Eagle Head -->
+  <circle cx="452" cy="158" r="24" fill="#f8fafc" stroke="#cbd5e1" stroke-width="2"/>
+  <polygon points="470,152 496,160 470,168" fill="#f59e0b"/>
+  <!-- Red Ribbon in Beak -->
+  <path d="M250,110 Q380,82 486,158 Q560,110 660,132 L652,166 Q560,146 486,188 Q380,118 258,144 Z" fill="#dc2626"/>
+  <text x="372" y="128" text-anchor="middle" font-family="Arial, sans-serif" font-weight="800" font-size="13" fill="#ffffff" transform="rotate(-4 372 128)">STATE SOVEREIGNTY</text>
+  <text x="568" y="148" text-anchor="middle" font-family="Arial, sans-serif" font-weight="800" font-size="13" fill="#ffffff" transform="rotate(-8 568 148)">NATIONAL UNION</text>
+  <!-- Shield on Boulder -->
+  <path d="M394,250 L506,250 L506,330 C506,368 470,392 450,404 C430,392 394,368 394,330 Z" fill="#ffffff" stroke="#1e293b" stroke-width="4"/>
+  <rect x="396" y="252" width="108" height="38" fill="#1d4ed8"/>
+  <g fill="#dc2626">
+    <rect x="404" y="290" width="14" height="90"/>
+    <rect x="430" y="290" width="14" height="104"/>
+    <rect x="456" y="290" width="14" height="104"/>
+    <rect x="482" y="290" width="14" height="90"/>
+  </g>
+  <!-- Boulder + Olive branch -->
+  <path d="M270,425 C310,368 590,368 630,425 Z" fill="#78716c"/>
+  <text x="450" y="410" text-anchor="middle" font-family="Arial Black, sans-serif" font-weight="900" font-size="22" fill="#f8fafc">1818 • 1868</text>
+  <!-- Bold ILLINOIS wordmark -->
+  <text x="450" y="518" text-anchor="middle" font-family="Arial Black, sans-serif" font-weight="900" font-size="76" fill="#0f172a" letter-spacing="6">ILLINOIS</text>
+</svg>

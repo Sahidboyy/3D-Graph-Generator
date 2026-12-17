@@ -1,0 +1,15 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 900 600">
+  <rect x="300" y="0" width="600" height="300" fill="#bf0a30"/>
+  <rect x="300" y="300" width="600" height="300" fill="#ffffff"/>
+  <rect x="0" y="0" width="300" height="600" fill="#002868"/>
+  <!-- Top & bottom gold scrolls -->
+  <path d="M35,112 Q150,52 265,112 L255,152 Q150,98 45,152 Z" fill="#f5c518" stroke="#854d0e" stroke-width="3"/>
+  <path d="M35,488 Q150,548 265,488 L255,448 Q150,502 45,448 Z" fill="#f5c518" stroke="#854d0e" stroke-width="3"/>
+  <!-- Centered White Star -->
+  <polygon points="150,236 165,282 214,282 174,310 189,356 150,328 111,356 126,310 86,282 135,282" fill="#ffffff"/>
+  <!-- Golden N and C -->
+  <text x="58" y="325" text-anchor="middle" font-family="Georgia, serif" font-weight="900" font-size="68" fill="#f5c518">N</text>
+  <text x="242" y="325" text-anchor="middle" font-family="Georgia, serif" font-weight="900" font-size="68" fill="#f5c518">C</text>
+  <text x="150" y="122" text-anchor="middle" font-family="Arial, sans-serif" font-weight="800" font-size="18" fill="#0f172a">MAY 20, 1775</text>
+  <text x="150" y="492" text-anchor="middle" font-family="Arial, sans-serif" font-weight="800" font-size="18" fill="#0f172a">APRIL 12, 1776</text>
+</svg>

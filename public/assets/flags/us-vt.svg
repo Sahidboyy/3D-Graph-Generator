@@ -1,0 +1,61 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 900 600">
+  <rect width="900" height="600" fill="#002868"/>
+  <!-- Pine branches wreath -->
+  <g fill="none" stroke="#1b5e20" stroke-width="10" stroke-linecap="round">
+    <path d="M360,440 C295,380 285,245 340,175"/>
+    <path d="M540,440 C605,380 615,245 560,175"/>
+  </g>
+  <g fill="#2e7d32">
+    <ellipse cx="322" cy="360" rx="22" ry="9" transform="rotate(-35 322 360)"/>
+    <ellipse cx="308" cy="300" rx="24" ry="9" transform="rotate(-15 308 300)"/>
+    <ellipse cx="316" cy="240" rx="22" ry="9" transform="rotate(15 316 240)"/>
+    <ellipse cx="578" cy="360" rx="22" ry="9" transform="rotate(35 578 360)"/>
+    <ellipse cx="592" cy="300" rx="24" ry="9" transform="rotate(15 592 300)"/>
+    <ellipse cx="584" cy="240" rx="22" ry="9" transform="rotate(-15 584 240)"/>
+  </g>
+  <!-- Stag head crest -->
+  <path d="M415,135 C395,100 375,85 360,60 M415,135 C405,105 405,80 412,62 M485,135 C505,100 525,85 540,60 M485,135 C495,105 495,80 488,62" stroke="#d4af37" stroke-width="7" fill="none" stroke-linecap="round"/>
+  <path d="M430,152 L434,116 L450,104 L466,116 L470,152 Z" fill="#8d5524"/>
+  <!-- Torse -->
+  <rect x="398" y="148" width="104" height="16" rx="8" fill="#eab308"/>
+  <rect x="418" y="148" width="22" height="16" fill="#0f172a"/>
+  <rect x="460" y="148" width="22" height="16" fill="#0f172a"/>
+  <!-- Heraldic shield -->
+  <path d="M352,164 L548,164 L548,324 C548,388 490,425 450,444 C410,425 352,388 352,324 Z" fill="#facc15" stroke="#ca8a04" stroke-width="8"/>
+  <clipPath id="vt-shield">
+    <path d="M362,174 L538,174 L538,322 C538,378 485,412 450,430 C415,412 362,378 362,322 Z"/>
+  </clipPath>
+  <g clip-path="url(#vt-shield)">
+    <!-- Sky & clouds -->
+    <rect x="352" y="164" width="196" height="150" fill="#7dd3fc"/>
+    <ellipse cx="400" cy="204" rx="45" ry="16" fill="#f8fafc" opacity="0.85"/>
+    <ellipse cx="500" cy="212" rx="40" ry="14" fill="#f8fafc" opacity="0.85"/>
+    <!-- Green Mountains -->
+    <path d="M352,290 L398,228 L442,265 L495,222 L548,278 L548,340 L352,340 Z" fill="#166534"/>
+    <!-- Rolling meadow -->
+    <rect x="352" y="294" width="196" height="150" fill="#4d7c0f"/>
+    <!-- Central Pine Tree -->
+    <rect x="444" y="260" width="12" height="82" fill="#5c3a21"/>
+    <polygon points="450,185 415,245 485,245" fill="#14532d"/>
+    <polygon points="450,210 406,275 494,275" fill="#15803d"/>
+    <polygon points="450,238 398,308 502,308" fill="#166534"/>
+    <!-- 3 golden wheat sheaves -->
+    <g fill="#eab308" stroke="#a16207" stroke-width="2">
+      <ellipse cx="394" cy="368" rx="14" ry="26"/>
+      <ellipse cx="428" cy="378" rx="14" ry="26"/>
+      <ellipse cx="504" cy="368" rx="14" ry="26"/>
+    </g>
+    <!-- Red cow -->
+    <rect x="448" y="346" width="44" height="22" rx="6" fill="#b91c1c"/>
+    <rect x="486" y="340" width="14" height="14" rx="4" fill="#b91c1c"/>
+    <rect x="452" y="366" width="5" height="14" fill="#991b1b"/>
+    <rect x="462" y="366" width="5" height="14" fill="#991b1b"/>
+    <rect x="478" y="366" width="5" height="14" fill="#991b1b"/>
+    <rect x="485" y="366" width="5" height="14" fill="#991b1b"/>
+  </g>
+  <!-- Red scroll -->
+  <path d="M322,456 Q450,432 578,456 L568,494 Q450,472 332,494 Z" fill="#dc2626" stroke="#facc15" stroke-width="3"/>
+  <text x="450" y="481" text-anchor="middle" font-family="Arial Black, sans-serif" font-weight="900" font-size="28" fill="#ffffff" letter-spacing="3">VERMONT</text>
+  <path d="M352,504 Q450,486 548,504 L540,528 Q450,512 360,528 Z" fill="#f8fafc" stroke="#ca8a04" stroke-width="2"/>
+  <text x="450" y="519" text-anchor="middle" font-family="Arial, sans-serif" font-weight="800" font-size="14" fill="#0f172a" letter-spacing="1">FREEDOM AND UNITY</text>
+</svg>

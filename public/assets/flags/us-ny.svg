@@ -1,0 +1,35 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 900 600">
+  <rect width="900" height="600" fill="#002868"/>
+  <!-- Eagle & Globe Crest -->
+  <circle cx="450" cy="148" r="24" fill="#1d4ed8" stroke="#facc15" stroke-width="3"/>
+  <path d="M402,118 C425,92 442,106 450,114 C458,106 475,92 498,118 L468,128 L432,128 Z" fill="#78350f"/>
+  <!-- Left Supporter: Liberty -->
+  <path d="M312,216 L348,216 L358,412 L302,412 Z" fill="#38bdf8"/>
+  <circle cx="330" cy="196" r="14" fill="#fde68a"/>
+  <line x1="292" y1="154" x2="298" y2="414" stroke="#facc15" stroke-width="5"/>
+  <path d="M282,158 Q292,136 306,158 Z" fill="#dc2626"/>
+  <!-- Right Supporter: Justice -->
+  <path d="M552,216 L588,216 L598,412 L542,412 Z" fill="#eab308"/>
+  <circle cx="570" cy="196" r="14" fill="#fde68a"/>
+  <line x1="608" y1="176" x2="602" y2="414" stroke="#e2e8f0" stroke-width="5"/>
+  <line x1="538" y1="262" x2="578" y2="262" stroke="#facc15" stroke-width="4"/>
+  <!-- Center Heraldic Shield -->
+  <path d="M372,182 L528,182 L528,334 C528,384 480,412 450,428 C420,412 372,384 372,334 Z" fill="#facc15" stroke="#ca8a04" stroke-width="7"/>
+  <clipPath id="ny-shield">
+    <path d="M382,192 L518,192 L518,332 C518,376 476,400 450,416 C424,400 382,376 382,332 Z"/>
+  </clipPath>
+  <g clip-path="url(#ny-shield)">
+    <rect x="372" y="182" width="156" height="140" fill="#7dd3fc"/>
+    <circle cx="450" cy="264" r="36" fill="#facc15"/>
+    <path d="M372,300 L414,244 L450,276 L490,238 L528,300 Z" fill="#15803d"/>
+    <rect x="372" y="298" width="156" height="130" fill="#0284c7"/>
+    <!-- Two Sailing Ships -->
+    <polygon points="410,336 436,336 430,348 416,348" fill="#78350f"/>
+    <polygon points="423,306 423,334 438,334" fill="#ffffff"/>
+    <polygon points="464,344 492,344 486,356 470,356" fill="#78350f"/>
+    <polygon points="478,312 478,342 494,342" fill="#ffffff"/>
+  </g>
+  <!-- White EXCELSIOR ribbon -->
+  <path d="M326,456 Q450,434 574,456 L562,498 Q450,476 338,498 Z" fill="#f8fafc" stroke="#94a3b8" stroke-width="3"/>
+  <text x="450" y="484" text-anchor="middle" font-family="Arial Black, sans-serif" font-weight="900" font-size="30" fill="#0f172a" letter-spacing="3">EXCELSIOR</text>
+</svg>

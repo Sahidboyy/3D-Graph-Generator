@@ -1,0 +1,279 @@
+export type ThemeId =
+  | 'boldTiles'
+  | 'cash'
+  | 'mosaic'
+  | 'marble'
+  | 'trophy'
+  | 'skyscraper'
+  | 'cyber'
+  | 'gold';
+
+export type FloorStyleId =
+  | 'glossyTiles'
+  | 'darkMirror'
+  | 'wetConcrete'
+  | 'checkerboard'
+  | 'sandDunes'
+  | 'water'
+  | 'grassField'
+  | 'cityRooftop'
+  | 'snowIce'
+  | 'studioCyc';
+
+export type PillarStyleId =
+  | 'boldTiles'
+  | 'glassSkyscraper'
+  | 'goldBars'
+  | 'neonWireframe'
+  | 'brick'
+  | 'stoneMonolith'
+  | 'concreteBrutalist'
+  | 'candyBlocks'
+  | 'paperCut'
+  | 'holographic';
+
+export type PillarColorMode = 'perItem' | 'singleAccent' | 'twoToneGradient';
+
+export type SkyModeId =
+  | 'clearBlueDay'
+  | 'softCloudy'
+  | 'goldenHour'
+  | 'overcastGrey'
+  | 'dawnPinkOrange'
+  | 'blueHourDusk'
+  | 'nightStarsMoon'
+  | 'stormyDarkClouds'
+  | 'spacePlanet'
+  | 'snowyWhite'
+  | 'studioGradient'
+  | 'customGradient'
+  | 'customImage';
+
+export type CameraLayout = 'linear' | 'zigzag' | 'arc' | 'serpentine' | 'singleRow';
+export type ScaleCurve =
+  | 'power'
+  | 'linear'
+  | 'log'
+  | 'fixedStep'
+  | 'multiplier'
+  | 'realRatio'
+  | 'manual';
+export type AspectMode = '16:9' | '9:16';
+export type ExportResolution = '720p' | '1080p' | '4k';
+export type ExportFps = 30 | 60;
+export type ExportSegments = 1 | 2 | 3 | 4;
+export type PerformancePreset = 'low' | 'medium' | 'high' | 'final';
+export type PreviewQuality = PerformancePreset;
+export type CameraControlMode = 'auto' | 'manual';
+export type SceneLightingPresetId = 'goldenHour' | 'midday' | 'sunset' | 'overcast';
+
+export interface CameraControlSettings {
+  mode: CameraControlMode;
+  zoom: number;
+  horizontalAngle: number;
+  verticalAngle: number;
+  targetIndex: number; // -2 = follow active pillar, -1 = full overview, 0..N-1 = locked pillar index
+}
+
+export const DEFAULT_CAMERA_CONTROL: CameraControlSettings = {
+  mode: 'auto',
+  zoom: 1.0,
+  horizontalAngle: 0,
+  verticalAngle: 0,
+  targetIndex: -2,
+};
+
+export function getExportDimensions(
+  resolution: ExportResolution,
+  aspectMode: AspectMode
+): { width: number; height: number } {
+  const base =
+    resolution === '4k'
+      ? { w: 3840, h: 2160 }
+      : resolution === '1080p'
+        ? { w: 1920, h: 1080 }
+        : { w: 1280, h: 720 };
+  return aspectMode === '16:9'
+    ? { width: base.w, height: base.h }
+    : { width: base.h, height: base.w };
+}
+
+export interface RankingItem {
+  name: string;
+  country: string;
+  value: number;
+  accentColor: string;
+  callout?: string;
+  subBadge?: string;
+  trophyCount?: number;
+  imageUrl?: string;
+  mediaType?: 'image' | 'video'; // default 'image'
+  videoUrl?: string;
+  videoTrimStart?: number; // seconds
+  videoTrimEnd?: number; // seconds
+  videoFit?: 'cover' | 'contain'; // default 'cover'
+  videoSpeed?: number; // 0.5..2.0, default 1.0
+  videoLoop?: boolean; // default true
+  videoFreezeLastFrame?: boolean; // when loop=false, freeze on last frame
+  videoMuted?: boolean; // default true
+  videoVolume?: number; // 0..100, default 80
+  manualHeightPct?: number; // 1..100 (% of tallest) for 'manual' height mode
+  durationSec?: number; // custom per-pillar duration in seconds
+  hideRank?: boolean; // omit floating #N rank badge for scale reference items
+  scaleBadge?: string; // non-red scale reference tag shown on pillar (e.g. "Smallest state")
+  isMysteryReveal?: boolean; // hide pillar behind "?" until camera reaches it
+  revealHoldSec?: number; // hold seconds on mystery reveal
+}
+
+export interface ScaleIntroConfig {
+  enabled: boolean;
+  smallValue: string;
+  smallLabel: string;
+  smallDimLength: string;
+  smallDimWidth: string;
+  largeValue: string;
+  largeLabel: string;
+  largeDimLength: string;
+  largeDimHeight: string;
+}
+
+export interface SpotlightConfig {
+  name: string;
+  fact: string;
+  meta: string;
+  statLabel: string;
+  statStart: number;
+  statEnd: number;
+  statSuffix: string;
+  imageUrl?: string;
+}
+
+export type CameraStyleId =
+  | 'smoothPan'
+  | 'dramaticReveal'
+  | 'flyOver'
+  | 'orbitFinale'
+  | 'lowHero'
+  | 'dollyZoom'
+  | 'handheldSubtle'
+  | 'staticWide'
+  | 'cinematicCuts'
+  | 'manualKeyframes';
+
+export interface CameraKeyframe {
+  id: string;
+  time: number;
+  pos: [number, number, number];
+  look: [number, number, number];
+  fov?: number;
+  ease?: 'smooth' | 'linear' | 'easeIn' | 'easeOut';
+}
+
+export type FlagStyleId = 'wavingCloth' | 'flatBanner';
+
+export type TitlePositionId = 'topLeft' | 'topCenter' | 'topRight';
+
+export type RankColorModeId = 'autoByRank' | 'singleColor' | 'matchPillar' | 'contrastAware';
+
+export interface VideoTemplateConfig {
+  title: string;
+  watermark: string;
+  theme: ThemeId;
+  floorStyle?: FloorStyleId;
+  pillarStyle?: PillarStyleId;
+  floorReflection?: number; // 0..60 (%)
+  pillarColorMode?: PillarColorMode;
+  pillarAccentColor?: string;
+  pillarSecondaryColor?: string;
+  shadowIntensity?: number; // 0..150 (%), legacy compat
+  bloomIntensity?: number; // 0..150 (%), default 25 (strength ~0.2 on highlights)
+  lightingPreset?: SceneLightingPresetId; // default 'goldenHour'
+  sunAzimuth?: number; // 0..360 deg, default 300
+  sunElevation?: number; // 10..80 deg, default 32
+  sunIntensity?: number; // 0..6, default 3.2
+  lightingWarmth?: number; // -100 (cool) .. +100 (warm), default 45
+  shadowStrength?: number; // 0..1, default 0.65
+  shadowSoftness?: number; // 0..8, default 3.0
+  hazeDensity?: number; // 0..0.03, default 0.008
+  exposure?: number; // 0.6..1.6, default 1.05
+  sunRaysStrength?: number; // 0..0.4, default 0.12
+  skyMode?: SkyModeId;
+  skyBrightness?: number; // 30..180 (%), default 100
+  cloudAmount?: number; // 0..100 (%), default per-mode
+  cloudDrift?: boolean; // default true (deterministic)
+  skyCustomTopColor?: string;
+  skyCustomBottomColor?: string;
+  skyCustomImageUrl?: string;
+  cameraLayout: CameraLayout;
+  panDirection?: 'rightToLeft' | 'leftToRight';
+  cameraStyle?: CameraStyleId;
+  cameraMovementSpeed?: number; // 0.4..2.0, default 1.0
+  cameraEaseAmount?: number; // 0..100, default 65
+  cameraSlowdown?: number; // 0..85 (%), default 65 (slows to ~35% cruising speed at pillars)
+  cameraHoldSec?: number; // 0..3.0, default 0.4
+  cameraTop3HoldSec?: number; // 0..5.0, default 1.5
+  cameraHoldTop1Sec?: number; // 0..6.0, default 2.0
+  cameraHeightOffset?: number; // -8..15 world units, default 0
+  cameraTiltOffset?: number; // -20..25 degrees, default 0
+  cameraFov?: number; // 24..75 degrees
+  cameraDistanceScale?: number; // 0.65..1.80, default 1.0
+  cameraShakeEnabled?: boolean; // default false
+  motionBlurEnabled?: boolean; // default false (export only)
+  cameraKeyframes?: CameraKeyframe[];
+  flagSizeScale?: number; // 0.5..3.0, default 1.0
+  flagStyle?: FlagStyleId; // default 'wavingCloth'
+  titleIntroDuration?: number; // 0..6.0s, default 3.0
+  showPersistentTitlePill?: boolean; // default true
+  titlePosition?: TitlePositionId; // 'topLeft' | 'topCenter' | 'topRight'
+  titleSizeScale?: number; // 0.6..1.6, default 1.0
+  titleTextColor?: string;
+  titleSubtitle?: string;
+  rankColorMode?: RankColorModeId;
+  rankSingleColor?: string;
+  rankCustomColors?: {
+    first?: string;
+    second?: string;
+    third?: string;
+    others?: string;
+  };
+  rankOutlineColor?: string;
+  rankOutlineThickness?: number; // 0..0.20, default 0.08 (~8%)
+  rankSizeScale?: number; // 0.6..1.6, default 1.0
+  rankGlowStrength?: number; // 0..100, default 25
+  scaleCurve: ScaleCurve;
+  powerExponent?: number; // 0.3..1.0, default 0.42
+  fixedStepUnits?: number; // 0.3..3.0, default 1.0
+  multiplierFactor?: number; // 1.1..3.0, default 1.25
+  showRealRatioLabels?: boolean; // default true in 'realRatio' mode
+  maxHeightCapEnabled?: boolean;
+  maxHeightCap?: number; // 8..80 world units, default 26
+  brokenPillarCap?: boolean; // zigzag break mark when capped, default true
+  showNotToScaleTag?: boolean; // default true
+  secondsPerItem: number;
+  introHookDuration?: number; // custom establishing intro hook duration (seconds)
+  outroDuration?: number; // custom closing/outro duration (seconds)
+  closingSourceText?: string; // attribution / source text card displayed in closing
+  dynamicMoneyScaleUnits?: boolean; // <1000 => $X.X BILLION, >=1000 => $X.XX TRILLION
+  unitPrefix: string;
+  unitSuffix: string;
+  ctaPrompt: string;
+  scaleIntro: ScaleIntroConfig;
+  items: RankingItem[];
+  spotlight: SpotlightConfig;
+}
+
+export interface TimelineInfo {
+  introDur: number;
+  scaleDur: number;
+  pillarStart: number;
+  slotDurs: number[];
+  slotStarts: number[];
+  spotlightStart: number;
+  spotlightDur: number;
+  outroStart: number;
+  outroDur: number;
+  totalDuration: number;
+  forceScaleIntro?: boolean;
+}
+
+export type ActPhase = 'intro' | 'scale' | 'pillars' | 'overview' | 'spotlight' | 'outro';

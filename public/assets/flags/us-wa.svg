@@ -1,0 +1,26 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 900 600">
+  <rect width="900" height="600" fill="#00843d"/>
+  <!-- Outer gold & dark green seal border -->
+  <circle cx="450" cy="300" r="196" fill="#064e3b" stroke="#facc15" stroke-width="8"/>
+  <circle cx="450" cy="300" r="184" fill="#facc15" stroke="#0f172a" stroke-width="3"/>
+  <circle cx="450" cy="300" r="142" fill="#2563eb" stroke="#0f172a" stroke-width="4"/>
+  <!-- Circular seal text cues -->
+  <defs>
+    <path id="wa-top-arc" d="M300,300 A158,158 0 1,1 600,300"/>
+    <path id="wa-bot-arc" d="M304,315 A156,156 0 0,0 596,315"/>
+  </defs>
+  <text font-family="Arial Black, sans-serif" font-weight="900" font-size="21" fill="#0f172a" letter-spacing="1.5">
+    <textPath href="#wa-top-arc" startOffset="50%" text-anchor="middle">THE SEAL OF THE STATE OF WASHINGTON</textPath>
+  </text>
+  <text font-family="Arial Black, sans-serif" font-weight="900" font-size="24" fill="#0f172a" letter-spacing="4">
+    <textPath href="#wa-bot-arc" startOffset="50%" text-anchor="middle">1889</textPath>
+  </text>
+  <!-- George Washington portrait bust -->
+  <path d="M396,422 C398,370 416,356 450,356 C484,356 502,370 504,422 Z" fill="#1e293b"/>
+  <path d="M430,356 L450,398 L470,356 Z" fill="#f8fafc"/>
+  <!-- Hair & powdered wig -->
+  <path d="M404,268 C400,225 426,204 454,206 C484,208 498,232 496,266 C495,292 504,312 492,326 C482,318 476,304 475,288 L412,298 C405,288 405,278 404,268 Z" fill="#e2e8f0"/>
+  <!-- Face profile -->
+  <path d="M422,238 C422,218 470,218 474,254 L478,274 L468,280 L470,298 C470,316 458,332 444,332 L434,352 L418,342 L422,296 Z" fill="#fde68a"/>
+  <circle cx="458" cy="260" r="4" fill="#1e293b"/>
+</svg>

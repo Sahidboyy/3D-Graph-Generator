@@ -1,0 +1,30 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 900 600">
+  <rect width="900" height="600" fill="#ffffff"/>
+  <!-- Red diagonal St. Andrew saltire -->
+  <polygon points="0,0 82,0 900,545 900,600 818,600 0,55" fill="#c8102e"/>
+  <polygon points="900,0 818,0 0,545 0,600 82,600 900,55" fill="#c8102e"/>
+  <!-- Central Gold-Rimmed Seal -->
+  <circle cx="450" cy="300" r="146" fill="#facc15" stroke="#854d0e" stroke-width="6"/>
+  <circle cx="450" cy="300" r="114" fill="#ffffff" stroke="#854d0e" stroke-width="4"/>
+  <clipPath id="fl-seal">
+    <circle cx="450" cy="300" r="112"/>
+  </clipPath>
+  <g clip-path="url(#fl-seal)">
+    <rect x="336" y="186" width="228" height="125" fill="#fde047"/>
+    <circle cx="450" cy="285" r="34" fill="#f97316"/>
+    <rect x="336" y="302" width="228" height="114" fill="#0284c7"/>
+    <!-- Hills & Steamboat -->
+    <path d="M336,304 Q410,276 475,304 Z" fill="#15803d"/>
+    <rect x="466" y="294" width="46" height="12" fill="#f8fafc"/>
+    <rect x="478" y="280" width="8" height="16" fill="#1e293b"/>
+    <!-- Sabal Palm -->
+    <rect x="424" y="242" width="8" height="72" fill="#78350f"/>
+    <path d="M428,242 Q395,222 385,248 M428,242 Q405,210 426,214 M428,242 Q458,215 468,246 M428,242 Q448,208 430,214" stroke="#15803d" stroke-width="6" fill="none" stroke-linecap="round"/>
+    <!-- Shore -->
+    <path d="M336,348 Q440,322 564,368 L564,416 L336,416 Z" fill="#65a30d"/>
+    <circle cx="395" cy="326" r="10" fill="#92400e"/>
+    <path d="M380,336 L410,336 L416,382 L374,382 Z" fill="#dc2626"/>
+  </g>
+  <text x="450" y="206" text-anchor="middle" font-family="Arial Black, sans-serif" font-weight="900" font-size="14" fill="#0f172a">GREAT SEAL OF FLORIDA</text>
+  <text x="450" y="434" text-anchor="middle" font-family="Arial Black, sans-serif" font-weight="900" font-size="15" fill="#0f172a">IN GOD WE TRUST</text>
+</svg>
