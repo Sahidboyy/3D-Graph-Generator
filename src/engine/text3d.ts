@@ -368,6 +368,99 @@ const GLYPH_SPECS: Record<string, GlyphSpec> = {
       [0.27, 0.08],
     ],
   },
+  '€': {
+    advance: 0.66,
+    outer: [
+      [0.24, 0.0],
+      [0.58, 0.0],
+      [0.58, 0.18],
+      [0.31, 0.18],
+      [0.25, 0.24],
+      [0.25, 0.33],
+      [0.50, 0.33],
+      [0.50, 0.45],
+      [0.25, 0.45],
+      [0.25, 0.55],
+      [0.50, 0.55],
+      [0.50, 0.67],
+      [0.25, 0.67],
+      [0.25, 0.76],
+      [0.31, 0.82],
+      [0.58, 0.82],
+      [0.58, 1.0],
+      [0.24, 1.0],
+      [0.09, 0.85],
+      [0.09, 0.67],
+      [0.01, 0.67],
+      [0.01, 0.55],
+      [0.09, 0.55],
+      [0.09, 0.45],
+      [0.01, 0.45],
+      [0.01, 0.33],
+      [0.09, 0.33],
+      [0.09, 0.15],
+    ],
+  },
+  '£': {
+    advance: 0.66,
+    outer: [
+      [0.05, 0.0],
+      [0.61, 0.0],
+      [0.61, 0.18],
+      [0.30, 0.18],
+      [0.30, 0.43],
+      [0.49, 0.43],
+      [0.49, 0.58],
+      [0.30, 0.58],
+      [0.30, 0.78],
+      [0.35, 0.83],
+      [0.41, 0.83],
+      [0.45, 0.79],
+      [0.45, 0.69],
+      [0.61, 0.69],
+      [0.61, 0.86],
+      [0.49, 1.0],
+      [0.25, 1.0],
+      [0.14, 0.86],
+      [0.14, 0.58],
+      [0.04, 0.58],
+      [0.04, 0.43],
+      [0.14, 0.43],
+      [0.14, 0.18],
+      [0.05, 0.18],
+    ],
+  },
+  '?': {
+    advance: 0.62,
+    outer: [
+      [0.22, 0.0],
+      [0.40, 0.0],
+      [0.40, 0.18],
+      [0.22, 0.18],
+    ],
+    extras: [
+      {
+        outer: [
+          [0.22, 0.30],
+          [0.39, 0.30],
+          [0.39, 0.46],
+          [0.57, 0.60],
+          [0.57, 0.87],
+          [0.45, 1.0],
+          [0.17, 1.0],
+          [0.05, 0.87],
+          [0.05, 0.69],
+          [0.22, 0.69],
+          [0.22, 0.80],
+          [0.27, 0.83],
+          [0.36, 0.83],
+          [0.40, 0.79],
+          [0.40, 0.66],
+          [0.22, 0.51],
+        ],
+      },
+    ],
+  },
   '%': {
     advance: 0.78,
     outer: [
@@ -1017,14 +1110,16 @@ export interface Text3DCharPlacement {
 export function getGlyphAdvance(ch: string): number {
   const upper = normalizeText3D(ch);
   if (upper === ' ') return 0.3;
-  return GLYPH_SPECS[upper]?.advance ?? 0.58;
+  return GLYPH_SPECS[upper]?.advance ?? 0;
 }
 
 export function layoutText3DChars(
   text: string,
   tracking = 0.055
 ): { chars: Text3DCharPlacement[]; totalWidth: number } {
-  const list = Array.from(normalizeText3D(text));
+  const list = Array.from(normalizeText3D(text)).filter(
+    (ch) => ch === ' ' || Boolean(GLYPH_SPECS[ch])
+  );
   const advances = list.map((ch) => getGlyphAdvance(ch));
   const totalWidth =
     advances.reduce((acc, a) => acc + a, 0) + Math.max(0, list.length - 1) * tracking;
@@ -1125,6 +1220,91 @@ export function createText3DGlyphCache(
       map.clear();
     },
   };
+}
+
+export interface RankTrendLayout {
+  hasTrend: boolean;
+  actualRankScale: number;
+  renderedRankW: number;
+  rankOffsetX: number;
+  triCenterX: number;
+  triWidth: number;
+  triHeight: number;
+}
+
+export const RANK_TREND_TRI_WIDTH = 0.54;
+export const RANK_TREND_TRI_HEIGHT = 0.5;
+export const RANK_TREND_TRI_GAP = 0.16;
+
+export function computeRankTrendLayout(
+  rankText: string,
+  rankH: number,
+  rankMaxW: number,
+  trend?: 'up' | 'down' | 'flat',
+  tracking = 0.055
+): RankTrendLayout {
+  const rankRawW = measureText3DWidth(rankText, tracking);
+  const hasTrend = trend === 'up' || trend === 'down';
+  if (!hasTrend) {
+    const actualRankScale = Math.min(rankH, rankMaxW / Math.max(0.01, rankRawW));
+    return {
+      hasTrend: false,
+      actualRankScale,
+      renderedRankW: rankRawW * actualRankScale,
+      rankOffsetX: 0,
+      triCenterX: 0,
+      triWidth: 0,
+      triHeight: 0,
+    };
+  }
+  const extraRawW = RANK_TREND_TRI_GAP + RANK_TREND_TRI_WIDTH;
+  const totalRawW = rankRawW + extraRawW;
+  const actualRankScale = Math.min(rankH, rankMaxW / Math.max(0.01, totalRawW));
+  const renderedRankW = rankRawW * actualRankScale;
+  const triWidth = RANK_TREND_TRI_WIDTH * actualRankScale;
+  const triHeight = RANK_TREND_TRI_HEIGHT * actualRankScale;
+  return {
+    hasTrend: true,
+    actualRankScale,
+    renderedRankW,
+    rankOffsetX: -extraRawW * 0.5 * actualRankScale,
+    triCenterX: (rankRawW + RANK_TREND_TRI_GAP) * 0.5 * actualRankScale,
+    triWidth,
+    triHeight,
+  };
+}
+
+export function createRankTrendTriangleGeometry(
+  direction: 'up' | 'down',
+  depth = 0.28,
+  bevelThickness = 0.036,
+  bevelSize = 0.028,
+  bevelSegments = 2
+): THREE.ExtrudeGeometry {
+  const hw = RANK_TREND_TRI_WIDTH * 0.5;
+  const hh = RANK_TREND_TRI_HEIGHT * 0.5;
+  const shape = new THREE.Shape();
+  if (direction === 'up') {
+    shape.moveTo(0, hh);
+    shape.lineTo(-hw, -hh);
+    shape.lineTo(hw, -hh);
+  } else {
+    shape.moveTo(-hw, hh);
+    shape.lineTo(hw, hh);
+    shape.lineTo(0, -hh);
+  }
+  shape.closePath();
+
+  const geo = new THREE.ExtrudeGeometry(shape, {
+    depth,
+    bevelEnabled: true,
+    bevelThickness,
+    bevelSize,
+    bevelSegments,
+    curveSegments: 1,
+  });
+  geo.translate(0, 0, -depth * 0.5);
+  return geo;
 }
 
 export interface Text3DLineController {

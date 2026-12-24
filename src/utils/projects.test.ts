@@ -22,7 +22,7 @@ import {
 
 test('createInitialProjects preserves all preset projects including Most Spoken Languages, Top 50 PC Games, and Top 50 Mobile Games', () => {
   const list = createInitialProjects(1_700_000_000_000);
-  assert.equal(list.length, 13);
+  assert.equal(list.length, 17);
   assert.equal(list[0].name, '20 Countries');
   assert.deepEqual(list[0].config, PRESETS.populousCountries);
 
@@ -158,6 +158,207 @@ test('createInitialProjects preserves all preset projects including Most Spoken 
       `Missing club nation flag SVG on disk: ${flagUrl}`
     );
   }
+
+  const countries = list.find((p) => p.id === 'preset-richestCountries2026');
+  if (!countries) throw new Error('Missing preset-richestCountries2026');
+  assert.equal(countries.name, 'Top 50 Richest Countries');
+  assert.equal(countries.config.theme, 'boldTiles');
+  assert.equal(countries.config.dynamicMoneyScaleUnits, true);
+  assert.equal(countries.config.unitPrefix, '$');
+  assert.equal(countries.config.unitSuffix, 'BILLION');
+  const countryItems: RankingItem[] = countries.config.items;
+  assert.equal(countryItems.length, 50);
+  assert.equal(countryItems[0].name, 'Finland');
+  assert.equal(countryItems[49].name, 'United States');
+  assert.equal(countryItems[49].value, 32642.4);
+  for (let i = 0; i < countryItems.length; i++) {
+    const item: RankingItem = countryItems[i];
+    if (i > 0) {
+      assert.ok(
+        item.value > countryItems[i - 1].value,
+        `Expected strictly ascending GDP at index ${i} (${item.name})`
+      );
+      assert.notEqual(
+        item.accentColor,
+        countryItems[i - 1].accentColor,
+        `Expected distinct adjacent tile colors at index ${i} (${item.name})`
+      );
+    }
+    const flagUrl = getFlagAssetUrl(item.country);
+    if (!flagUrl) throw new Error(`Missing flag mapping for ${item.country}`);
+    assert.equal(item.imageUrl, flagUrl, `Expected matching flag URL for ${item.name}`);
+    const diskPath = path.join(process.cwd(), 'public', flagUrl);
+    assert.ok(fs.existsSync(diskPath), `Missing country flag SVG on disk: ${diskPath}`);
+    assert.ok(fs.statSync(diskPath).size > 150, `Country flag SVG too small: ${diskPath}`);
+    assert.notEqual(item.country.toLowerCase(), 'israel');
+    assert.notEqual(item.name.toLowerCase(), 'israel');
+  }
+  assert.equal(getFlagAssetUrl('Israel'), '/assets/flags/ps.svg');
+  assert.equal(getFlagAssetUrl('Palestine'), '/assets/flags/ps.svg');
+  assert.equal(getFlagAssetUrl('Georgia (Country)'), '/assets/flags/ge.svg');
+  assert.equal(getFlagAssetUrl('Georgia'), '/assets/flags/us-ga.svg');
+  assert.equal(getFlagAssetUrl('England'), '/assets/flags/gb-eng.svg');
+  assert.equal(getFlagAssetUrl('Cameroon'), '/assets/flags/cm.svg');
+
+  for (const proj of list) {
+    for (const it of proj.config.items) {
+      assert.notEqual(it.country.trim().toLowerCase(), 'israel', `Found Israel country in ${proj.id}`);
+      assert.notEqual(it.name.trim().toLowerCase(), 'israel', `Found Israel name in ${proj.id}`);
+      assert.notEqual(it.imageUrl, '/assets/flags/il.svg', `Found il.svg in ${proj.id}`);
+    }
+  }
+
+  const mvPlayers = list.find((p) => p.id === 'preset-mostValuableFootballers2026');
+  if (!mvPlayers) throw new Error('Missing preset-mostValuableFootballers2026');
+  assert.equal(mvPlayers.name, 'Most Valuable Footballers (2026)');
+  assert.equal(mvPlayers.config.theme, 'boldTiles');
+  assert.equal(mvPlayers.config.unitPrefix, '€');
+  assert.equal(mvPlayers.config.unitSuffix, 'MILLION');
+  const mvItems: RankingItem[] = mvPlayers.config.items;
+  assert.equal(mvItems.length, 30);
+  assert.equal(mvItems[0].name, 'Alexander Isak');
+  assert.equal(mvItems[0].value, 100);
+  assert.equal(mvItems[29].name, 'Lamine Yamal');
+  assert.equal(mvItems[29].value, 250);
+  for (let i = 0; i < mvItems.length; i++) {
+    const it: RankingItem = mvItems[i];
+    if (i > 0) {
+      assert.ok(
+        it.value >= mvItems[i - 1].value,
+        `Expected non-decreasing market value at index ${i} (${it.name})`
+      );
+      assert.notEqual(
+        it.accentColor,
+        mvItems[i - 1].accentColor,
+        `Expected distinct adjacent colors at index ${i} (${it.name})`
+      );
+    }
+    const imgUrl = it.imageUrl ?? '';
+    assert.ok(imgUrl.startsWith('/assets/footballers/'), `Expected footballer photo URL for ${it.name}`);
+    const photoPath = path.join(process.cwd(), 'public', imgUrl);
+    assert.ok(fs.existsSync(photoPath), `Missing footballer photo on disk: ${photoPath}`);
+    assert.ok(fs.statSync(photoPath).size > 5000, `Footballer photo too small: ${photoPath}`);
+    const flagUrl = getFlagAssetUrl(it.country);
+    if (!flagUrl) throw new Error(`Missing flag mapping for ${it.country}`);
+    assert.ok(
+      fs.existsSync(path.join(process.cwd(), 'public', flagUrl)),
+      `Missing national flag SVG on disk for ${it.country}: ${flagUrl}`
+    );
+    assert.ok(!it.subBadge?.includes('▲'), `Unexpected ▲ in subBadge for ${it.name}`);
+    assert.ok(!it.subBadge?.includes('▼'), `Unexpected ▼ in subBadge for ${it.name}`);
+  }
+  const upNames = mvItems.filter((it) => it.rankTrend === 'up').map((it) => it.name);
+  const downNames = mvItems.filter((it) => it.rankTrend === 'down').map((it) => it.name);
+  assert.equal(upNames.length, 8);
+  assert.equal(downNames.length, 4);
+  assert.deepEqual(upNames, [
+    'Alexander Isak',
+    'Florian Wirtz',
+    'Aleksandar Pavlović',
+    'Ayyoub Bouaddi',
+    'Arda Güler',
+    'Michael Olise',
+    'Jude Bellingham',
+    'Lamine Yamal',
+  ]);
+  assert.deepEqual(downNames, [
+    'Bukayo Saka',
+    'Cole Palmer',
+    'Vinicius Junior',
+    'Khvicha Kvaratskhelia',
+  ]);
+  for (const proj of list) {
+    if (proj.id === 'preset-mostValuableFootballers2026') continue;
+    for (const it of proj.config.items) {
+      assert.equal(it.rankTrend, undefined, `Unexpected rankTrend in ${proj.id} (${it.name})`);
+    }
+  }
+
+  const hpPlayers = list.find((p) => p.id === 'preset-highestPaidFootballers2026');
+  if (!hpPlayers) throw new Error('Missing preset-highestPaidFootballers2026');
+  assert.equal(hpPlayers.name, 'Top 30 Highest Paid Footballers');
+  assert.equal(hpPlayers.config.theme, 'boldTiles');
+  assert.equal(hpPlayers.config.unitPrefix, '$');
+  assert.equal(hpPlayers.config.unitSuffix, 'MILLION');
+  const hpItems: RankingItem[] = hpPlayers.config.items;
+  assert.equal(hpItems.length, 30);
+  assert.equal(hpItems[0].name, 'Bukayo Saka');
+  assert.equal(hpItems[0].value, 20);
+  assert.equal(hpItems[0].subBadge, '$384,750 / WEEK');
+  assert.equal(hpItems[29].name, 'Cristiano Ronaldo');
+  assert.equal(hpItems[29].value, 214.6);
+  assert.equal(hpItems[29].subBadge, '$4M / WEEK');
+  assert.equal(hpItems[28].name, 'Karim Benzema');
+  assert.equal(hpItems[28].value, 107.3);
+  for (let i = 0; i < hpItems.length; i++) {
+    const it: RankingItem = hpItems[i];
+    if (i > 0) {
+      assert.ok(
+        it.value >= hpItems[i - 1].value,
+        `Expected non-decreasing salary at index ${i} (${it.name})`
+      );
+      assert.notEqual(
+        it.accentColor,
+        hpItems[i - 1].accentColor,
+        `Expected distinct adjacent colors at index ${i} (${it.name})`
+      );
+    }
+    const imgUrl = it.imageUrl ?? '';
+    assert.ok(imgUrl.startsWith('/assets/footballers/'), `Expected footballer photo URL for ${it.name}`);
+    const photoPath = path.join(process.cwd(), 'public', imgUrl);
+    assert.ok(fs.existsSync(photoPath), `Missing footballer photo on disk: ${photoPath}`);
+    assert.ok(fs.statSync(photoPath).size > 5000, `Footballer photo too small: ${photoPath}`);
+    const flagUrl = getFlagAssetUrl(it.country);
+    if (!flagUrl) throw new Error(`Missing flag mapping for ${it.country}`);
+    assert.ok(
+      fs.existsSync(path.join(process.cwd(), 'public', flagUrl)),
+      `Missing national flag SVG on disk for ${it.country}: ${flagUrl}`
+    );
+    assert.equal(it.rankTrend, undefined, `Unexpected rankTrend on highestPaidFootballers2026 (${it.name})`);
+  }
+
+  const tfPlayers = list.find((p) => p.id === 'preset-topFootballTransfers2026');
+  if (!tfPlayers) throw new Error('Missing preset-topFootballTransfers2026');
+  assert.equal(tfPlayers.name, 'Top 30 Football Transfers');
+  assert.equal(tfPlayers.config.theme, 'boldTiles');
+  assert.equal(tfPlayers.config.unitPrefix, '£');
+  assert.equal(tfPlayers.config.unitSuffix, 'MILLION');
+  const tfItems: RankingItem[] = tfPlayers.config.items;
+  assert.equal(tfItems.length, 30);
+  assert.equal(tfItems[0].name, 'Ibrahim Mbaye');
+  assert.equal(tfItems[0].value, 47.1);
+  assert.equal(tfItems[0].subBadge, 'PSG → ASTON VILLA');
+  assert.equal(tfItems[29].name, 'Enzo Fernández');
+  assert.equal(tfItems[29].value, 124.3);
+  assert.equal(tfItems[29].subBadge, 'CHELSEA → MAN CITY');
+  assert.equal(tfItems[28].name, 'Morgan Rogers');
+  assert.equal(tfItems[28].value, 118.3);
+  for (let i = 0; i < tfItems.length; i++) {
+    const it: RankingItem = tfItems[i];
+    if (i > 0) {
+      assert.ok(
+        it.value >= tfItems[i - 1].value,
+        `Expected non-decreasing transfer fee at index ${i} (${it.name})`
+      );
+      assert.notEqual(
+        it.accentColor,
+        tfItems[i - 1].accentColor,
+        `Expected distinct adjacent colors at index ${i} (${it.name})`
+      );
+    }
+    const imgUrl = it.imageUrl ?? '';
+    assert.ok(imgUrl.startsWith('/assets/footballers/'), `Expected footballer photo URL for ${it.name}`);
+    const photoPath = path.join(process.cwd(), 'public', imgUrl);
+    assert.ok(fs.existsSync(photoPath), `Missing footballer photo on disk: ${photoPath}`);
+    assert.ok(fs.statSync(photoPath).size > 5000, `Footballer photo too small: ${photoPath}`);
+    const flagUrl = getFlagAssetUrl(it.country);
+    if (!flagUrl) throw new Error(`Missing flag mapping for ${it.country}`);
+    assert.ok(
+      fs.existsSync(path.join(process.cwd(), 'public', flagUrl)),
+      `Missing national flag SVG on disk for ${it.country}: ${flagUrl}`
+    );
+    assert.equal(it.rankTrend, undefined, `Unexpected rankTrend on topFootballTransfers2026 (${it.name})`);
+  }
 });
 
 test('project CRUD operations (create blank, duplicate, rename, delete, pin, reorder) preserve state cleanly', () => {
@@ -223,12 +424,16 @@ test('localStorage saveProjectsState and loadProjectsState round-trip changes an
 
   const restored = loadProjectsState(mockStorage);
   assert.equal(restored.activeProjectId, 'preset-youtubers');
-  assert.equal(restored.projects.length, 13);
+  assert.equal(restored.projects.length, 17);
   assert.ok(restored.projects.some((p) => p.id === 'preset-mostSpokenLanguages'));
   assert.ok(restored.projects.some((p) => p.id === 'preset-topPcGames2026'));
   assert.ok(restored.projects.some((p) => p.id === 'preset-topMobileGames2026'));
   assert.ok(restored.projects.some((p) => p.id === 'preset-usStatesGdp2025'));
   assert.ok(restored.projects.some((p) => p.id === 'preset-topFootballClubs2026'));
+  assert.ok(restored.projects.some((p) => p.id === 'preset-richestCountries2026'));
+  assert.ok(restored.projects.some((p) => p.id === 'preset-mostValuableFootballers2026'));
+  assert.ok(restored.projects.some((p) => p.id === 'preset-highestPaidFootballers2026'));
+  assert.ok(restored.projects.some((p) => p.id === 'preset-topFootballTransfers2026'));
   const yt = restored.projects.find((p) => p.id === 'preset-youtubers');
   assert.ok(yt);
   assert.equal(yt.aspectMode, '9:16');
@@ -256,4 +461,42 @@ test('SVG thumbnails and ETA formatter return valid outputs', () => {
   assert.equal(formatTimeRemaining(0.2, 0), 'Calculating...');
   assert.equal(formatTimeRemaining(10, 50), '10s left');
   assert.equal(formatTimeRemaining(30, 25), '1m 30s left');
+});
+
+test('loadProjectsState migrates legacy ▲/▼ subBadge markers into rankTrend for mostValuableFootballers2026 only', () => {
+  const mem = new Map<string, string>();
+  const mockStorage = {
+    getItem: (k: string) => mem.get(k) ?? null,
+    setItem: (k: string, v: string) => {
+      mem.set(k, v);
+    },
+  };
+  const projects = createInitialProjects(1000).map((p) => {
+    if (p.id !== 'preset-mostValuableFootballers2026') return p;
+    return {
+      ...p,
+      config: {
+        ...p.config,
+        items: p.config.items.map((it) => {
+          if (it.name === 'Lamine Yamal') {
+            return { ...it, rankTrend: undefined, subBadge: 'AGE 19 · BARCELONA · ▲' };
+          }
+          if (it.name === 'Khvicha Kvaratskhelia') {
+            return { ...it, rankTrend: undefined, subBadge: 'AGE 25 · PSG · ▼' };
+          }
+          return it;
+        }),
+      },
+    };
+  });
+  saveProjectsState({ projects, activeProjectId: 'preset-mostValuableFootballers2026' }, mockStorage);
+  const loaded = loadProjectsState(mockStorage);
+  const mv = loaded.projects.find((p) => p.id === 'preset-mostValuableFootballers2026');
+  assert.ok(mv);
+  const yamal = mv.config.items.find((it) => it.name === 'Lamine Yamal');
+  const kvara = mv.config.items.find((it) => it.name === 'Khvicha Kvaratskhelia');
+  assert.equal(yamal?.rankTrend, 'up');
+  assert.equal(yamal?.subBadge, 'AGE 19 · BARCELONA');
+  assert.equal(kvara?.rankTrend, 'down');
+  assert.equal(kvara?.subBadge, 'AGE 25 · PSG');
 });

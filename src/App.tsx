@@ -17,11 +17,10 @@ import { VideoViewport } from './components/VideoViewport';
 import { exportVideoToMP4 } from './engine/mp4Exporter';
 import type { CompiledCameraPath } from './engine/cameraModes';
 import {
-  createAdaptiveFrameGuardState,
+  computeNextDynamicResScale,
+  createDynamicResState,
   getDefaultPreviewPreset,
-  getPerformancePresetSpec,
   isMobileEnvironment,
-  recordAdaptiveFrameTiming,
 } from './engine/performance';
 import { validatePillarVideoFile } from './engine/pillarVideo';
 import { createVideoStudioEngine, type VideoStudioEngine } from './engine/scene';
@@ -129,6 +128,7 @@ export default function App() {
   const [isThumbnailMakerOpen, setIsThumbnailMakerOpen] = useState(false);
   const [pendingConfirm, setPendingConfirm] = useState<PendingConfirm>(null);
   const [showCameraPath, setShowCameraPath] = useState(false);
+  const [cameraOnlyPreview, setCameraOnlyPreview] = useState(false);
   const [selectedKeyframeId, setSelectedKeyframeId] = useState<string | null>(null);
   const [compiledPath, setCompiledPath] = useState<CompiledCameraPath | null>(null);
 
@@ -141,6 +141,8 @@ export default function App() {
   musicVolumeRef.current = musicVolume;
   const showCameraPathRef = useRef<boolean>(showCameraPath);
   showCameraPathRef.current = showCameraPath;
+  const cameraOnlyPreviewRef = useRef<boolean>(cameraOnlyPreview);
+  cameraOnlyPreviewRef.current = cameraOnlyPreview;
 
   const renderAtTimeRef = useRef<
     ((t: number, ctrl?: CameraControlSettings) => void) | null
@@ -148,6 +150,8 @@ export default function App() {
   const setCameraControlRef = useRef<((ctrl: CameraControlSettings) => void) | null>(null);
   const setCameraConfigRef = useRef<((next: VideoTemplateConfig) => void) | null>(null);
   const setShowCameraPathRef = useRef<((show: boolean) => void) | null>(null);
+  const setCameraOnlyPreviewRef = useRef<((enabled: boolean) => void) | null>(null);
+  const setDynamicResScaleRef = useRef<((scale: number) => void) | null>(null);
   const getCompiledCameraPathRef = useRef<(() => CompiledCameraPath) | null>(null);
   const setSceneLightingRef = useRef<((next: VideoTemplateConfig) => void) | null>(null);
   const setLightingAndEffectsRef = useRef<
@@ -156,7 +160,8 @@ export default function App() {
   const setPlaybackActiveRef = useRef<((playing: boolean) => void) | null>(null);
   const setAudioMutedRef = useRef<((muted: boolean) => void) | null>(null);
   const createdVideoBlobUrlsRef = useRef<Set<string>>(new Set());
-  const adaptiveGuardRef = useRef(createAdaptiveFrameGuardState(10));
+  const dynamicResRef = useRef(createDynamicResState());
+  const playAnchorRef = useRef({ wallMs: 0, timeSec: 0, speed: 1 });
   const exportAbortRef = useRef<AbortController | null>(null);
   const exportStartMsRef = useRef<number>(0);
   const imageCacheRef = useRef<Map<string, HTMLImageElement>>(new Map());
@@ -180,6 +185,8 @@ export default function App() {
       exposure: _exp,
       sunRaysStrength: _srs,
       cameraStyle: _cs,
+      cameraDirectorEnabled: _cde,
+      cameraDirectorIntensity: _cdi,
       cameraMovementSpeed: _cms,
       cameraEaseAmount: _cea,
       cameraSlowdown: _csd,
@@ -193,6 +200,18 @@ export default function App() {
       cameraShakeEnabled: _cse,
       motionBlurEnabled: _mbe,
       cameraKeyframes: _ckf,
+      pillarEntranceMode: _pem,
+      pillarEntranceApplyTo: _pea,
+      pillarEntranceRankMin: _permin,
+      pillarEntranceRankMax: _permax,
+      pillarEntranceDuration: _ped,
+      pillarEntranceEasing: _pee,
+      pillarEntranceTriggerLeadSec: _pel,
+      pillarEntranceStaggerSec: _pes,
+      pillarEntranceStartHeightPct: _pesh,
+      pillarEntranceSlideDir: _pesd,
+      pillarEntranceShakeEnabled: _pese,
+      pillarEntranceShakeAmount: _pesa,
       ...rest
     } = config;
     return JSON.stringify(rest);
@@ -440,6 +459,8 @@ export default function App() {
     }
   }, [
     config.cameraStyle,
+    config.cameraDirectorEnabled,
+    config.cameraDirectorIntensity,
     config.cameraMovementSpeed,
     config.cameraEaseAmount,
     config.cameraSlowdown,
@@ -453,6 +474,18 @@ export default function App() {
     config.cameraShakeEnabled,
     config.motionBlurEnabled,
     config.cameraKeyframes,
+    config.pillarEntranceMode,
+    config.pillarEntranceApplyTo,
+    config.pillarEntranceRankMin,
+    config.pillarEntranceRankMax,
+    config.pillarEntranceDuration,
+    config.pillarEntranceEasing,
+    config.pillarEntranceTriggerLeadSec,
+    config.pillarEntranceStaggerSec,
+    config.pillarEntranceStartHeightPct,
+    config.pillarEntranceSlideDir,
+    config.pillarEntranceShakeEnabled,
+    config.pillarEntranceShakeAmount,
     timeline.totalDuration,
   ]);
 
@@ -463,6 +496,24 @@ export default function App() {
       renderAtTimeRef.current?.(pbRef.current.time, cameraControlRef.current);
     }
   }, [showCameraPath]);
+
+  // Live toggle lightweight Camera-only colored-box preview mode
+  useEffect(() => {
+    setCameraOnlyPreviewRef.current?.(cameraOnlyPreview);
+  }, [cameraOnlyPreview]);
+
+  // Keep real-elapsed-time anchor in sync when playback speed changes
+  useEffect(() => {
+    if (pbRef.current.playing) {
+      playAnchorRef.current = {
+        wallMs: performance.now(),
+        timeSec: pbRef.current.time,
+        speed,
+      };
+    } else {
+      playAnchorRef.current.speed = speed;
+    }
+  }, [speed]);
 
   // Mount & run 3D engine cleanly
   useEffect(() => {
@@ -483,6 +534,8 @@ export default function App() {
     setCameraControlRef.current = engine.setCameraControl;
     setCameraConfigRef.current = engine.setCameraConfig;
     setShowCameraPathRef.current = engine.setShowCameraPath;
+    setCameraOnlyPreviewRef.current = engine.setCameraOnlyPreview;
+    setDynamicResScaleRef.current = engine.setDynamicResolutionScale;
     getCompiledCameraPathRef.current = engine.getCompiledCameraPath;
     setSceneLightingRef.current = engine.setSceneLighting;
     setLightingAndEffectsRef.current = engine.setLightingAndEffects;
@@ -490,15 +543,21 @@ export default function App() {
     setAudioMutedRef.current = engine.setAudioMuted;
     engine.setCameraControl(cameraControlRef.current);
     engine.setShowCameraPath(showCameraPathRef.current);
+    engine.setCameraOnlyPreview(cameraOnlyPreviewRef.current);
+    engine.setDynamicResolutionScale(dynamicResRef.current.scale);
     engine.setPlaybackActive(pbRef.current.playing);
     engine.setAudioMuted(pbRef.current.isMuted);
     engine.setSceneLighting(engineCfg);
     setCompiledPath(engine.getCompiledCameraPath());
 
     let frameId = 0;
-    let lastNow = performance.now();
     let lastHudSync = 0;
     let disposed = false;
+    playAnchorRef.current = {
+      wallMs: performance.now(),
+      timeSec: pbRef.current.time,
+      speed: pbRef.current.speed,
+    };
 
     const syncHudDom = (t: number) => {
       const curTl = timelineRef.current;
@@ -536,12 +595,17 @@ export default function App() {
       const curTl = timelineRef.current;
       const curCfg = engineConfigRef.current;
       const now = performance.now();
-      const dt = Math.min(0.08, (now - lastNow) / 1000);
-      lastNow = now;
       const pb = pbRef.current;
 
       if (pb.playing) {
-        pb.time += dt * pb.speed;
+        // Real elapsed wall time (no clamped frame-count stepping) so lag never makes the camera lurch
+        const anchor = playAnchorRef.current;
+        if (anchor.speed !== pb.speed || anchor.wallMs === 0) {
+          playAnchorRef.current = { wallMs: now, timeSec: pb.time, speed: pb.speed };
+        } else {
+          const elapsedSec = Math.max(0, (now - anchor.wallMs) / 1000);
+          pb.time = anchor.timeSec + elapsedSec * pb.speed;
+        }
         if (pb.time >= curTl.totalDuration) {
           pb.time = curTl.totalDuration;
           pb.playing = false;
@@ -590,23 +654,17 @@ export default function App() {
         engine.renderAtTime(pb.time, cameraControlRef.current);
         const renderMs = performance.now() - tRenderStart;
 
-        const guardRes = recordAdaptiveFrameTiming(
-          adaptiveGuardRef.current,
-          previewQuality,
-          renderMs,
-          {
-            isPlaying: pb.playing,
-            isExport: false,
-            isSoftwareGl: engine.isSoftwareGl,
-          }
-        );
-        adaptiveGuardRef.current = guardRes.state;
-        if (guardRes.downgradedTo) {
-          const nextPreset = guardRes.downgradedTo;
-          setAdaptiveNotice(
-            `Switched preview to ${getPerformancePresetSpec(nextPreset).label} to keep playback smooth.`
+        // Dynamic resolution scaling down to 0.6x instead of dropping frames or switching quality presets
+        if (!cameraOnlyPreviewRef.current) {
+          const nextRes = computeNextDynamicResScale(
+            dynamicResRef.current,
+            renderMs,
+            engine.isSoftwareGl
           );
-          setPreviewQuality(nextPreset);
+          if (nextRes.scale !== dynamicResRef.current.scale) {
+            engine.setDynamicResolutionScale(nextRes.scale);
+          }
+          dynamicResRef.current = nextRes;
         }
 
         if (engine.isSoftwareGl) {
@@ -643,6 +701,8 @@ export default function App() {
       setCameraControlRef.current = null;
       setCameraConfigRef.current = null;
       setShowCameraPathRef.current = null;
+      setCameraOnlyPreviewRef.current = null;
+      setDynamicResScaleRef.current = null;
       getCompiledCameraPathRef.current = null;
       setSceneLightingRef.current = null;
       setLightingAndEffectsRef.current = null;
@@ -654,7 +714,8 @@ export default function App() {
 
   const handlePreviewQualityChange = useCallback((nextQuality: PreviewQuality) => {
     if (nextQuality === 'final') return;
-    adaptiveGuardRef.current = createAdaptiveFrameGuardState(10);
+    dynamicResRef.current = createDynamicResState();
+    setDynamicResScaleRef.current?.(1.0);
     setAdaptiveNotice(null);
     setPreviewQuality(nextQuality);
   }, []);
@@ -666,6 +727,11 @@ export default function App() {
     }
     const nextPlaying = !pbRef.current.playing;
     pbRef.current.playing = nextPlaying;
+    playAnchorRef.current = {
+      wallMs: performance.now(),
+      timeSec: pbRef.current.time,
+      speed: pbRef.current.speed,
+    };
     setIsPlaying(nextPlaying);
   }, [ensureLiveAudio, timeline.totalDuration]);
 
@@ -673,6 +739,11 @@ export default function App() {
     (norm: number) => {
       const clamped = Math.max(0, Math.min(1, norm));
       pbRef.current.time = clamped * timeline.totalDuration;
+      playAnchorRef.current = {
+        wallMs: performance.now(),
+        timeSec: pbRef.current.time,
+        speed: pbRef.current.speed,
+      };
       if (scrubberRef.current) {
         scrubberRef.current.value = String(clamped);
       }
@@ -690,6 +761,11 @@ export default function App() {
     (timeSec: number) => {
       const clamped = Math.max(0, Math.min(timeline.totalDuration, timeSec));
       pbRef.current.time = clamped;
+      playAnchorRef.current = {
+        wallMs: performance.now(),
+        timeSec: clamped,
+        speed: pbRef.current.speed,
+      };
       if (scrubberRef.current) {
         scrubberRef.current.value = String(clamped / Math.max(0.1, timeline.totalDuration));
       }
@@ -1057,6 +1133,118 @@ export default function App() {
     }
   };
 
+  const getRankRangeBounds = useCallback(
+    (startRank: number, endRank: number) => {
+      const n = config.items.length;
+      if (n === 0) return { startTime: 0, endTime: timeline.totalDuration };
+      const hiRank = Math.max(startRank, endRank);
+      const loRank = Math.min(startRank, endRank);
+      const firstIdx = Math.max(0, Math.min(n - 1, n - hiRank));
+      const lastIdx = Math.max(0, Math.min(n - 1, n - loRank));
+      const startTime = timeline.slotStarts[firstIdx] ?? 0;
+      const rawEnd =
+        lastIdx === n - 1
+          ? Math.min(timeline.totalDuration, timeline.spotlightStart + Math.min(6.0, timeline.spotlightDur))
+          : (timeline.slotStarts[lastIdx] ?? 0) + (timeline.slotDurs[lastIdx] ?? 3.5);
+      return {
+        startTime: Math.max(0, Math.min(timeline.totalDuration - 0.5, startTime)),
+        endTime: Math.max(startTime + 0.5, Math.min(timeline.totalDuration, rawEnd)),
+      };
+    },
+    [config.items.length, timeline]
+  );
+
+  const handleQuickTestExport = async (startRank: number, endRank: number) => {
+    const liveCanvas = displayCanvasRef.current;
+    if (!liveCanvas || isExporting) return;
+
+    const { startTime, endTime } = getRankRangeBounds(startRank, endRank);
+    const hiRank = Math.max(startRank, endRank);
+    const loRank = Math.min(startRank, endRank);
+    const testW = aspectMode === '9:16' ? 360 : 640;
+    const testH = aspectMode === '9:16' ? 640 : 360;
+
+    const controller = new AbortController();
+    exportAbortRef.current = controller;
+    exportStartMsRef.current = performance.now();
+    setIsExporting(true);
+    setExportProgress(0);
+    setExportElapsedSec(0);
+    setExportCompleted(false);
+    setExportStatusIsError(false);
+    setIsPlaying(false);
+    pbRef.current.playing = false;
+    setStatusIsError(false);
+
+    let offscreenEngine: VideoStudioEngine | null = null;
+    try {
+      const initMsg = `Rendering Quick Test #${hiRank}–#${loRank} (${testW}×${testH}, 30fps)...`;
+      setStatusMsg(initMsg);
+      setExportStatusMsg(initMsg);
+      const offCanvas = document.createElement('canvas');
+      offCanvas.width = testW;
+      offCanvas.height = testH;
+      offscreenEngine = createVideoStudioEngine(
+        offCanvas,
+        config,
+        testW,
+        testH,
+        imageCacheRef.current,
+        'low',
+        { isExport: true, isQuickTest: true }
+      );
+      await offscreenEngine.whenReady();
+
+      const exportCamCtrl = { ...cameraControlRef.current };
+      offscreenEngine.setCameraControl(exportCamCtrl);
+
+      await exportVideoToMP4(
+        offCanvas,
+        (frameT) => offscreenEngine!.renderAtTimeAsync(frameT, exportCamCtrl),
+        config,
+        aspectMode,
+        bgMusicBufferRef.current,
+        true,
+        {
+          onStatus: (msg) => {
+            setStatusMsg(msg);
+            setExportStatusMsg(msg);
+          },
+          onProgress: (pct) => {
+            setExportProgress(pct);
+            setExportElapsedSec((performance.now() - exportStartMsRef.current) / 1000);
+          },
+          onFallbackPlaybackStart: () => {},
+          getCurrentPlaybackTime: () => startTime,
+        },
+        {
+          resolution: '720p',
+          fps: 30,
+          segments: 1,
+          musicVolume: 0,
+          signal: controller.signal,
+          range: {
+            startTime,
+            endTime,
+            label: `r${hiRank}-r${loRank}`,
+            isQuickTest: true,
+          },
+        }
+      );
+      setExportCompleted(true);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Quick Test Export failed.';
+      setStatusIsError(true);
+      setStatusMsg(msg);
+      setExportStatusIsError(true);
+      setExportStatusMsg(msg);
+    } finally {
+      offscreenEngine?.dispose();
+      exportAbortRef.current = null;
+      setIsExporting(false);
+    }
+  };
+
   const handleCancelExport = () => {
     exportAbortRef.current?.abort();
   };
@@ -1274,6 +1462,7 @@ export default function App() {
           isMuted={isMuted}
           speed={speed}
           previewQuality={previewQuality}
+          cameraOnlyPreview={cameraOnlyPreview}
           cameraControl={cameraControl}
           cameraStyle={config.cameraStyle ?? 'smoothPan'}
           showCameraPath={showCameraPath}
@@ -1291,12 +1480,18 @@ export default function App() {
           onRestart={() => {
             ensureLiveAudio();
             pbRef.current.time = 0;
-                  pbRef.current.playing = true;
+            playAnchorRef.current = {
+              wallMs: performance.now(),
+              timeSec: 0,
+              speed: pbRef.current.speed,
+            };
+            pbRef.current.playing = true;
             setIsPlaying(true);
           }}
           onToggleMute={() => setIsMuted((m) => !m)}
           onSpeedChange={setSpeed}
           onPreviewQualityChange={handlePreviewQualityChange}
+          onToggleCameraOnlyPreview={setCameraOnlyPreview}
           onDismissAdaptiveNotice={() => setAdaptiveNotice(null)}
           onCameraControlChange={handleCameraControlChange}
           onSelectKeyframeId={setSelectedKeyframeId}
@@ -1369,6 +1564,11 @@ export default function App() {
         onAspectModeChange={setAspectMode}
         onSegmentsChange={setExportSegments}
         onStartExport={handleExportMP4}
+        onStartQuickTestExport={handleQuickTestExport}
+        getRangeDurationSec={(hi, lo) => {
+          const b = getRankRangeBounds(hi, lo);
+          return Math.max(0, b.endTime - b.startTime);
+        }}
         onCancelExport={handleCancelExport}
         onClose={() => setIsExportDialogOpen(false)}
       />

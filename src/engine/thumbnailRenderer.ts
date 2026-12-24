@@ -15,6 +15,7 @@ import {
   THUMBNAIL_PROMPT_MAP,
   type ThumbnailPromptStyleId,
 } from '../utils/thumbnailPrompts';
+import { renderMegaDuelThumbnail } from './megaDuelRenderer';
 import {
   buildHandOnPhoneScene,
   createCloudBankAndSunbeamsGroup,
@@ -161,6 +162,7 @@ async function ensureThumbnailFontsLoaded(): Promise<void> {
         document.fonts.ready,
         document.fonts.load('900 120px "Barlow Condensed"'),
         document.fonts.load('800 64px "Montserrat"'),
+        document.fonts.load('900 140px "Montserrat"'),
       ]),
       new Promise((resolve) => setTimeout(resolve, 1200)),
     ]);
@@ -2124,6 +2126,21 @@ export async function renderVideoThumbnailToCanvas(
 
   const rw = targetW * 2;
   const rh = targetH * 2;
+
+  if (options.style === 'megaDuel') {
+    const { canvas: glCanvas, renderer, isSoftwareGl } = getSharedThumbnailRenderer(rw, rh);
+    const maxAniso = isSoftwareGl ? 4 : renderer.capabilities.getMaxAnisotropy();
+    await renderMegaDuelThumbnail(
+      canvas,
+      config,
+      options,
+      { renderer, glCanvas, maxAniso, imageCache },
+      ensureImagesLoaded,
+      ensureThumbnailFontsLoaded
+    );
+    return;
+  }
+
   const isPromptStyle = isThumbnailPromptStyle(options.style);
   const promptCamPreset = isPromptStyle ? getPromptCameraPreset(options.style as ThumbnailPromptStyleId) : null;
   const isNo1Real = options.style === 'isNo1Real';
@@ -2856,7 +2873,8 @@ export async function renderVideoThumbnailToCanvas(
         );
         const isFlagEntry = Boolean(
           spec.item.imageUrl?.includes('/assets/flags/') ||
-            (config.unitSuffix.toUpperCase().includes('MILLION') && !config.unitPrefix.includes('$'))
+            (config.unitSuffix.toUpperCase().includes('MILLION') &&
+              (config.unitPrefix ?? '').trim().length === 0)
         );
 
         let panelW: number;

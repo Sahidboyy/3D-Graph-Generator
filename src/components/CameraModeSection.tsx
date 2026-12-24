@@ -1,5 +1,5 @@
-import React, { useId, useRef } from 'react';
-import { Camera, Copy, Eye, Plus, RotateCcw, Trash2 } from 'lucide-react';
+import React, { useId, useMemo, useRef, useState } from 'react';
+import { CalendarClock, Camera, Clapperboard, Copy, Eye, Plus, RotateCcw, Trash2 } from 'lucide-react';
 import type {
   AspectMode,
   CameraControlSettings,
@@ -13,6 +13,19 @@ import {
   getCameraCapabilities,
   resolveCameraSettings,
 } from '../engine/cameraModes';
+import {
+  alignDirectorSegmentsToTimeline,
+  buildCameraDirectorPlan,
+  isCameraDirectorActive,
+} from '../engine/cameraDirector';
+import { computeTimeline } from '../utils/timeline';
+
+function formatTimeMMSS(sec: number): string {
+  const s = Math.max(0, Math.round(sec));
+  const m = Math.floor(s / 60);
+  const rem = s % 60;
+  return `${m}:${String(rem).padStart(2, '0')}`;
+}
 
 interface CameraModeSectionProps {
   config: VideoTemplateConfig;
@@ -49,6 +62,8 @@ export const CameraModeSection: React.FC<CameraModeSectionProps> = ({
     lastAutoStyleRef.current = camCfg.style;
   }
 
+  const directorToggleId = useId();
+  const directorIntensityId = useId();
   const styleId = useId();
   const speedId = useId();
   const easeId = useId();
@@ -63,8 +78,33 @@ export const CameraModeSection: React.FC<CameraModeSectionProps> = ({
   const blurId = useId();
   const pathToggleId = useId();
 
+  const [showPlanStrip, setShowPlanStrip] = useState(false);
+
+  const directorActive = isCameraDirectorActive(config);
+  const hasExplicitDurations = useMemo(
+    () => config.items.some((it) => typeof it.durationSec === 'number' && it.durationSec > 0),
+    [config.items]
+  );
+
+  const alignedDirectorPlan = useMemo(() => {
+    const plan = buildCameraDirectorPlan(
+      config.items.length,
+      camCfg.directorIntensity,
+      camCfg.movementSpeed,
+      config.items
+    );
+    const tl = computeTimeline(config);
+    const segments = alignDirectorSegmentsToTimeline(plan, tl);
+    const lastEnd = segments.length > 0 ? segments[segments.length - 1].endTime : tl.pillarStart;
+    const pullbackStart = lastEnd;
+    const pullbackEnd = Math.min(tl.outroStart, pullbackStart + Math.max(5.2, plan.pullbackDurationSec));
+    const totalSpan = Math.max(0.1, pullbackEnd - (segments[0]?.startTime ?? tl.pillarStart));
+    return { plan, segments, pullbackStart, pullbackEnd, totalSpan, tl };
+  }, [config, camCfg.directorIntensity, camCfg.movementSpeed]);
+
   const sharedDisabled = Boolean(caps.sharedControlsDisabledReason);
   const sharedTitle = caps.sharedControlsDisabledReason ?? undefined;
+  const directorDisabled = cameraControl.mode === 'manual' || camCfg.style === 'manualKeyframes';
 
   const addKeyframeAtCurrent = () => {
     const existing = camCfg.keyframes;
@@ -128,6 +168,7 @@ export const CameraModeSection: React.FC<CameraModeSectionProps> = ({
 
   const handleResetStyle = () => {
     onPatchConfig({
+      cameraDirectorIntensity: 0.7,
       cameraMovementSpeed: 1.0,
       cameraEaseAmount: 65,
       cameraSlowdown: 65,
@@ -167,7 +208,186 @@ export const CameraModeSection: React.FC<CameraModeSectionProps> = ({
         </button>
       </div>
 
-      <div>
+      {/* Camera Director Controls */}
+      <div
+        className="bg-[#09090b] border border-zinc-800 rounded-lg p-2.5 flex flex-col gap-2.5"
+        data-testid="camera-director-panel"
+      >
+        <div className="flex items-center justify-between gap-2">
+          <label
+            htmlFor={directorToggleId}
+            className="flex items-center gap-1.5 text-[11px] font-semibold text-zinc-100 cursor-pointer"
+          >
+            <Clapperboard className="w-3.5 h-3.5 text-[#dc2626]" />
+            <span>Camera Director</span>
+            <span className="text-[10px] font-normal text-zinc-400">
+              {directorActive ? '(Auto by rank)' : '(Off)'}
+            </span>
+          </label>
+          <input
+            id={directorToggleId}
+            data-testid="camera-director-toggle"
+            type="checkbox"
+            checked={camCfg.directorEnabled}
+            onChange={(e) => onPatchConfig({ cameraDirectorEnabled: e.target.checked })}
+            className="w-3.5 h-3.5 accent-[#dc2626] cursor-pointer"
+          />
+        </div>
+
+        <p className="text-[10px] text-zinc-400 leading-snug">
+          Calm continuous camera path with fixed lens (35° / 40°), smooth style blends (3+ pillars each), and roll off.
+          {camCfg.style === 'manualKeyframes' && ' Disabled while Manual Keyframes is selected.'}
+          {cameraControl.mode === 'manual' && ' Switch Camera Control Mode to Auto Path to preview.'}
+        </p>
+
+        <div className={!camCfg.directorEnabled || directorDisabled ? 'opacity-55' : ''}>
+          <div className="flex items-center justify-between text-[11px] mb-0.5">
+            <label htmlFor={directorIntensityId} className="text-zinc-300 font-medium">
+              Intensity
+            </label>
+            <span
+              className="text-zinc-200 font-semibold tabular-nums"
+              data-testid="camera-director-intensity-val"
+            >
+              {camCfg.directorIntensity.toFixed(2)}x
+            </span>
+          </div>
+          <input
+            id={directorIntensityId}
+            data-testid="camera-director-intensity-slider"
+            type="range"
+            min={0.5}
+            max={1.5}
+            step={0.05}
+            disabled={!camCfg.directorEnabled || directorDisabled}
+            value={camCfg.directorIntensity}
+            onChange={(e) =>
+              onPatchConfig({ cameraDirectorIntensity: parseFloat(e.target.value) })
+            }
+            className="w-full accent-[#dc2626] cursor-pointer disabled:cursor-not-allowed"
+          />
+          <div className="flex justify-between text-[9px] text-zinc-500 mt-0.5">
+            <span>0.5x Subtle</span>
+            <span>0.7x Calm</span>
+            <span>1.5x Dynamic</span>
+          </div>
+        </div>
+
+        <button
+          type="button"
+          data-testid="camera-director-plan-btn"
+          aria-expanded={showPlanStrip}
+          onClick={() => setShowPlanStrip((prev) => !prev)}
+          className="w-full px-2.5 py-1.5 rounded bg-[#18181c] hover:bg-zinc-800 border border-zinc-700 text-zinc-200 text-[10px] font-medium flex items-center justify-center gap-1.5"
+        >
+          <CalendarClock className="w-3 h-3 text-sky-400" />
+          <span>{showPlanStrip ? 'Hide planned timeline' : 'Show planned timeline'}</span>
+        </button>
+
+        {showPlanStrip && (
+          <div
+            className="flex flex-col gap-2 border-t border-zinc-800/80 pt-2"
+            data-testid="camera-director-plan-strip"
+          >
+            {/* Color-coded proportional bar */}
+            <div className="flex w-full h-3 rounded overflow-hidden border border-zinc-800 bg-zinc-950">
+              {alignedDirectorPlan.segments.map((seg, idx) => {
+                const widthPct = Math.max(2, (seg.durationSec / alignedDirectorPlan.totalSpan) * 100);
+                const rankLabel =
+                  seg.rankFrom === seg.rankTo ? `#${seg.rankFrom}` : `#${seg.rankFrom}–#${seg.rankTo}`;
+                return (
+                  <button
+                    key={`${seg.move}-${seg.rankFrom}-${idx}`}
+                    type="button"
+                    onClick={() => onJumpToTime?.(seg.startTime)}
+                    title={`${rankLabel} · ${seg.label} (${seg.durationSec.toFixed(1)}s)`}
+                    style={{ width: `${widthPct}%`, backgroundColor: seg.color }}
+                    className="h-full border-r border-zinc-950/70 hover:brightness-125 transition-all cursor-pointer"
+                    aria-label={`Jump to ${rankLabel} ${seg.label}`}
+                  />
+                );
+              })}
+              <button
+                type="button"
+                onClick={() => onJumpToTime?.(alignedDirectorPlan.pullbackStart)}
+                title={`Closing Pull-Back (${(alignedDirectorPlan.pullbackEnd - alignedDirectorPlan.pullbackStart).toFixed(1)}s)`}
+                style={{
+                  width: `${Math.max(
+                    3,
+                    ((alignedDirectorPlan.pullbackEnd - alignedDirectorPlan.pullbackStart) /
+                      alignedDirectorPlan.totalSpan) *
+                      100
+                  )}%`,
+                  backgroundColor: '#64748b',
+                }}
+                className="h-full hover:brightness-125 transition-all cursor-pointer"
+                aria-label="Jump to closing pull-back"
+              />
+            </div>
+
+            {hasExplicitDurations && (
+              <p className="text-[9px] text-amber-300/90">
+                This preset defines custom per-item durations, so Camera Director applies moves within those slots.
+              </p>
+            )}
+
+            {/* Clickable segment list */}
+            <div className="flex flex-col gap-1 max-h-48 overflow-y-auto pr-0.5">
+              {alignedDirectorPlan.segments.map((seg, idx) => {
+                const rankLabel =
+                  seg.rankFrom === seg.rankTo ? `#${seg.rankFrom}` : `#${seg.rankFrom}–#${seg.rankTo}`;
+                return (
+                  <button
+                    key={`row-${seg.move}-${seg.rankFrom}-${idx}`}
+                    type="button"
+                    onClick={() => onJumpToTime?.(seg.startTime)}
+                    className="flex items-center justify-between gap-2 px-2 py-1 rounded bg-[#121215] hover:bg-zinc-800/80 border border-zinc-800/80 text-left transition-colors cursor-pointer"
+                  >
+                    <div className="flex items-center gap-1.5 min-w-0">
+                      <span
+                        className="w-2 h-2 rounded-full shrink-0"
+                        style={{ backgroundColor: seg.color }}
+                      />
+                      <span className="text-[10px] font-semibold text-zinc-100 tabular-nums shrink-0">
+                        {rankLabel}
+                      </span>
+                      <span className="text-[10px] text-zinc-300 truncate">{seg.label}</span>
+                    </div>
+                    <div className="flex items-center gap-1.5 shrink-0 text-[9px] tabular-nums">
+                      {seg.speedMul > 1.05 && (
+                        <span className="text-pink-300 font-semibold">{seg.speedMul.toFixed(1)}x</span>
+                      )}
+                      <span className="text-zinc-400">{seg.durationSec.toFixed(1)}s</span>
+                      <span className="text-zinc-500">{formatTimeMMSS(seg.startTime)}</span>
+                    </div>
+                  </button>
+                );
+              })}
+              <button
+                type="button"
+                onClick={() => onJumpToTime?.(alignedDirectorPlan.pullbackStart)}
+                className="flex items-center justify-between gap-2 px-2 py-1 rounded bg-[#121215] hover:bg-zinc-800/80 border border-zinc-800/80 text-left transition-colors cursor-pointer"
+              >
+                <div className="flex items-center gap-1.5 min-w-0">
+                  <span className="w-2 h-2 rounded-full shrink-0 bg-slate-500" />
+                  <span className="text-[10px] font-semibold text-zinc-100 shrink-0">End</span>
+                  <span className="text-[10px] text-zinc-300 truncate">Closing Pull-Back</span>
+                </div>
+                <div className="flex items-center gap-1.5 shrink-0 text-[9px] tabular-nums">
+                  <span className="text-zinc-400">
+                    {(alignedDirectorPlan.pullbackEnd - alignedDirectorPlan.pullbackStart).toFixed(1)}s
+                  </span>
+                  <span className="text-zinc-500">
+                    {formatTimeMMSS(alignedDirectorPlan.pullbackStart)}
+                  </span>
+                </div>
+              </button>
+            </div>
+          </div>
+        )}
+      </div>
+
+      <div className={directorActive ? 'opacity-65' : ''}>
         <label htmlFor={styleId} className="text-zinc-400 font-medium block mb-1.5">
           Movement Style
         </label>
@@ -175,12 +395,13 @@ export const CameraModeSection: React.FC<CameraModeSectionProps> = ({
           id={styleId}
           data-testid="camera-style-select"
           value={camCfg.style}
+          disabled={directorActive}
           onChange={(e) => {
             const chosen = e.target.value as CameraStyleId;
             if (caps.styleDisabledReason[chosen]) return;
             onPatchConfig({ cameraStyle: chosen });
           }}
-          className="w-full bg-[#09090b] border border-zinc-800 rounded-lg px-2.5 py-2 text-zinc-100 focus:outline-none focus:border-zinc-500"
+          className="w-full bg-[#09090b] border border-zinc-800 rounded-lg px-2.5 py-2 text-zinc-100 focus:outline-none focus:border-zinc-500 disabled:cursor-not-allowed"
         >
           {CAMERA_STYLES.map((s) => {
             const disabledReason = caps.styleDisabledReason[s.id];
@@ -198,9 +419,11 @@ export const CameraModeSection: React.FC<CameraModeSectionProps> = ({
           })}
         </select>
         <p className="text-[10px] text-zinc-400 mt-1">
-          {CAMERA_STYLES.find((s) => s.id === camCfg.style)?.subtitle}
+          {directorActive
+            ? 'Camera Director drives movement styles automatically by rank. Turn it off above to pick one manual style.'
+            : CAMERA_STYLES.find((s) => s.id === camCfg.style)?.subtitle}
         </p>
-        {dollyDisabledInPortrait && (
+        {dollyDisabledInPortrait && !directorActive && (
           <p
             className="text-[10px] text-amber-300/90 mt-1 bg-amber-950/30 border border-amber-900/50 rounded px-2 py-1"
             title={caps.styleDisabledReason.dollyZoom}

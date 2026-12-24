@@ -34,6 +34,7 @@ interface VideoViewportProps {
   isMuted: boolean;
   speed: number;
   previewQuality: PreviewQuality;
+  cameraOnlyPreview?: boolean;
   cameraControl?: CameraControlSettings;
   cameraStyle?: CameraStyleId;
   showCameraPath?: boolean;
@@ -52,6 +53,7 @@ interface VideoViewportProps {
   onToggleMute: () => void;
   onSpeedChange: (speed: number) => void;
   onPreviewQualityChange: (quality: PreviewQuality) => void;
+  onToggleCameraOnlyPreview?: (enabled: boolean) => void;
   onDismissAdaptiveNotice?: () => void;
   onCameraControlChange?: (next: CameraControlSettings) => void;
   onSelectKeyframeId?: (id: string | null) => void;
@@ -128,6 +130,7 @@ export const VideoViewport: React.FC<VideoViewportProps> = ({
   isMuted,
   speed,
   previewQuality,
+  cameraOnlyPreview = false,
   cameraControl,
   cameraStyle,
   showCameraPath = false,
@@ -146,6 +149,7 @@ export const VideoViewport: React.FC<VideoViewportProps> = ({
   onToggleMute,
   onSpeedChange,
   onPreviewQualityChange,
+  onToggleCameraOnlyPreview,
   onDismissAdaptiveNotice,
   onCameraControlChange,
   onSelectKeyframeId,
@@ -804,6 +808,23 @@ export const VideoViewport: React.FC<VideoViewportProps> = ({
                 </button>
               ))}
             </div>
+            {/* Camera-only lightweight preview toggle for slow PCs */}
+            {onToggleCameraOnlyPreview && (
+              <button
+                type="button"
+                data-testid="camera-only-toggle"
+                aria-pressed={cameraOnlyPreview}
+                title="Draws pillars as simple colored boxes with labels (no shadows, reflections, bloom, or photos) for smooth camera review"
+                onClick={() => onToggleCameraOnlyPreview(!cameraOnlyPreview)}
+                className={`px-2.5 py-1.5 rounded-lg border text-xs font-medium whitespace-nowrap shrink-0 transition-colors ${
+                  cameraOnlyPreview
+                    ? 'bg-sky-600 border-sky-500 text-white'
+                    : 'bg-[#09090b] border-zinc-800 text-zinc-300 hover:text-white hover:border-zinc-700'
+                }`}
+              >
+                Camera only
+              </button>
+            )}
           </div>
         </div>
 

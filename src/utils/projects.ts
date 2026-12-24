@@ -42,6 +42,10 @@ export const INITIAL_PROJECT_PRESETS: ReadonlyArray<{ key: string; name: string 
   { key: 'skyscrapers', name: 'Skyscrapers' },
   { key: 'usStatesGdp2025', name: 'US States by GDP (2025)' },
   { key: 'topFootballClubs2026', name: 'Top 30 Football Clubs (2026)' },
+  { key: 'richestCountries2026', name: 'Top 50 Richest Countries' },
+  { key: 'mostValuableFootballers2026', name: 'Most Valuable Footballers (2026)' },
+  { key: 'highestPaidFootballers2026', name: 'Top 30 Highest Paid Footballers' },
+  { key: 'topFootballTransfers2026', name: 'Top 30 Football Transfers' },
 ];
 
 export const PROJECTS_STORAGE_KEY = 'monolith_studio_projects_v1';
@@ -86,7 +90,7 @@ export function createBlankProject(
       watermark: 'Pixel AniStudio',
       theme: 'boldTiles',
       cameraLayout: 'linear',
-      scaleCurve: 'power',
+      scaleCurve: 'realComparison',
       secondsPerItem: 2,
       unitPrefix: '',
       unitSuffix: 'POINTS',
@@ -376,20 +380,65 @@ export function loadProjectsState(storage?: Pick<Storage, 'getItem'>): ProjectsS
           : {};
       const migratedCfg: VideoTemplateConfig = {
         ...checked.data,
-        items: checked.data.items.map((it) =>
-          it.imageUrl && it.imageUrl.startsWith('/assets/clubs/') && it.imageUrl.endsWith('.svg')
-            ? { ...it, imageUrl: it.imageUrl.replace(/\.svg$/, '.png') }
-            : it
-        ),
-        spotlight:
-          checked.data.spotlight.imageUrl &&
-          checked.data.spotlight.imageUrl.startsWith('/assets/clubs/') &&
-          checked.data.spotlight.imageUrl.endsWith('.svg')
-            ? {
-                ...checked.data.spotlight,
-                imageUrl: checked.data.spotlight.imageUrl.replace(/\.svg$/, '.png'),
-              }
-            : checked.data.spotlight,
+        items: checked.data.items.map((it) => {
+          const isIsraelName = /^israel$/i.test(it.name.trim());
+          const isIsraelCountry = /^israel$/i.test(it.country.trim());
+          let nextUrl = it.imageUrl;
+          if (nextUrl && nextUrl.startsWith('/assets/clubs/') && nextUrl.endsWith('.svg')) {
+            nextUrl = nextUrl.replace(/\.svg$/, '.png');
+          }
+          if (nextUrl === '/assets/flags/il.svg') {
+            nextUrl = '/assets/flags/ps.svg';
+          }
+          let nextTrend = it.rankTrend;
+          let nextSubBadge = it.subBadge;
+          if (
+            rec.id === 'preset-mostValuableFootballers2026' &&
+            nextSubBadge &&
+            (nextSubBadge.includes('▲') || nextSubBadge.includes('▼'))
+          ) {
+            if (!nextTrend) {
+              nextTrend = nextSubBadge.includes('▲') ? 'up' : 'down';
+            }
+            nextSubBadge = nextSubBadge.replace(/\s*·\s*[▲▼]\s*$/, '').replace(/\s*[▲▼]\s*$/, '').trim();
+          }
+          if (
+            !isIsraelName &&
+            !isIsraelCountry &&
+            nextUrl === it.imageUrl &&
+            nextTrend === it.rankTrend &&
+            nextSubBadge === it.subBadge
+          ) {
+            return it;
+          }
+          return {
+            ...it,
+            ...(isIsraelName ? { name: 'Palestine' } : {}),
+            ...(isIsraelCountry ? { country: 'Palestine' } : {}),
+            ...(nextUrl !== undefined ? { imageUrl: nextUrl } : {}),
+            ...(nextTrend !== undefined ? { rankTrend: nextTrend } : {}),
+            ...(nextSubBadge !== undefined ? { subBadge: nextSubBadge } : {}),
+          };
+        }),
+        spotlight: (() => {
+          const sp = checked.data.spotlight;
+          const isIsraelSp = /^israel$/i.test(sp.name.trim());
+          let spUrl = sp.imageUrl;
+          if (spUrl && spUrl.startsWith('/assets/clubs/') && spUrl.endsWith('.svg')) {
+            spUrl = spUrl.replace(/\.svg$/, '.png');
+          }
+          if (spUrl === '/assets/flags/il.svg') {
+            spUrl = '/assets/flags/ps.svg';
+          }
+          if (!isIsraelSp && spUrl === sp.imageUrl) {
+            return sp;
+          }
+          return {
+            ...sp,
+            ...(isIsraelSp ? { name: 'Palestine' } : {}),
+            ...(spUrl !== undefined ? { imageUrl: spUrl } : {}),
+          };
+        })(),
       };
       validProjects.push({
         id: rec.id,

@@ -43,7 +43,7 @@ import { buildFixedTimestepFramePlan } from '../engine/mp4Exporter';
 import { getGlyphAdvance, layoutText3DChars, measureText3DWidth } from '../engine/text3d';
 
 test('computeTimeline removes dark intro and uses calm slower pacing with world scale stacks', () => {
-  const base = PRESETS.richestFootballers;
+  const base = { ...PRESETS.richestFootballers, cameraDirectorEnabled: false };
   const tl = computeTimeline(base);
   assert.equal(tl.introDur, 0);
   assert.equal(tl.scaleDur, 3.8);
@@ -174,10 +174,14 @@ test('computeAllPillarPlacements builds R->L Row 0, close Row 1 directly behind 
   assert.ok(placements[11].x > placements[10].x);
   assert.ok(placements[14].x > placements[13].x);
 
-  // Adjacent wide pillars maintain compact ~50% closer clearance gap without overlapping plinths
+  // Adjacent wide pillars maintain width-aware clear gap = 0.35 * avg neighbor width
   for (let i = 11; i < placements.length; i++) {
     const gap = placements[i].x - placements[i - 1].x - (dims[i].width + dims[i - 1].width) * 0.5;
-    assert.ok(gap >= 1.0 && gap <= 1.4, `Expected ~1.2 compact gap at ${i}, got ${gap}`);
+    const expectedGap = 0.35 * 0.5 * (dims[i].width + dims[i - 1].width);
+    assert.ok(
+      Math.abs(gap - expectedGap) < 1e-6 && gap >= 0.05,
+      `Expected width-aware gap ~${expectedGap} at ${i}, got ${gap}`
+    );
   }
 
   const pSingle = computePillarPlacement(10, 'linear');
@@ -353,7 +357,11 @@ test('getExportDimensions returns exact 720p, 1080p, and 4K UHD dimensions for 1
 });
 
 test('singleRow camera path aligns all pillars in one continuous R->L row without row wraps', () => {
-  const cfg = { ...PRESETS.richestFootballers, cameraLayout: 'singleRow' as const };
+  const cfg = {
+    ...PRESETS.richestFootballers,
+    cameraDirectorEnabled: false,
+    cameraLayout: 'singleRow' as const,
+  };
   const tl = computeTimeline(cfg);
   const minVal = Math.min(...cfg.items.map((d) => d.value));
   const maxVal = Math.max(...cfg.items.map((d) => d.value));
@@ -374,7 +382,11 @@ test('singleRow camera path aligns all pillars in one continuous R->L row withou
     assert.equal(placements[i].dir, -1);
     if (i > 0) {
       const gap = placements[i - 1].x - placements[i].x - (dims[i].width + dims[i - 1].width) * 0.5;
-      assert.ok(gap >= 1.1 && gap <= 1.3, `Expected 1.2 single-row gap at ${i}, got ${gap}`);
+      const expectedGap = 0.35 * 0.5 * (dims[i].width + dims[i - 1].width);
+      assert.ok(
+        Math.abs(gap - expectedGap) < 1e-6 && gap >= 0.05,
+        `Expected width-aware single-row gap ~${expectedGap} at ${i}, got ${gap}`
+      );
     }
   }
 
@@ -446,7 +458,11 @@ test('PRESETS.populousCountries includes top 20 ascending 2026 countries with fl
 });
 
 test('Top 3 pillars get longer reveals, cards sit above flags, reflection fits in frame, and final shot fills ~90% width', () => {
-  const cfg = { ...PRESETS.populousCountries, theme: 'skyscraper' as const };
+  const cfg = {
+    ...PRESETS.populousCountries,
+    cameraDirectorEnabled: false,
+    theme: 'skyscraper' as const,
+  };
   const tl = computeTimeline(cfg);
   const n = cfg.items.length;
   // #3, #2, #1 should each have progressively longer reveal durations than regular pillars
@@ -762,8 +778,8 @@ test('Bold Tiles default theme enforces adjacent distinct colors, 0.7 depth, 0.2
   const widthScales = dims.map((d) => d.widthScale);
 
   assert.ok(Math.abs(dims[0].depth - dims[0].width * 0.7) < 1e-6);
-  const gap = Math.abs(placements[1].x - placements[0].x) - dims[0].width;
-  assert.ok(Math.abs(gap - dims[0].width * 0.2) < 1e-6);
+  const gap = Math.abs(placements[1].x - placements[0].x) - (dims[0].width + dims[1].width) * 0.5;
+  assert.ok(Math.abs(gap - (dims[0].width + dims[1].width) * 0.5 * 0.35) < 1e-6);
 
   const vertHalfTan = Math.tan(((BOLD_TILES_FOV_DEG * 0.5) * Math.PI) / 180);
   for (const aspect of [16 / 9, 9 / 16]) {
@@ -807,13 +823,13 @@ test('Bold Tiles default theme enforces adjacent distinct colors, 0.7 depth, 0.2
       const yawDeg = (Math.atan2(dx, dz) * 180) / Math.PI;
       const pitchDeg = (Math.atan2(dy, horizDist) * 180) / Math.PI;
 
-      assert.ok(Math.abs(yawDeg - 16) < 0.25, `Expected ~16° +X camera yaw showing shadowed side face, got ${yawDeg.toFixed(2)}`);
-      assert.ok(pitchDeg >= -4 && pitchDeg <= 5, `Expected gentle architectural tilt, got ${pitchDeg.toFixed(2)}`);
-      assert.ok(pose.pos[1] >= 4.0, `Camera Y (${pose.pos[1].toFixed(2)}) must clear floor strip`);
+      assert.ok(Math.abs(yawDeg - -17) < 0.25, `Expected ~-17° -X three-quarter camera yaw showing side face, got ${yawDeg.toFixed(2)}`);
+      assert.ok(pitchDeg > 0 && pitchDeg <= 22, `Expected camera looking slightly upward, got ${pitchDeg.toFixed(2)}`);
+      assert.ok(pose.pos[1] >= 1.8, `Camera Y (${pose.pos[1].toFixed(2)}) must clear floor`);
 
       if (aspect > 1) {
         const horizSpan = 2 * horizDist * horizHalfTan;
-        assert.ok(horizSpan >= 20.5, `16:9 horizontal span (${horizSpan.toFixed(1)}m) must show 3 full pillars + part of a 4th`);
+        assert.ok(horizSpan >= dims[idx].width * 1.4, `16:9 horizontal span (${horizSpan.toFixed(1)}m) must cleanly frame focused pillar`);
       }
 
       const distToFront = Math.hypot(dx, pose.pos[1] - pose.look[1], dz - dims[idx].depth * 0.5);
@@ -823,7 +839,7 @@ test('Bold Tiles default theme enforces adjacent distinct colors, 0.7 depth, 0.2
       const topBoundY = heights[idx] + panel.headLift + panel.cardTopOffset;
       const floorStripY = 0;
       assert.ok(pose.look[1] + vertHalfSpanCard >= topBoundY - 0.05, `Flag/card cropped on pillar ${idx}`);
-      assert.ok(pose.look[1] - vertHalfSpanFront <= floorStripY - 0.8, `Floor strip cropped on pillar ${idx}`);
+      assert.ok(pose.look[1] - vertHalfSpanFront <= floorStripY - 0.4, `Floor strip cropped on pillar ${idx}`);
       if (hasCallout || hasBadge) {
         assert.ok(panel.cardH >= 1.15, `Bold Tiles fact card should be taller (>=1.15m), got ${panel.cardH}`);
       }
@@ -1029,7 +1045,7 @@ test('usStatesGdp2025 preserves 3:50 timeline, L->R singleRow path, Vermont unra
 });
 
 test('topFootballClubs2026 preserves 2026 Forbes order, sub-billion 3-decimal precision, and valid Bold Tiles ranks', () => {
-  const cfg = PRESETS.topFootballClubs2026;
+  const cfg = { ...PRESETS.topFootballClubs2026, cameraDirectorEnabled: false };
   assert.ok(cfg);
   assert.equal(cfg.items.length, 30);
   const tl = computeTimeline(cfg);
@@ -1040,4 +1056,53 @@ test('topFootballClubs2026 preserves 2026 Forbes order, sub-billion 3-decimal pr
   assert.equal(formatStableCounterValue(0.855, 0.855), '0.855');
   assert.equal(formatStableCounterValue(2.95, 2.95), '2.95');
   assert.equal(formatStableCounterValue(9.5, 9.5), '9.5');
+});
+
+test('richestCountries2026 preserves 50-country 2026 IMF nominal GDP ranking and dynamic Billion/Trillion display', () => {
+  const cfg = { ...PRESETS.richestCountries2026, cameraDirectorEnabled: false };
+  assert.ok(cfg);
+  assert.equal(cfg.items.length, 50);
+  const tl = computeTimeline(cfg);
+  assert.ok(tl.totalDuration >= 100 && tl.totalDuration <= 150);
+  const ranks = computeDisplayRanks(cfg.items);
+  assert.equal(ranks[0], 50);
+  assert.equal(ranks[49], 1);
+  assert.deepEqual(formatDynamicMoneyValue(cfg.items[0].value), { numText: '338.6', unitLine: 'BILLION' });
+  assert.deepEqual(formatDynamicMoneyValue(cfg.items[28].value), { numText: '1.02', unitLine: 'TRILLION' });
+  assert.deepEqual(formatDynamicMoneyValue(cfg.items[49].value), { numText: '32.64', unitLine: 'TRILLION' });
+});
+
+test('mostValuableFootballers2026 keeps 30 players in ascending Euro market value order', () => {
+  const cfg = { ...PRESETS.mostValuableFootballers2026, cameraDirectorEnabled: false };
+  assert.ok(cfg);
+  assert.equal(cfg.items.length, 30);
+  assert.equal(cfg.unitPrefix, '€');
+  assert.equal(cfg.unitSuffix, 'MILLION');
+  const tl = computeTimeline(cfg);
+  assert.ok(tl.totalDuration >= 80 && tl.totalDuration <= 120);
+  const ranks = computeDisplayRanks(cfg.items);
+  assert.equal(ranks[29], 1);
+  assert.equal(ranks[28], 2);
+});
+
+test('currency-prefixed MILLION datasets (£, $, €) never trigger the Bold Tiles people opening', () => {
+  for (const preset of [
+    PRESETS.topFootballTransfers2026,
+    PRESETS.highestPaidFootballers2026,
+    PRESETS.mostValuableFootballers2026,
+  ]) {
+    assert.equal(hasBoldTilesPopulationOpening(preset), false);
+    const tl = computeTimeline(preset);
+    if (tl.isUnitCubeIntro) {
+      assert.equal(tl.scaleDur, 5.0);
+      assert.equal(getActAtTime(0, tl, preset.scaleIntro.enabled), 'scale');
+      const tlOff = computeTimeline({ ...preset, unitCubeIntroEnabled: false });
+      assert.equal(tlOff.scaleDur, 0);
+      assert.equal(tlOff.pillarStart, 0);
+    } else {
+      assert.equal(tl.scaleDur, 0);
+      assert.equal(tl.pillarStart, 0);
+      assert.equal(getActAtTime(0, tl, preset.scaleIntro.enabled), 'pillars');
+    }
+  }
 });

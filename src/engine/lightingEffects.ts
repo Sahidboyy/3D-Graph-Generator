@@ -333,8 +333,8 @@ export const DEFAULT_SUN_INTENSITY = 3.2;
 export const DEFAULT_LIGHTING_WARMTH = 45;
 export const DEFAULT_SHADOW_STRENGTH = 0.65;
 export const DEFAULT_SHADOW_SOFTNESS = 3.0;
-export const DEFAULT_HAZE_DENSITY = 0.008;
-export const DEFAULT_EXPOSURE = 1.05;
+export const DEFAULT_HAZE_DENSITY = 0.003;
+export const DEFAULT_EXPOSURE = 0.96;
 export const DEFAULT_SUN_RAYS_STRENGTH = 0.12;
 export const DEFAULT_GOLDEN_HOUR_BLOOM_PCT = 25;
 
@@ -389,26 +389,26 @@ export const SCENE_LIGHTING_PRESETS: readonly SceneLightingPresetDef[] = [
       lightingWarmth: 45,
       shadowStrength: 0.65,
       shadowSoftness: 3.0,
-      hazeDensity: 0.008,
-      exposure: 1.05,
+      hazeDensity: 0.003,
+      exposure: 0.96,
       sunRaysStrength: 0.12,
       bloomIntensity: 25,
     },
     sunColorHex: '#FFD9A0',
-    shadowColorHex: '#1a2a4a',
-    hemiSkyHex: '#9CC7FF',
-    hemiGroundHex: '#C9B07A',
-    hemiIntensity: 0.45,
-    fillColorHex: '#8DB8FF',
-    fillIntensity: 0.5,
-    rimColorHex: '#FFE2B0',
-    rimIntensity: 0.8,
-    skyZenithHex: '#3E7BD8',
-    skyMidHex: '#8CB8EE',
-    skyHorizonHex: '#FFD7A8',
-    fogColorHex: '#F3D9B8',
-    cloudLitHex: '#FFF5E4',
-    cloudShadeHex: '#A9C3E6',
+    shadowColorHex: '#152442',
+    hemiSkyHex: '#8AB8F0',
+    hemiGroundHex: '#B89B6A',
+    hemiIntensity: 0.4,
+    fillColorHex: '#7AA8F0',
+    fillIntensity: 0.42,
+    rimColorHex: '#FFE0B0',
+    rimIntensity: 0.3,
+    skyZenithHex: '#16469A',
+    skyMidHex: '#3E7FD2',
+    skyHorizonHex: '#F2C794',
+    fogColorHex: '#9AB8DC',
+    cloudLitHex: '#FFF6E8',
+    cloudShadeHex: '#8BAAD4',
     cloudAmountPct: 48,
     stormIntensity: 0,
   },

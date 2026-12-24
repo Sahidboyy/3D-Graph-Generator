@@ -3,12 +3,70 @@ import type {
   CameraControlSettings,
   CameraLayout,
   RankingItem,
+  RowSplitMode,
   ScaleCurve,
   TimelineInfo,
   VideoTemplateConfig,
 } from '../types/template';
+import {
+  buildCameraDirectorPlan,
+  isCameraDirectorActive,
+} from '../engine/cameraDirector';
+import {
+  buildPlacementOptionsFromConfig,
+  computeAllPillarPlacements,
+  computeLayoutFootprintBounds,
+  computeMinimumPillarClearGap,
+  computePillarPlacement,
+  computeReferenceCubePlacement,
+  DEFAULT_BACK_ROW_SCALE_BOOST,
+  DEFAULT_PILLAR_GAP_FACTOR,
+  DEFAULT_ROW_GAP_FACTOR,
+  DEFAULT_ROW_SPLIT_MODE,
+  DEFAULT_ROW_SPLIT_RATIO,
+  DEFAULT_ROW_STAGGER,
+  DEFAULT_ROWS_FOLLOW_RANK_DIRECTION,
+  isMacroRowWrapTransition,
+  isMultiRowGridLayout,
+  MIN_PILLAR_CLEAR_GAP,
+  resolvePillarLayoutSettings,
+  type LayoutFootprintBounds,
+  type PillarClearGapReport,
+  type PillarPlacement,
+  type PillarPlacementOptions,
+  type ReferenceCubePlacement,
+  type ResolvedPillarLayoutSettings,
+} from '../engine/pillarLayout';
 
-export type { TimelineInfo };
+export type {
+  LayoutFootprintBounds,
+  PillarClearGapReport,
+  PillarPlacement,
+  PillarPlacementOptions,
+  ReferenceCubePlacement,
+  ResolvedPillarLayoutSettings,
+  TimelineInfo,
+};
+
+export {
+  buildPlacementOptionsFromConfig,
+  computeAllPillarPlacements,
+  computeLayoutFootprintBounds,
+  computeMinimumPillarClearGap,
+  computePillarPlacement,
+  computeReferenceCubePlacement,
+  DEFAULT_BACK_ROW_SCALE_BOOST,
+  DEFAULT_PILLAR_GAP_FACTOR,
+  DEFAULT_ROW_GAP_FACTOR,
+  DEFAULT_ROW_SPLIT_MODE,
+  DEFAULT_ROW_SPLIT_RATIO,
+  DEFAULT_ROW_STAGGER,
+  DEFAULT_ROWS_FOLLOW_RANK_DIRECTION,
+  isMacroRowWrapTransition,
+  isMultiRowGridLayout,
+  MIN_PILLAR_CLEAR_GAP,
+  resolvePillarLayoutSettings,
+};
 
 export function clamp(v: number, min: number, max: number): number {
   return Math.max(min, Math.min(max, v));
@@ -74,11 +132,16 @@ export function computeCashWorldScale(maxVal: number, unitSuffix = 'MILLION'): n
   return 72 / maxRawWorldH;
 }
 
+const CURRENCY_UNIT_RE = /[$€£¥₹₩₽₺₦₫₱฿₴₪]|USD|EUR|GBP|CHF|POUND|DOLLAR|EURO/i;
+
 export function hasBoldTilesPopulationOpening(cfg: VideoTemplateConfig): boolean {
+  const prefix = (cfg.unitPrefix ?? '').trim();
+  const suffixUpper = (cfg.unitSuffix ?? '').toUpperCase();
   return (
     cfg.theme === 'boldTiles' &&
-    cfg.unitSuffix.toUpperCase().includes('MILLION') &&
-    !cfg.unitPrefix.includes('$') &&
+    suffixUpper.includes('MILLION') &&
+    prefix.length === 0 &&
+    !CURRENCY_UNIT_RE.test(suffixUpper) &&
     cfg.items.length >= 2
   );
 }
@@ -235,6 +298,14 @@ export function computeDisplayRanks(items: RankingItem[]): Array<number | null> 
   return out;
 }
 
+export function isUnitCubeIntroActive(cfg: VideoTemplateConfig): boolean {
+  if (typeof cfg.unitCubeIntroEnabled === 'boolean') {
+    return cfg.unitCubeIntroEnabled;
+  }
+  const curve = cfg.scaleCurve || 'realComparison';
+  return curve === 'realComparison' || curve === 'realRatio';
+}
+
 export function computeTimeline(cfg: VideoTemplateConfig): TimelineInfo {
   const customIntroHook =
     typeof cfg.introHookDuration === 'number' &&
@@ -250,7 +321,9 @@ export function computeTimeline(cfg: VideoTemplateConfig): TimelineInfo {
   // No dark splash screen or separate dark studio intro; scale stacks or establishing hook appear directly in the world
   const introDur = customIntroHook > 0 ? customIntroHook * speedMul : 0;
   const hasPopOpening = introDur <= 0 && hasBoldTilesPopulationOpening(cfg);
-  const scaleDur = introDur > 0 ? 0 : hasPopOpening ? 5.0 : cfg.scaleIntro.enabled ? 3.8 : 0;
+  const unitIntro = introDur <= 0 && !hasPopOpening && isUnitCubeIntroActive(cfg);
+  const scaleDur =
+    introDur > 0 ? 0 : hasPopOpening ? 5.0 : unitIntro ? 5.0 : cfg.scaleIntro.enabled ? 3.8 : 0;
   const pillarStart = introDur + scaleDur;
   const baseSec = clamp(cfg.secondsPerItem || 2.0, 1.0, 8.0);
   const count = cfg.items.length;
@@ -267,28 +340,58 @@ export function computeTimeline(cfg: VideoTemplateConfig): TimelineInfo {
       ? clamp(cfg.cameraHoldTop1Sec, 0, 6.0) - 2.0
       : 0;
 
-  const slotDurs = cfg.items.map((item, i) => {
-    if (typeof item.durationSec === 'number' && Number.isFinite(item.durationSec) && item.durationSec > 0) {
-      return Math.max(0.85, item.durationSec * speedMul);
-    }
-    const rowWrapExtra =
-      i > 0 &&
-      i % PILLARS_PER_ROW === 0 &&
-      cfg.cameraLayout !== 'arc' &&
-      cfg.cameraLayout !== 'singleRow'
-        ? 1.85
-        : 0;
-    const rankFromTop = count - 1 - i; // 0 = #1, 1 = #2, 2 = #3
-    const top3Extra =
-      rankFromTop === 0
-        ? Math.max(0, 1.85 + top3Delta * 0.65 + top1Delta)
-        : rankFromTop === 1
-          ? Math.max(0, 1.25 + top3Delta * 0.75)
-          : rankFromTop === 2
-            ? Math.max(0, 0.9 + top3Delta * 0.55)
-            : 0;
-    return Math.max(0.85, (baseSec + (item.callout ? 0.85 : 0) + rowWrapExtra + top3Extra + extraHold) * speedMul);
-  });
+  const hasExplicitItemDurations = cfg.items.some(
+    (item) => typeof item.durationSec === 'number' && Number.isFinite(item.durationSec) && item.durationSec > 0
+  );
+  const directorActive = isCameraDirectorActive(cfg) && !hasExplicitItemDurations;
+  const directorPlan = directorActive
+    ? buildCameraDirectorPlan(
+        count,
+        cfg.cameraDirectorIntensity ?? 1.0,
+        cfg.cameraMovementSpeed ?? 1.0,
+        cfg.items
+      )
+    : null;
+
+  const layoutSettings = resolvePillarLayoutSettings(cfg);
+  const splitRowWrapIndices = new Set<number>();
+  if (layoutSettings.layout === 'twoRows' && layoutSettings.rowSplitMode === 'split' && count >= 2) {
+    const r0 = Math.max(1, Math.min(count - 1, Math.round(count * layoutSettings.rowSplitRatio)));
+    splitRowWrapIndices.add(r0);
+  } else if (layoutSettings.layout === 'threeRows' && layoutSettings.rowSplitMode === 'split' && count >= 3) {
+    const frontFrac = clamp(layoutSettings.rowSplitRatio / 1.5, 0.15, 0.7);
+    const r0 = Math.max(1, Math.min(count - 2, Math.round(count * frontFrac)));
+    const rem = count - r0;
+    const r1 = Math.max(1, Math.min(rem - 1, Math.ceil(rem / 2)));
+    splitRowWrapIndices.add(r0);
+    splitRowWrapIndices.add(r0 + r1);
+  }
+
+  const slotDurs = directorPlan
+    ? directorPlan.pillars.map((p) => p.durationSec)
+    : cfg.items.map((item, i) => {
+        if (typeof item.durationSec === 'number' && Number.isFinite(item.durationSec) && item.durationSec > 0) {
+          return Math.max(0.85, item.durationSec * speedMul);
+        }
+        const isGridWrap =
+          isMultiRowGridLayout(layoutSettings.layout)
+            ? splitRowWrapIndices.has(i)
+            : i > 0 &&
+              i % PILLARS_PER_ROW === 0 &&
+              cfg.cameraLayout !== 'arc' &&
+              cfg.cameraLayout !== 'singleRow';
+        const rowWrapExtra = isGridWrap ? 1.85 : 0;
+        const rankFromTop = count - 1 - i; // 0 = #1, 1 = #2, 2 = #3
+        const top3Extra =
+          rankFromTop === 0
+            ? Math.max(0, 1.85 + top3Delta * 0.65 + top1Delta)
+            : rankFromTop === 1
+              ? Math.max(0, 1.25 + top3Delta * 0.75)
+              : rankFromTop === 2
+                ? Math.max(0, 0.9 + top3Delta * 0.55)
+                : 0;
+        return Math.max(0.85, (baseSec + (item.callout ? 0.85 : 0) + rowWrapExtra + top3Extra + extraHold) * speedMul);
+      });
   const slotStarts: number[] = [];
   let acc = pillarStart;
   for (const d of slotDurs) {
@@ -309,6 +412,11 @@ export function computeTimeline(cfg: VideoTemplateConfig): TimelineInfo {
     spotlightDur = Math.min(5.5 * speedMul, customOutroTotal * 0.4);
     outroStart = spotlightStart + spotlightDur;
     outroDur = Math.max(1.0, customOutroTotal - spotlightDur);
+  } else if (directorPlan) {
+    spotlightStart = acc + 0.35;
+    spotlightDur = Math.max(5.2, directorPlan.pullbackDurationSec);
+    outroStart = spotlightStart + spotlightDur;
+    outroDur = 4.4;
   } else {
     spotlightStart = acc + 0.45;
     // Bold Tiles holds the full 90%-width row overview for 3 full seconds after pull-back
@@ -329,7 +437,8 @@ export function computeTimeline(cfg: VideoTemplateConfig): TimelineInfo {
     outroStart,
     outroDur,
     totalDuration,
-    forceScaleIntro: hasPopOpening,
+    forceScaleIntro: hasPopOpening || unitIntro,
+    isUnitCubeIntro: unitIntro,
   };
 }
 
@@ -451,106 +560,7 @@ export function lerp(a: number, b: number, t: number): number {
   return a + (b - a) * t;
 }
 
-export interface PillarPlacement {
-  x: number;
-  z: number;
-  rotY: number;
-  row: number;
-  col: number;
-  dir: number;
-}
 
-export function computePillarPlacement(idx: number, layout: CameraLayout): PillarPlacement {
-  if (layout === 'arc') {
-    const angle = idx * 0.15;
-    const radius = 38;
-    return {
-      x: idx === 0 ? 0 : -Math.sin(angle) * radius,
-      z: (Math.cos(angle) - 1) * radius,
-      rotY: idx === 0 ? 0 : -angle,
-      row: 0,
-      col: idx,
-      dir: -1,
-    };
-  }
-  if (layout === 'singleRow') {
-    return {
-      x: -idx * PILLAR_COL_SPACING,
-      z: 0,
-      rotY: 0,
-      row: 0,
-      col: idx,
-      dir: -1,
-    };
-  }
-  const row = Math.floor(idx / PILLARS_PER_ROW);
-  const col = idx % PILLARS_PER_ROW;
-  const dir = row % 2 === 0 ? -1 : 1; // Row 0 goes Right->Left (-X); Row 1 goes Left->Right (+X)
-  const effectiveCol = row % 2 === 0 ? col : PILLARS_PER_ROW - 1 - col;
-  const x = -effectiveCol * PILLAR_COL_SPACING;
-  const zBase = row === 0 ? 0 : -row * PILLAR_ROW_DEPTH;
-  return {
-    x,
-    z: layout === 'zigzag' ? zBase - (col % 2 === 0 ? 0 : 0.45) : zBase,
-    rotY: 0,
-    row,
-    col,
-    dir,
-  };
-}
-
-export function computeAllPillarPlacements(
-  dims: PillarDimensions[],
-  layout: CameraLayout,
-  theme?: string,
-  panDirection: 'rightToLeft' | 'leftToRight' = 'rightToLeft'
-): PillarPlacement[] {
-  const result: PillarPlacement[] = [];
-  const isBoldTiles = theme === 'boldTiles';
-  const baseWidth = dims[0]?.width ?? 4.8;
-  const gap = isBoldTiles ? baseWidth * 0.2 : 1.2;
-  const rowDepth = isBoldTiles ? PILLAR_ROW_DEPTH_BOLD_TILES : PILLAR_ROW_DEPTH;
-  const isSingleRow = layout === 'singleRow';
-
-  for (let i = 0; i < dims.length; i++) {
-    if (layout === 'arc') {
-      result.push(computePillarPlacement(i, layout));
-      continue;
-    }
-
-    const row = isSingleRow ? 0 : Math.floor(i / PILLARS_PER_ROW);
-    const col = isSingleRow ? i : i % PILLARS_PER_ROW;
-    const dir =
-      isSingleRow && panDirection === 'leftToRight'
-        ? 1
-        : row % 2 === 0
-          ? -1
-          : 1; // Default Row 0: Right -> Left (-X), Left->Right mode: +X
-    const zBase = row === 0 ? 0 : -row * rowDepth;
-    const z = layout === 'zigzag' ? zBase - (col % 2 === 0 ? 0 : 0.45) : zBase;
-
-    let x = 0;
-    if (i === 0) {
-      x = 0;
-    } else if (col === 0) {
-      // First pillar of Row 1+ is positioned directly behind the previous row's last pillar
-      x = result[i - 1].x;
-    } else {
-      const step = (dims[i - 1].width + dims[i].width) * 0.5 + gap;
-      x = result[i - 1].x + dir * step;
-    }
-
-    result.push({
-      x,
-      z,
-      rotY: 0,
-      row,
-      col,
-      dir,
-    });
-  }
-  return result;
-}
 
 export interface CameraPose {
   pos: [number, number, number];
@@ -702,7 +712,7 @@ export function getPillarVisualBounds(
       ? layout.cardTopY + (aspect < 1 ? 1.7 : 1.3)
       : layout.rankTopMaxY + (aspect < 1 ? 1.55 : 1.15);
   const heroTopY = curHeight + headLift + topOffset;
-  const reflectionBottomY = -Math.max(2.9, Math.min(4.6, curHeight * 0.2));
+  const reflectionBottomY = -Math.min(3.0, Math.max(2.1, curHeight * 0.1));
 
   return {
     heroTopY,
@@ -753,14 +763,17 @@ export function getBoldTilesPanelLayout(
   hasBadge: boolean,
   flagSizeScale = 1.0,
   rankSizeScale = 1.0,
-  calloutTextLen = 0
+  calloutTextLen = 0,
+  explicitShaftW?: number,
+  explicitShaftD?: number
 ): BoldTilesPanelLayout {
   const fScale = clamp(flagSizeScale, 0.5, 3.0);
   const rScale = clamp(rankSizeScale, 0.6, 1.6);
-  const shaftW = 4.8 * widthScale;
-  const shaftD = shaftW * 0.7;
+  const shaftW = explicitShaftW && explicitShaftW > 0 ? explicitShaftW : 4.8 * widthScale;
+  const shaftD = explicitShaftD && explicitShaftD > 0 ? explicitShaftD : shaftW * 0.7;
+  const panelScale = shaftW / 4.8;
   const flagW = shaftW * 0.85; // Exact 85% of pillar width
-  const flagH = flagW * (2 / 3); // True 3:2 flag proportions (2.72m when 4.08m wide)
+  const flagH = flagW * (2 / 3); // True 3:2 flag proportions
 
   const flagTopOffset = -0.1;
   const flagCenterOffsetY = flagTopOffset - flagH * 0.5;
@@ -768,18 +781,18 @@ export function getBoldTilesPanelLayout(
 
   // Name strip matches 1024x128 canvas (8:1) -> zero horizontal stretch
   const nameW = shaftW * 0.9;
-  const nameH = nameW / 8; // 0.54m
-  const nameOffsetY = flagBottomOffset - 0.3;
+  const nameH = nameW / 8;
+  const nameOffsetY = flagBottomOffset - 0.3 * Math.min(1.2, Math.max(0.75, panelScale));
 
-  // Larger extruded #FFD21F 3D value numbers directly below Name for clear mobile readability
-  const numberScale = 0.96 * widthScale;
-  const numberBaselineOffsetY = nameOffsetY - 0.34 - numberScale;
+  // Extruded #FFD21F 3D value numbers directly below Name for clear mobile readability
+  const numberScale = 0.96 * panelScale;
+  const numberBaselineOffsetY = nameOffsetY - 0.34 * Math.min(1.2, Math.max(0.75, panelScale)) - numberScale;
   const numberMaxW = shaftW * 0.92;
 
   // Smaller Unit directly under number (1024x96 = 10.67:1 unstretched canvas)
-  const unitW = 4.096 * widthScale;
-  const unitH = 0.384 * widthScale;
-  const unitOffsetY = numberBaselineOffsetY - 0.38;
+  const unitW = 4.096 * panelScale;
+  const unitH = 0.384 * panelScale;
+  const unitOffsetY = numberBaselineOffsetY - 0.38 * Math.min(1.2, Math.max(0.75, panelScale));
 
   const panelTopOffset = flagTopOffset;
   const panelBottomOffset = unitOffsetY - unitH * 0.5;
@@ -839,6 +852,65 @@ export function getBoldTilesPanelLayout(
   };
 }
 
+export interface PillarCameraOcclusionContext {
+  allPlacements: readonly PillarPlacement[];
+  allHeights?: readonly number[];
+  allWidthScales?: readonly number[];
+}
+
+function computeForegroundRowClearCamY(
+  placement: PillarPlacement,
+  camPos: [number, number, number],
+  targetBottomY: number,
+  targetZ: number,
+  effShaftW: number,
+  rowContext?: PillarCameraOcclusionContext
+): { maxFgTopY: number; requiredCamY: number } {
+  if (!rowContext || placement.row <= 0) {
+    return { maxFgTopY: 0, requiredCamY: 0 };
+  }
+  const { allPlacements, allHeights, allWidthScales } = rowContext;
+  let maxFgTopY = 0;
+  let requiredCamY = 0;
+  const dzTotal = Math.max(0.5, camPos[2] - targetZ);
+
+  for (let j = 0; j < allPlacements.length; j++) {
+    const fg = allPlacements[j];
+    const dzAhead = fg.z - placement.z;
+    // Only consider closely spaced foreground rows (< 22u ahead), not legacy 48u separated avenues
+    if (dzAhead <= 0.35 || dzAhead >= 22) continue;
+    const fgBoost = fg.scaleBoost ?? 1;
+    const fgHalfW = 2.4 * (allWidthScales?.[j] ?? 1) * fgBoost;
+    const fgHalfD = fgHalfW;
+    const fgFrontZ = fg.z + fgHalfD;
+    const fgBackZ = fg.z - fgHalfD;
+
+    const uFront = clamp((fgFrontZ - targetZ) / dzTotal, 0.08, 0.94);
+    const uBack = clamp((fgBackZ - targetZ) / dzTotal, 0.08, 0.94);
+    const rayXFront = placement.x + (camPos[0] - placement.x) * uFront;
+    const rayXBack = placement.x + (camPos[0] - placement.x) * uBack;
+    const lateralClearance = fgHalfW + effShaftW * 0.55 + 1.35;
+
+    if (
+      Math.abs(fg.x - rayXFront) <= lateralClearance ||
+      Math.abs(fg.x - rayXBack) <= lateralClearance
+    ) {
+      const fgH = (allHeights?.[j] ?? 5) * fgBoost;
+      // Include rooftop flag/pole and floating rank number (~2.95u) so foreground badges don't cut across back-row text
+      const fgClearTopY = fgH + 2.95;
+      maxFgTopY = Math.max(maxFgTopY, fgClearTopY);
+      const rayCamY = targetBottomY + (fgClearTopY - targetBottomY) / uFront;
+      if (fgClearTopY > targetBottomY - 0.6) {
+        const minCraneY = fgClearTopY + 1.4 + (placement.row - 1) * 1.15;
+        requiredCamY = Math.max(requiredCamY, Math.min(fgClearTopY + 13.5, Math.max(rayCamY, minCraneY)));
+      } else {
+        requiredCamY = Math.max(requiredCamY, Math.min(fgClearTopY + 10.5, rayCamY));
+      }
+    }
+  }
+  return { maxFgTopY, requiredCamY };
+}
+
 export function computeCameraPoseForPillar(
   idx: number,
   curHeight: number,
@@ -849,7 +921,8 @@ export function computeCameraPoseForPillar(
   widthScale = 1,
   totalCount = 0,
   theme?: string,
-  flagSizeScale = 1.0
+  flagSizeScale = 1.0,
+  rowContext?: PillarCameraOcclusionContext
 ): CameraPose {
   if (idx < 0 || !entry) {
     return getScaleEndCameraPose(aspect);
@@ -858,64 +931,99 @@ export function computeCameraPoseForPillar(
   const isPortrait = aspect < 1;
   const rankFromTop = totalCount > 0 ? totalCount - 1 - idx : 99;
   const isTop3 = rankFromTop >= 0 && rankFromTop < 3;
-  const boundedH = Math.min(curHeight, 120);
+  const boost = placement.scaleBoost ?? 1;
+  const boundedH = Math.min(curHeight * boost, 140);
+  const effWidthScale = widthScale * boost;
 
   if (theme === 'boldTiles') {
     const hasCallout = Boolean(entry.callout && entry.callout.trim().length > 0);
     const hasBadge = Boolean(entry.subBadge && entry.subBadge.trim().length > 0);
     const hasCard = hasCallout || hasBadge;
-    const panel = getBoldTilesPanelLayout(boundedH, widthScale, aspect, hasCallout, hasBadge, flagSizeScale);
+    const panel = getBoldTilesPanelLayout(
+      boundedH,
+      effWidthScale,
+      aspect,
+      hasCallout,
+      hasBadge,
+      flagSizeScale
+    );
 
     const halfVRad = ((BOLD_TILES_FOV_DEG * 0.5) * Math.PI) / 180;
     const vertHalfTan = Math.tan(halfVRad);
     const horizHalfTan = vertHalfTan * Math.max(0.45, aspect);
 
     const topY = boundedH + panel.headLift;
-    const topHeadroom = hasCard ? (isPortrait ? 1.5 : 1.4) : isPortrait ? 1.5 : 1.65;
-    const topBoundY = topY + (hasCard ? panel.cardTopOffset : panel.rankTopMaxOffset) + topHeadroom;
-    const floorBoundY = -Math.max(1.45, boundedH * 0.14);
+    const contentTopY = topY + (hasCard ? panel.cardTopOffset : panel.rankTopMaxOffset);
+    // ~12% headroom above full top + floating rank number/card so nothing is ever cropped
+    const topHeadroom = Math.max(0.85, contentTopY * 0.14);
+    const topBoundY = contentTopY + topHeadroom;
+    const floorBoundY = -Math.min(1.45, Math.max(1.0, boundedH * 0.05));
 
-    // Frame full tower from floor strip (with cast sun shadows) to rooftop waving flag, rank number & fact card,
-    // and ensure 3 full pillars + part of a 4th appear in 16:9 (both Auto Path and Manual Lock 1.00x).
-    const pitchSpacing = panel.shaftW * 1.2; // width + 0.2 gap = 5.76m
+    // Frame focused pillar as tightly as possible without cropping top/rank/floor strip
     const minHorizHalf = isPortrait
-      ? panel.shaftW * 0.8
-      : pitchSpacing * 1.85; // ~10.65m half-width => 21.3m span = 3 full + partial 4th
+      ? panel.shaftW * 0.95
+      : panel.shaftW * 0.92;
     const distForHoriz = minHorizHalf / horizHalfTan;
-    const vertHalfSpan = (topBoundY - floorBoundY) * 0.545;
+    const vertHalfSpan = (topBoundY - floorBoundY) * 0.52;
     const distForVert = vertHalfSpan / vertHalfTan;
-    const dist = Math.max(distForHoriz, distForVert);
+    let dist = Math.max(distForHoriz, distForVert);
 
-    // Always place camera ~16 degrees to the right (+X) so left warm sun lights +Z front & shades +X side face ~40% darker
-    const yawRad = (16 * Math.PI) / 180;
-    const localDx = dist * Math.sin(yawRad);
-    const localDz = dist * Math.cos(yawRad);
-
+    // Three-quarter angle: yawed 17° to the left (-X) so the pillar's -X side face is clearly visible
+    const yawRad = (-17 * Math.PI) / 180;
     const normalX = Math.sin(placement.rotY);
     const normalZ = Math.cos(placement.rotY);
     const tangentX = Math.cos(placement.rotY);
     const tangentZ = -Math.sin(placement.rotY);
 
-    const lookY = (topBoundY + floorBoundY) * 0.5;
-    // Slight low-angle camera (~2.6° up) kept high enough (>= 4.0m) so the floor strip and shadows are clearly visible
-    const pitchUpRad = (2.6 * Math.PI) / 180;
-    const pitchDrop = dist * Math.tan(pitchUpRad);
-    const camY = Math.max(4.0, lookY - pitchDrop);
+    let lookY = (topBoundY + floorBoundY) * 0.5;
+    let camY = Math.min(lookY - 0.35, Math.max(2.2, boundedH * 0.25));
+
+    const panelReadableBottomY = Math.max(1.3, topY + panel.panelBottomOffset);
+    const targetFrontZ = placement.z + panel.shaftD * 0.45;
+    for (let pass = 0; pass < 2; pass++) {
+      const prelimPos: [number, number, number] = [
+        placement.x + tangentX * (dist * Math.sin(yawRad)) + normalX * (dist * Math.cos(yawRad)),
+        Math.max(1.8, camY),
+        placement.z + tangentZ * (dist * Math.sin(yawRad)) + normalZ * (dist * Math.cos(yawRad)),
+      ];
+      const fgClear = computeForegroundRowClearCamY(
+        placement,
+        prelimPos,
+        panelReadableBottomY,
+        targetFrontZ,
+        panel.shaftW,
+        rowContext
+      );
+      if (fgClear.requiredCamY > camY) {
+        camY = fgClear.requiredCamY;
+        lookY = Math.max(lookY, Math.min(topY + 0.6, Math.max(lookY, topY * 0.72)));
+        dist = Math.max(dist, (camY - lookY) * 2.15 + 4.5);
+      } else {
+        break;
+      }
+    }
+
+    const localDx = dist * Math.sin(yawRad);
+    const localDz = dist * Math.cos(yawRad);
 
     return {
-      pos: [placement.x + tangentX * localDx + normalX * localDz, camY, placement.z + tangentZ * localDx + normalZ * localDz],
+      pos: [placement.x + tangentX * localDx + normalX * localDz, Math.max(1.8, camY), placement.z + tangentZ * localDx + normalZ * localDz],
       look: [placement.x, lookY, placement.z],
     };
   }
 
-  const isRowStartBehind =
-    layout !== 'arc' && layout !== 'singleRow' && placement.row > 0 && placement.col === 0;
+  const isLegacyRowBehind =
+    !isMultiRowGridLayout(layout) &&
+    layout !== 'arc' &&
+    layout !== 'singleRow' &&
+    placement.row > 0;
+  const isRowStartBehind = isLegacyRowBehind && placement.col === 0;
 
   const { heroTopY, reflectionBottomY, shaftW, cardW } = getPillarVisualBounds(
     boundedH,
     entry,
     aspect,
-    widthScale,
+    effWidthScale,
     theme,
     flagSizeScale
   );
@@ -923,16 +1031,15 @@ export function computeCameraPoseForPillar(
   const vertHalfFovTan = Math.tan((22 * Math.PI) / 180);
   const horizHalfFovTan = vertHalfFovTan * Math.max(0.45, aspect);
 
-  // When focusing Row 1+ behind Row 0, keep foreground floor reflections visible & pitch higher over Row 0 rooftops
-  const rowDepthOffset = placement.row > 0 ? (isRowStartBehind ? 0.55 : placement.row * 1.15) : 0;
+  const rowDepthOffset = placement.row > 0 ? (isRowStartBehind ? 0.55 : placement.row * 1.1) : 0;
   const effectiveBottomY = reflectionBottomY - rowDepthOffset;
-  const spanHalfY = (heroTopY - effectiveBottomY) * 0.525;
+  const spanHalfY = (heroTopY - effectiveBottomY) * 0.505;
   const distForVert = spanHalfY / vertHalfFovTan;
   const halfSpanX = Math.max(shaftW * 0.56, cardW * 0.56) + (isPortrait ? 1.05 : 1.65);
   const distForHoriz = halfSpanX / horizHalfFovTan;
   const minDist = isRowStartBehind ? 17.5 : isPortrait ? 19.2 : 15.2;
-  const halfDepthAllow = (theme === 'cash' ? 2.31 : 2.3) * (1 + Math.max(0, widthScale - 1) * 0.35);
-  const scaledDist =
+  const halfDepthAllow = (theme === 'cash' ? 2.31 : 2.3) * (1 + Math.max(0, effWidthScale - 1) * 0.35);
+  let scaledDist =
     Math.max(minDist, distForVert, distForHoriz) + halfDepthAllow + (isTop3 ? 0.6 : 0.2);
 
   const normalX = Math.sin(placement.rotY);
@@ -944,17 +1051,17 @@ export function computeCameraPoseForPillar(
   const camLatAmount = isRowStartBehind
     ? isPortrait
       ? 4.8
-      : 8.2 + Math.max(0, widthScale - 1) * 1.1
+      : 8.2 + Math.max(0, effWidthScale - 1) * 1.1
     : isPortrait
       ? placement.row > 0
         ? 2.25
         : 0.95
-      : (isTop3 ? 3.8 : placement.row > 0 ? 4.4 : 3.1) + Math.max(0, widthScale - 1) * 1.2;
+      : (isTop3 ? 3.8 : placement.row > 0 ? 4.4 : 3.1) + Math.max(0, effWidthScale - 1) * 1.2;
   const lookShiftAmount = isRowStartBehind
     ? 0
     : isPortrait
       ? 0
-      : -placement.dir * ((isTop3 ? 1.35 : 1.55) + Math.max(0, widthScale - 1) * 0.38);
+      : -placement.dir * ((isTop3 ? 1.35 : 1.55) + Math.max(0, effWidthScale - 1) * 0.38);
 
   const camBaseX = placement.x + tangentX * camSideSign * camLatAmount;
   const camBaseZ = placement.z + tangentZ * camSideSign * camLatAmount;
@@ -971,11 +1078,37 @@ export function computeCameraPoseForPillar(
         ? 0.13
         : 0.145;
   const camElev = Math.max(placement.row > 0 ? 4.2 : 2.4, scaledDist * elevRatio);
+  let finalCamY = Math.max(4.1, lookY + camElev);
+
+  if (isMultiRowGridLayout(layout) && placement.row > 0) {
+    const readableBottomY = Math.max(1.2, boundedH * 0.52);
+    for (let pass = 0; pass < 2; pass++) {
+      const prelimPos: [number, number, number] = [
+        camBaseX + normalX * scaledDist,
+        finalCamY,
+        camBaseZ + normalZ * scaledDist,
+      ];
+      const fgClear = computeForegroundRowClearCamY(
+        placement,
+        prelimPos,
+        readableBottomY,
+        placement.z + shaftW * 0.45,
+        shaftW,
+        rowContext
+      );
+      if (fgClear.requiredCamY > finalCamY) {
+        finalCamY = fgClear.requiredCamY;
+        scaledDist = Math.max(scaledDist, (finalCamY - lookY) * 2.1 + 3.5);
+      } else {
+        break;
+      }
+    }
+  }
 
   return {
     pos: [
       camBaseX + normalX * scaledDist,
-      Math.max(4.1, lookY + camElev),
+      finalCamY,
       camBaseZ + normalZ * scaledDist,
     ],
     look: [lookX, lookY, lookZ],
@@ -989,7 +1122,8 @@ export function computeAllPillarsOverviewPose(
   widthScales?: number[],
   scaleIntroEnabled = false,
   theme?: string,
-  flagSizeScale = 1.0
+  flagSizeScale = 1.0,
+  fovDegOverride?: number
 ): CameraPose {
   if (placements.length === 0) return getScaleEndCameraPose(aspect);
   const isBoldTiles = theme === 'boldTiles';
@@ -1002,13 +1136,15 @@ export function computeAllPillarsOverviewPose(
 
   for (let i = 0; i < placements.length; i++) {
     const p = placements[i];
-    const halfW = (isBoldTiles ? 2.4 : 2.45) * (widthScales ? widthScales[i] : 1);
-    const halfD = isBoldTiles ? 1.68 : 2.6;
+    const boost = p.scaleBoost ?? 1;
+    const wScale = (widthScales ? widthScales[i] : 1) * boost;
+    const halfW = (isBoldTiles ? 2.4 : 2.45) * wScale;
+    const halfD = (isBoldTiles ? Math.max(1.68, 2.4 * (widthScales ? widthScales[i] : 1)) : 2.6 * (widthScales ? widthScales[i] : 1)) * boost;
     minX = Math.min(minX, p.x - halfW);
     maxX = Math.max(maxX, p.x + halfW);
     minZ = Math.min(minZ, p.z - halfD);
     maxZ = Math.max(maxZ, p.z + halfD);
-    maxH = Math.max(maxH, targetHeights[i] || 0);
+    maxH = Math.max(maxH, (targetHeights[i] || 0) * boost);
   }
 
   if (scaleIntroEnabled && !isBoldTiles) {
@@ -1023,18 +1159,20 @@ export function computeAllPillarsOverviewPose(
   const isPortrait = aspect < 1;
 
   if (isBoldTiles) {
-    const vertTan = Math.tan(((BOLD_TILES_FOV_DEG * 0.5) * Math.PI) / 180);
+    const overviewFovDeg = fovDegOverride ?? BOLD_TILES_FOV_DEG;
+    const vertTan = Math.tan(((overviewFovDeg * 0.5) * Math.PI) / 180);
     const horizTan = vertTan * Math.max(0.5, aspect);
     const targetWidthFill = isPortrait ? 0.88 : 0.9;
     const distForWidth = (spanX * 0.5) / (targetWidthFill * horizTan);
-    const heroMaxTop = maxH + 4.8 + (fScale - 1) * 2.2;
-    const distForHeight = ((heroMaxTop + 1.8) * 0.56) / vertTan;
+    const heroMaxTop = maxH + 4.4 + (fScale - 1) * 2.0;
+    const distForHeight = ((heroMaxTop + 1.0) * 0.52) / vertTan;
     const distNeeded = Math.max(distForWidth, distForHeight);
     const camZ = frontZ + distNeeded;
     const depthSpan = Math.max(0, maxZ - minZ);
-    const extraDepthLift = Math.max(0, depthSpan - 50) * 0.14;
-    const lookY = Math.max(4.8, heroMaxTop * 0.45);
-    const camY = Math.max(lookY + distNeeded * 0.14 + extraDepthLift, maxH * 0.58 + 4.5, 14.5);
+    const extraDepthLift = Math.max(0, depthSpan - 50) * 0.1;
+    // Keep look target high enough & camera pitch flatter so empty floor below pillars stays <15% of frame height
+    const lookY = Math.max(4.8, heroMaxTop * 0.48);
+    const camY = Math.max(lookY + distNeeded * 0.06 + extraDepthLift, maxH * 0.48 + 3.0, 10.5);
     return {
       pos: [centerX, camY, camZ],
       look: [centerX, lookY, centerZ],
@@ -1155,6 +1293,47 @@ export function getBoldTilesOpeningPoseAtTime(
   return poseMillion;
 }
 
+export function getUnitCubeIntroPoseAtTime(
+  t: number,
+  tl: TimelineInfo,
+  aspect: number,
+  originX: number,
+  s0: number,
+  firstPillarPose?: CameraPose
+): CameraPose {
+  const dur = Math.max(1.0, tl.pillarStart);
+  const s = clamp(t / dur, 0, 1);
+  const isPortrait = aspect < 1;
+
+  // Match computeUnitLadderLayout spacing so framing stays tight across any s0 (1..4)
+  const gap = Math.max(0.8, s0 * 0.65);
+  const x2 = s0 * 0.5 + gap + s0 * 0.5;
+  const x5 = x2 + s0 * 0.5 + gap + s0 * 0.5;
+  const x10 = x5 + s0 * 0.5 + gap + s0 * 1.0;
+  const x25 = x10 + s0 * 1.0 + gap + s0 * 2.5;
+  const midAll = (x25 + s0 * 2.5) * 0.5;
+  const spanAll = x25 + s0 * 3.0;
+
+  const poseClose: CameraPose = {
+    pos: [originX - s0 * 0.55, s0 * (isPortrait ? 0.95 : 0.78), s0 * (isPortrait ? 4.4 : 3.2)],
+    look: [originX, s0 * 0.55, 0],
+  };
+  const poseMid: CameraPose = {
+    pos: [originX + x5 * 0.55, s0 * (isPortrait ? 2.4 : 2.1), Math.max(12, spanAll * (isPortrait ? 0.85 : 0.55))],
+    look: [originX + x5 * 0.55, s0 * 1.9, 0],
+  };
+  const poseWide: CameraPose = {
+    pos: [originX + midAll - s0 * 1.2, s0 * (isPortrait ? 3.2 : 2.8), Math.max(20, spanAll * (isPortrait ? 1.55 : 0.98))],
+    look: [originX + midAll, s0 * 2.6, 0],
+  };
+
+  if (s <= 0.16) return poseClose;
+  if (s <= 0.44) return lerpPose(poseClose, poseMid, smootherstep(0.16, 0.44, s));
+  if (s <= 0.74) return lerpPose(poseMid, poseWide, smootherstep(0.44, 0.74, s));
+  if (firstPillarPose) return lerpPose(poseWide, firstPillarPose, smootherstep(0.74, 1.0, s));
+  return poseWide;
+}
+
 export function evaluateCameraAtTime(
   t: number,
   tl: TimelineInfo,
@@ -1172,8 +1351,13 @@ export function evaluateCameraAtTime(
   if (count === 0) return getScaleEndCameraPose(aspect);
 
   const isBoldTiles = theme === 'boldTiles';
-  const hasOpening = scaleEnabled || (isBoldTiles && tl.scaleDur > 0);
+  const hasOpening = scaleEnabled || Boolean(tl.forceScaleIntro) || (isBoldTiles && tl.scaleDur > 0);
 
+  const rowContext: PillarCameraOcclusionContext = {
+    allPlacements: placements,
+    allHeights: targetHeights,
+    allWidthScales: widthScales,
+  };
   const settledPoses = entries.map((entry, idx) =>
     computeCameraPoseForPillar(
       idx,
@@ -1185,11 +1369,15 @@ export function evaluateCameraAtTime(
       widthScales ? widthScales[idx] : 1,
       count,
       theme,
-      flagSizeScale
+      flagSizeScale,
+      rowContext
     )
   );
 
   if (hasOpening && t < tl.pillarStart) {
+    if (tl.isUnitCubeIntro) {
+      return getUnitCubeIntroPoseAtTime(t, tl, aspect, 14.0, 2.0, settledPoses[0]);
+    }
     if (isBoldTiles && tl.scaleDur >= 4.5) {
       return getBoldTilesOpeningPoseAtTime(t, tl, aspect, settledPoses[0]);
     }
@@ -1198,7 +1386,7 @@ export function evaluateCameraAtTime(
 
   // Entry pose either comes from the adjacent scale intro or a gentle right lead-in
   const entryPose: CameraPose = hasOpening
-    ? isBoldTiles && tl.scaleDur >= 4.5
+    ? tl.isUnitCubeIntro || (isBoldTiles && tl.scaleDur >= 4.5)
       ? settledPoses[0]
       : getScaleEndCameraPose(aspect)
     : isBoldTiles
@@ -1299,12 +1487,11 @@ export function evaluateCameraAtTime(
     }
   }
 
-  // Row wrap occurs between last pillar of row r (key index = r*10 + 10) and first of row r+1 (r*10 + 11)
+  const inferredAlt =
+    isMultiRowGridLayout(layout) && placements.length >= 3 && placements[1].row !== placements[0].row && placements[2].row === placements[0].row;
+  const inferredSplitMode: RowSplitMode = inferredAlt ? 'alternate' : 'split';
   const isRowWrapSeg =
-    layout !== 'arc' &&
-    layout !== 'singleRow' &&
-    seg >= 1 &&
-    Math.floor((seg - 1) / PILLARS_PER_ROW) < Math.floor(seg / PILLARS_PER_ROW);
+    seg >= 1 && isMacroRowWrapTransition(placements, seg - 1, inferredSplitMode, layout);
 
   const dtSeg = Math.max(0.001, keyTimes[seg + 1] - keyTimes[seg]);
   const s = clamp((t - keyTimes[seg]) / dtSeg, 0, 1);
@@ -1327,18 +1514,25 @@ export function evaluateCameraAtTime(
   const vLy = computeTimeVelocities(ly, keyTimes, true);
   const vLz = computeTimeVelocities(lz, keyTimes, true);
 
-  // Smooth C1 turnaround arc at row end: swings outward slightly past the end pillar while looking behind
+  // Smooth C1 turnaround arc at row end (or gentle elevated forward sweep when rows follow rank direction)
   const arcWeight = isRowWrapSeg ? Math.pow(Math.sin(Math.PI * s), 2) : 0;
   const wrapPrevPlacement = seg >= 1 ? placements[seg - 1] : placements[0];
+  const wrapNextPlacement = placements[seg];
+  const isSameDirReset =
+    isRowWrapSeg &&
+    wrapPrevPlacement &&
+    wrapNextPlacement &&
+    wrapPrevPlacement.dir === wrapNextPlacement.dir;
   const outerSign = wrapPrevPlacement ? wrapPrevPlacement.dir : -1;
 
   return {
     pos: [
       cubicHermite(px[seg], px[seg + 1], vPx[seg] * dtSeg, vPx[seg + 1] * dtSeg, u) +
-        arcWeight * outerSign * (isBoldTiles ? 11.0 : 3.4),
+        (isSameDirReset ? 0 : arcWeight * outerSign * (isBoldTiles ? 11.0 : 3.4)),
       cubicHermite(py[seg], py[seg + 1], vPy[seg] * dtSeg, vPy[seg + 1] * dtSeg, u) +
-        arcWeight * (isBoldTiles ? 1.8 : 2.1),
-      cubicHermite(pz[seg], pz[seg + 1], vPz[seg] * dtSeg, vPz[seg + 1] * dtSeg, u),
+        arcWeight * (isSameDirReset ? 4.2 : isBoldTiles ? 1.8 : 2.1),
+      cubicHermite(pz[seg], pz[seg + 1], vPz[seg] * dtSeg, vPz[seg + 1] * dtSeg, u) +
+        (isSameDirReset ? arcWeight * 6.5 : 0),
     ],
     look: [
       cubicHermite(lx[seg], lx[seg + 1], vLx[seg] * dtSeg, vLx[seg + 1] * dtSeg, u),
@@ -1434,7 +1628,12 @@ export function evaluateCameraWithControls(
       widthScales ? widthScales[idx] : 1,
       entries.length,
       theme,
-      flagSizeScale
+      flagSizeScale,
+      {
+        allPlacements: placements,
+        allHeights: targetHeights,
+        allWidthScales: widthScales,
+      }
     );
   } else {
     basePose = evaluateCameraAtTime(
@@ -1665,7 +1864,19 @@ export function validateTemplateConfig(
       | 'shadowSoftness'
       | 'hazeDensity'
       | 'exposure'
-      | 'sunRaysStrength',
+      | 'sunRaysStrength'
+      | 'unitCubeSide'
+      | 'widthGrowthExponent'
+      | 'minPillarHeight'
+      | 'maxPillarHeight'
+      | 'heightExaggeration'
+      | 'footprintScale'
+      | 'blendPercent'
+      | 'pillarGapFactor'
+      | 'rowGapFactor'
+      | 'rowStagger'
+      | 'backRowScaleBoost'
+      | 'rowSplitRatio',
     min: number,
     max: number
   ) => {
@@ -1687,17 +1898,177 @@ export function validateTemplateConfig(
   clampNumField('hazeDensity', 0, 0.03);
   clampNumField('exposure', 0.6, 1.6);
   clampNumField('sunRaysStrength', 0, 0.4);
-  const validCurves = new Set([
-    'power',
+  clampNumField('pillarGapFactor', 0.1, 1.5);
+  clampNumField('rowGapFactor', 0, 1.5);
+  clampNumField('rowStagger', 0, 1);
+  clampNumField('backRowScaleBoost', 0.9, 1.3);
+  clampNumField('rowSplitRatio', 0.15, 0.85);
+  const validLayouts = new Set<CameraLayout>([
+    'singleRow',
+    'twoRows',
+    'threeRows',
     'linear',
-    'log',
+    'zigzag',
+    'arc',
+    'serpentine',
+  ]);
+  if (!sanitized.cameraLayout || !validLayouts.has(sanitized.cameraLayout)) {
+    sanitized.cameraLayout = 'linear';
+  }
+  if (
+    sanitized.rowSplitMode !== undefined &&
+    sanitized.rowSplitMode !== 'split' &&
+    sanitized.rowSplitMode !== 'alternate'
+  ) {
+    delete sanitized.rowSplitMode;
+  }
+  if (
+    sanitized.rowsFollowRankDirection !== undefined &&
+    typeof sanitized.rowsFollowRankDirection !== 'boolean'
+  ) {
+    delete sanitized.rowsFollowRankDirection;
+  }
+  const validCurves = new Set([
+    'realComparison',
+    'linear',
+    'rangeStretch',
     'fixedStep',
+    'blend',
+    'sqrt',
+    'log',
+    'power',
     'multiplier',
     'realRatio',
     'manual',
   ]);
   if (!sanitized.scaleCurve || !validCurves.has(sanitized.scaleCurve)) {
-    sanitized.scaleCurve = 'power';
+    sanitized.scaleCurve = 'realComparison';
+  }
+  if (sanitized.scaleCurve === 'realRatio') {
+    sanitized.scaleCurve = 'realComparison';
+  }
+  clampNumField('unitCubeSide', 1.0, 4.0);
+  clampNumField('widthGrowthExponent', 0, 1 / 3);
+  clampNumField('minPillarHeight', 1.0, 30.0);
+  clampNumField('maxPillarHeight', 8.0, 100.0);
+  clampNumField('heightExaggeration', 0.5, 2.0);
+  clampNumField('footprintScale', 0.6, 1.6);
+  clampNumField('blendPercent', 0, 100);
+  const validEntranceModes = new Set([
+    'preRendered',
+    'growFromGround',
+    'growFromSetHeight',
+    'riseFromUnderground',
+    'slideIn',
+    'dropFromAbove',
+    'tileBuild',
+    'scalePop',
+    'countUpSync',
+  ]);
+  if (
+    sanitized.pillarEntranceMode !== undefined &&
+    !validEntranceModes.has(sanitized.pillarEntranceMode)
+  ) {
+    delete sanitized.pillarEntranceMode;
+  }
+  if (
+    sanitized.pillarEntranceApplyTo !== undefined &&
+    sanitized.pillarEntranceApplyTo !== 'all' &&
+    sanitized.pillarEntranceApplyTo !== 'top5' &&
+    sanitized.pillarEntranceApplyTo !== 'range'
+  ) {
+    delete sanitized.pillarEntranceApplyTo;
+  }
+  if (
+    sanitized.pillarEntranceEasing !== undefined &&
+    sanitized.pillarEntranceEasing !== 'easeOut' &&
+    sanitized.pillarEntranceEasing !== 'easeOutBack' &&
+    sanitized.pillarEntranceEasing !== 'spring' &&
+    sanitized.pillarEntranceEasing !== 'linear'
+  ) {
+    delete sanitized.pillarEntranceEasing;
+  }
+  if (
+    sanitized.pillarEntranceSlideDir !== undefined &&
+    sanitized.pillarEntranceSlideDir !== 'left' &&
+    sanitized.pillarEntranceSlideDir !== 'right' &&
+    sanitized.pillarEntranceSlideDir !== 'back'
+  ) {
+    delete sanitized.pillarEntranceSlideDir;
+  }
+  if (
+    sanitized.pillarEntranceRankMin !== undefined &&
+    (typeof sanitized.pillarEntranceRankMin !== 'number' ||
+      !Number.isFinite(sanitized.pillarEntranceRankMin))
+  ) {
+    delete sanitized.pillarEntranceRankMin;
+  } else if (sanitized.pillarEntranceRankMin !== undefined) {
+    sanitized.pillarEntranceRankMin = Math.max(1, Math.round(sanitized.pillarEntranceRankMin));
+  }
+  if (
+    sanitized.pillarEntranceRankMax !== undefined &&
+    (typeof sanitized.pillarEntranceRankMax !== 'number' ||
+      !Number.isFinite(sanitized.pillarEntranceRankMax))
+  ) {
+    delete sanitized.pillarEntranceRankMax;
+  } else if (sanitized.pillarEntranceRankMax !== undefined) {
+    sanitized.pillarEntranceRankMax = Math.max(1, Math.round(sanitized.pillarEntranceRankMax));
+  }
+  if (sanitized.pillarEntranceDuration !== undefined) {
+    if (
+      typeof sanitized.pillarEntranceDuration !== 'number' ||
+      !Number.isFinite(sanitized.pillarEntranceDuration)
+    ) {
+      delete sanitized.pillarEntranceDuration;
+    } else {
+      sanitized.pillarEntranceDuration = clamp(sanitized.pillarEntranceDuration, 0.4, 3.0);
+    }
+  }
+  if (sanitized.pillarEntranceTriggerLeadSec !== undefined) {
+    if (
+      typeof sanitized.pillarEntranceTriggerLeadSec !== 'number' ||
+      !Number.isFinite(sanitized.pillarEntranceTriggerLeadSec)
+    ) {
+      delete sanitized.pillarEntranceTriggerLeadSec;
+    } else {
+      sanitized.pillarEntranceTriggerLeadSec = clamp(sanitized.pillarEntranceTriggerLeadSec, 0, 4.0);
+    }
+  }
+  if (sanitized.pillarEntranceStaggerSec !== undefined) {
+    if (
+      typeof sanitized.pillarEntranceStaggerSec !== 'number' ||
+      !Number.isFinite(sanitized.pillarEntranceStaggerSec)
+    ) {
+      delete sanitized.pillarEntranceStaggerSec;
+    } else {
+      sanitized.pillarEntranceStaggerSec = clamp(sanitized.pillarEntranceStaggerSec, 0, 0.8);
+    }
+  }
+  if (sanitized.pillarEntranceStartHeightPct !== undefined) {
+    if (
+      typeof sanitized.pillarEntranceStartHeightPct !== 'number' ||
+      !Number.isFinite(sanitized.pillarEntranceStartHeightPct)
+    ) {
+      delete sanitized.pillarEntranceStartHeightPct;
+    } else {
+      sanitized.pillarEntranceStartHeightPct = clamp(sanitized.pillarEntranceStartHeightPct, 10, 90);
+    }
+  }
+  if (
+    sanitized.pillarEntranceShakeEnabled !== undefined &&
+    typeof sanitized.pillarEntranceShakeEnabled !== 'boolean'
+  ) {
+    delete sanitized.pillarEntranceShakeEnabled;
+  }
+  if (sanitized.pillarEntranceShakeAmount !== undefined) {
+    if (
+      typeof sanitized.pillarEntranceShakeAmount !== 'number' ||
+      !Number.isFinite(sanitized.pillarEntranceShakeAmount)
+    ) {
+      delete sanitized.pillarEntranceShakeAmount;
+    } else {
+      sanitized.pillarEntranceShakeAmount = clamp(sanitized.pillarEntranceShakeAmount, 0, 0.4);
+    }
   }
   if (sanitized.powerExponent !== undefined) {
     if (typeof sanitized.powerExponent !== 'number' || Number.isNaN(sanitized.powerExponent)) {
@@ -1710,7 +2081,7 @@ export function validateTemplateConfig(
     if (typeof sanitized.fixedStepUnits !== 'number' || Number.isNaN(sanitized.fixedStepUnits)) {
       delete sanitized.fixedStepUnits;
     } else {
-      sanitized.fixedStepUnits = clamp(sanitized.fixedStepUnits, 0.2, 4.0);
+      sanitized.fixedStepUnits = clamp(sanitized.fixedStepUnits, 0.5, 6.0);
     }
   }
   if (sanitized.multiplierFactor !== undefined) {
@@ -1784,6 +2155,14 @@ export function validateTemplateConfig(
         nextItem.revealHoldSec = clamp(Math.round(nextItem.revealHoldSec * 10) / 10, 0, 15);
       }
     }
+    if (
+      nextItem.rankTrend !== undefined &&
+      nextItem.rankTrend !== 'up' &&
+      nextItem.rankTrend !== 'down' &&
+      nextItem.rankTrend !== 'flat'
+    ) {
+      delete nextItem.rankTrend;
+    }
     return nextItem;
   });
 
@@ -1811,6 +2190,12 @@ export function validateTemplateConfig(
 
   const validSkyModes = new Set([
     'clearBlueDay',
+    'crispCerulean',
+    'summerNoon',
+    'morningMist',
+    'partlyCloudyDramatic',
+    'mediterraneanSun',
+    'springPastel',
     'softCloudy',
     'goldenHour',
     'overcastGrey',
@@ -1858,6 +2243,19 @@ export function validateTemplateConfig(
   ]);
   if (sanitized.cameraStyle !== undefined && !validCameraStyles.has(sanitized.cameraStyle)) {
     delete sanitized.cameraStyle;
+  }
+  if (sanitized.cameraDirectorEnabled !== undefined && typeof sanitized.cameraDirectorEnabled !== 'boolean') {
+    delete sanitized.cameraDirectorEnabled;
+  }
+  if (sanitized.cameraDirectorIntensity !== undefined) {
+    if (
+      typeof sanitized.cameraDirectorIntensity !== 'number' ||
+      Number.isNaN(sanitized.cameraDirectorIntensity)
+    ) {
+      delete sanitized.cameraDirectorIntensity;
+    } else {
+      sanitized.cameraDirectorIntensity = clamp(sanitized.cameraDirectorIntensity, 0.5, 1.5);
+    }
   }
   if (sanitized.cameraMovementSpeed !== undefined) {
     if (typeof sanitized.cameraMovementSpeed !== 'number' || Number.isNaN(sanitized.cameraMovementSpeed)) {

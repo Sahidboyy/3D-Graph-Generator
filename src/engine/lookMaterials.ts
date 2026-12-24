@@ -150,17 +150,28 @@ export function createUnifiedFloorReflectorShader(
         if (uHasReflectionTex < 0.5) {
           return uHorizonColor * 0.72;
         }
-        if (fastMode > 0.5 || blurMul <= 0.08) {
+        float blurT = smoothstep(5.0, 74.0, camDist);
+        if (blurMul <= 0.08) {
           return texture2D(tDiffuse, clamp(projUv, vec2(0.002), vec2(0.998))).rgb;
         }
-        float blurT = smoothstep(4.0, 62.0, camDist);
-        float radius = mix(0.0005, 0.009, blurT) * blurMul;
+        if (fastMode > 0.5) {
+          // Crisp 5-tap cross filter eliminates pixel stair-stepping on half-res targets while keeping reflections sharp
+          float rFast = mix(0.00045, 0.0026, blurT) * blurMul;
+          vec2 s = vec2(rFast / max(0.5, uAspect), rFast);
+          vec3 c = texture2D(tDiffuse, clamp(projUv, vec2(0.002), vec2(0.998))).rgb * 0.44;
+          c += texture2D(tDiffuse, clamp(projUv + vec2(s.x, 0.0), 0.001, 0.999)).rgb * 0.14;
+          c += texture2D(tDiffuse, clamp(projUv - vec2(s.x, 0.0), 0.001, 0.999)).rgb * 0.14;
+          c += texture2D(tDiffuse, clamp(projUv + vec2(0.0, s.y), 0.001, 0.999)).rgb * 0.14;
+          c += texture2D(tDiffuse, clamp(projUv - vec2(0.0, s.y), 0.001, 0.999)).rgb * 0.14;
+          return c;
+        }
+        float radius = mix(0.00028, 0.0044, blurT) * blurMul;
         vec2 stepUv = vec2(radius / max(0.5, uAspect), radius);
-        vec3 refl = texture2D(tDiffuse, projUv).rgb * 0.28;
-        refl += texture2D(tDiffuse, clamp(projUv + vec2(stepUv.x, 0.0), 0.001, 0.999)).rgb * 0.12;
-        refl += texture2D(tDiffuse, clamp(projUv - vec2(stepUv.x, 0.0), 0.001, 0.999)).rgb * 0.12;
-        refl += texture2D(tDiffuse, clamp(projUv + vec2(0.0, stepUv.y), 0.001, 0.999)).rgb * 0.12;
-        refl += texture2D(tDiffuse, clamp(projUv - vec2(0.0, stepUv.y), 0.001, 0.999)).rgb * 0.12;
+        vec3 refl = texture2D(tDiffuse, projUv).rgb * 0.32;
+        refl += texture2D(tDiffuse, clamp(projUv + vec2(stepUv.x, 0.0), 0.001, 0.999)).rgb * 0.11;
+        refl += texture2D(tDiffuse, clamp(projUv - vec2(stepUv.x, 0.0), 0.001, 0.999)).rgb * 0.11;
+        refl += texture2D(tDiffuse, clamp(projUv + vec2(0.0, stepUv.y), 0.001, 0.999)).rgb * 0.11;
+        refl += texture2D(tDiffuse, clamp(projUv - vec2(0.0, stepUv.y), 0.001, 0.999)).rgb * 0.11;
         refl += texture2D(tDiffuse, clamp(projUv + vec2(stepUv.x, stepUv.y) * 0.72, 0.001, 0.999)).rgb * 0.06;
         refl += texture2D(tDiffuse, clamp(projUv + vec2(-stepUv.x, stepUv.y) * 0.72, 0.001, 0.999)).rgb * 0.06;
         refl += texture2D(tDiffuse, clamp(projUv + vec2(stepUv.x, -stepUv.y) * 0.72, 0.001, 0.999)).rgb * 0.06;
@@ -182,20 +193,73 @@ export function createUnifiedFloorReflectorShader(
         vec3 floorRgb = uBaseColor;
 
         if (uFloorMode == 0) {
-          // 1. Glossy Tiles (default Bold Tiles look preserved)
+          // 1. Glossy Architectural Porcelain Slabs (chamfered bevels, stone veining, per-tile tonal variation, matte grout)
           vec2 tileCoord = vWorldPos.xz * 0.25;
+          vec2 tileId = floor(tileCoord);
+          vec2 tileLocal = fract(tileCoord);
           vec2 tileDeriv = max(vec2(0.0001), fwidth(tileCoord));
-          vec2 tileGrid = abs(fract(tileCoord - 0.5) - 0.5) / tileDeriv;
-          float seam = 1.0 - min(min(tileGrid.x, tileGrid.y), 1.0);
-          float seamFade = 1.0 - smoothstep(45.0, 220.0, camDist);
-          float checker = mod(floor(tileCoord.x) + floor(tileCoord.y), 2.0);
-          vec3 tileCol = mix(uBaseColor * 0.97, uBaseColor * 1.03, checker);
-          vec3 groutCol = uBaseColor * 0.74;
-          vec3 litTiles = mix(tileCol, groutCol, seam * 0.72 * seamFade);
+          float maxDeriv = max(tileDeriv.x, tileDeriv.y);
+          // Nyquist-aware distance fade eliminates mid-distance dark grid moiré cleanly
+          float seamFade = (1.0 - smoothstep(0.025, 0.115, maxDeriv)) * (1.0 - smoothstep(42.0, 135.0, camDist));
+          float detailFade = 1.0 - smoothstep(0.022, 0.13, maxDeriv);
+          float microFade = 1.0 - smoothstep(14.0, 75.0, camDist);
 
-          vec3 refl = samplePlanarRefl(projUv, camDist, 1.0, uFastMode);
-          float reflMix = mix(reflBudget * 0.8, min(0.6, reflBudget * 1.06), fresnel);
-          floorRgb = mix(litTiles, refl, clamp(reflMix * distFade, 0.0, 0.6));
+          // Fine crisp antialiased recessed grout line
+          vec2 edgeDist = min(tileLocal, 1.0 - tileLocal);
+          float groutW = max(0.0075, maxDeriv * 0.92);
+          float seamX = 1.0 - smoothstep(groutW * 0.4, groutW * 1.25, edgeDist.x);
+          float seamY = 1.0 - smoothstep(groutW * 0.4, groutW * 1.25, edgeDist.y);
+          float seam = max(seamX, seamY) * seamFade;
+
+          // Analytic chamfered bevel normal around each slab edge
+          float bevelW = 0.042;
+          vec2 bDir = vec2(0.0);
+          if (edgeDist.x < bevelW) {
+            bDir.x = (tileLocal.x < 0.5 ? -1.0 : 1.0) * (1.0 - edgeDist.x / bevelW);
+          }
+          if (edgeDist.y < bevelW) {
+            bDir.y = (tileLocal.y < 0.5 ? -1.0 : 1.0) * (1.0 - edgeDist.y / bevelW);
+          }
+          vec3 tileN = normalize(vec3(bDir.x * 0.30 * detailFade, 1.0, bDir.y * 0.30 * detailFade));
+          vec3 nSun = normalize(uSunDir);
+          float bevelLit = clamp(dot(tileN, nSun) / max(0.25, nSun.y), 0.80, 1.20);
+          // Subtle inner edge ambient occlusion recess next to grout
+          float edgeAo = smoothstep(groutW * 0.8, groutW + 0.038, min(edgeDist.x, edgeDist.y));
+
+          // Per-tile hash tonal + subtle warm/cool variation (no repetitive flat checker)
+          float checker = mod(tileId.x + tileId.y, 2.0);
+          float tileHash = fHash(tileId + vec2(17.3, 41.9));
+          float tileTint = fHash(tileId * 1.7 + vec2(5.1, 29.3));
+          vec3 baseSlab = mix(uBaseColor * 0.94, uBaseColor * 1.05, checker * 0.4 + tileHash * 0.6);
+          baseSlab *= mix(vec3(0.965, 0.985, 1.02), vec3(1.02, 1.0, 0.97), tileTint);
+
+          // Multi-scale honed stone / porcelain veining & mineral speckle
+          vec2 stoneUv = vWorldPos.xz * 0.45 + tileId * vec2(2.71, 1.93);
+          float veinWarp = fFbm(stoneUv * 0.65);
+          float vein = sin(stoneUv.x * 2.1 + stoneUv.y * 1.3 + veinWarp * 4.2) * 0.5 + 0.5;
+          float fineVein = smoothstep(0.62, 0.96, vein) * 0.06;
+          float macroCloud = (fFbm(stoneUv * 0.35 + vec2(8.1, -3.4)) - 0.5) * 0.085;
+          float mineralGrain = (fNoise(vWorldPos.xz * 10.5) - 0.5) * 0.04 * microFade;
+          vec3 slabCol = baseSlab * (1.0 + (macroCloud + fineVein + mineralGrain) * detailFade);
+
+          // Apply chamfer directional lighting & gentle edge AO
+          slabCol *= mix(1.0, bevelLit, detailFade * 0.78) * mix(0.91, 1.0, mix(1.0, edgeAo, seamFade));
+
+          // Refined architectural light-slate matte grout
+          vec3 groutCol = uBaseColor * 0.70 * mix(0.94, 1.05, fNoise(vWorldPos.xz * 18.0) * microFade);
+          vec3 litTiles = mix(slabCol, groutCol, seam * 0.78);
+
+          // Honed gloss variation: matte grout receives zero sharp mirror reflection
+          float polishBreakup = mix(0.86, 1.10, fFbm(stoneUv * 0.9 + vec2(-4.2, 6.7)));
+          float maskGloss = (1.0 - seam * 0.95) * polishBreakup;
+          vec3 refl = samplePlanarRefl(projUv + bDir * 0.0018 * detailFade, camDist, 0.68, uFastMode);
+          float reflMix = mix(reflBudget * 0.84, min(0.6, reflBudget * 1.15), fresnel) * maskGloss;
+          floorRgb = mix(litTiles, refl, clamp(reflMix * distFade, 0.0, 0.58));
+
+          // Crisp sunlit glint along slab bevel edges
+          vec3 hVec = normalize(nSun + viewDir);
+          float bevelGlint = pow(max(0.0, dot(tileN, hVec)), 52.0) * 0.20 * (1.0 - seam) * detailFade;
+          floorRgb += uSunColor * bevelGlint;
         } else if (uFloorMode == 1) {
           // 2. Dark Mirror (near-black glossy floor + thin neon-blue grid lines)
           vec2 gridMajor = vWorldPos.xz * 0.28;
@@ -211,37 +275,55 @@ export function createUnifiedFloorReflectorShader(
 
           vec3 obsidian = mix(uBaseColor, uSecondaryColor, 0.35 * fresnel);
           vec3 gridLit = obsidian + uAccentColor * (majorLine * 0.68 * lineFade + minorLine * 0.14);
-          vec3 refl = samplePlanarRefl(projUv, camDist, 0.25, uFastMode);
+          vec3 refl = samplePlanarRefl(projUv, camDist, 0.22, uFastMode);
           float reflMix = clamp(reflBudget * mix(0.68, 1.12, fresnel) * distFade, 0.0, 0.62);
           floorRgb = mix(gridLit, refl, reflMix);
           floorRgb += uAccentColor * majorLine * 0.22 * lineFade;
         } else if (uFloorMode == 2) {
-          // 3. Wet Concrete (grey concrete with roughness variation & organic puddle reflections)
-          float grain = fFbm(vWorldPos.xz * 0.42);
-          float fineGrain = fNoise(vWorldPos.xz * 3.8);
+          // 3. Wet Concrete (troweled aggregate grey concrete with roughness variation & sharp puddles)
+          float grain = fFbm(vWorldPos.xz * 0.45);
+          float fineGrain = fNoise(vWorldPos.xz * 6.5);
           float puddleField = fFbm(vWorldPos.xz * 0.095 + vec2(3.1, -1.7));
           float puddleMask = smoothstep(0.49, 0.555, puddleField);
-          vec3 dryConc = mix(uBaseColor * 0.88, uBaseColor * 1.1, grain * 0.65 + fineGrain * 0.35);
-          vec3 wetConc = dryConc * 0.52;
+          float jointDeriv = max(0.0001, max(fwidth(vWorldPos.x * 0.14), fwidth(vWorldPos.z * 0.14)));
+          vec2 jointLocal = abs(fract(vWorldPos.xz * 0.14 - 0.5) - 0.5) / jointDeriv;
+          float expJoint = (1.0 - min(min(jointLocal.x, jointLocal.y), 1.0)) * (1.0 - smoothstep(32.0, 140.0, camDist));
+          vec3 dryConc = mix(uBaseColor * 0.86, uBaseColor * 1.12, grain * 0.62 + fineGrain * 0.38);
+          dryConc = mix(dryConc, uBaseColor * 0.56, expJoint * 0.65);
+          vec3 wetConc = dryConc * 0.50;
           vec3 concreteBase = mix(dryConc, wetConc, puddleMask * 0.88);
 
-          vec3 reflDry = samplePlanarRefl(projUv, camDist, 1.35, uFastMode);
-          vec3 reflPuddle = samplePlanarRefl(projUv, camDist, 0.12, uFastMode);
-          float dampRefl = reflBudget * mix(0.18, 0.34, fresnel) * (1.0 - puddleMask);
-          float puddleRefl = reflBudget * mix(0.9, 1.25, fresnel) * puddleMask;
+          vec3 reflDry = samplePlanarRefl(projUv, camDist, 1.05, uFastMode);
+          vec3 reflPuddle = samplePlanarRefl(projUv, camDist, 0.10, uFastMode);
+          float dampRefl = reflBudget * mix(0.16, 0.32, fresnel) * (1.0 - puddleMask) * (1.0 - expJoint * 0.85);
+          float puddleRefl = reflBudget * mix(0.92, 1.25, fresnel) * puddleMask;
           vec3 reflCol = mix(reflDry, reflPuddle, puddleMask);
-          floorRgb = mix(concreteBase, reflCol, clamp((dampRefl + puddleRefl) * distFade, 0.0, 0.62));
+          floorRgb = mix(concreteBase, reflCol, clamp((dampRefl + puddleRefl) * distFade, 0.0, 0.64));
         } else if (uFloorMode == 3) {
-          // 4. Checkerboard Classic (crisp black & white squares to horizon, antialiased)
+          // 4. Checkerboard Classic (polished marble black & white slabs with bevels & micro-grout)
           vec2 sq = vWorldPos.xz * 0.25;
+          vec2 tileId = floor(sq);
+          vec2 tileLocal = fract(sq);
           vec2 deriv = max(vec2(0.0001), fwidth(sq));
-          vec2 fw = clamp(deriv * 1.35, vec2(0.0), vec2(0.5));
-          vec2 p = smoothstep(vec2(0.5) - fw, vec2(0.5) + fw, fract(sq));
-          float checker = mix(p.x, 1.0 - p.x, p.y);
-          vec3 checkerCol = mix(uSecondaryColor, uBaseColor, checker);
+          float maxDeriv = max(deriv.x, deriv.y);
+          float detailFade = 1.0 - smoothstep(0.04, 0.25, maxDeriv);
 
-          vec3 refl = samplePlanarRefl(projUv, camDist, 0.65, uFastMode);
-          float reflMix = clamp(reflBudget * mix(0.65, 1.05, fresnel) * distFade, 0.0, 0.6);
+          vec2 fw = clamp(deriv * 1.25, vec2(0.0), vec2(0.5));
+          vec2 p = smoothstep(vec2(0.5) - fw, vec2(0.5) + fw, tileLocal);
+          float checker = mix(p.x, 1.0 - p.x, p.y);
+          // Subtle marble veining inside each stone square
+          vec2 mUv = vWorldPos.xz * 0.65 + tileId * vec2(1.9, 3.1);
+          float mVein = smoothstep(0.52, 0.94, sin(mUv.x * 2.4 + mUv.y * 1.5 + fFbm(mUv * 0.7) * 4.5) * 0.5 + 0.5);
+          vec3 lightMarble = mix(uBaseColor * 0.94, uBaseColor * 1.03, fFbm(mUv * 0.45)) * (1.0 - mVein * 0.11 * detailFade);
+          vec3 darkMarble = mix(uSecondaryColor * 0.92, uSecondaryColor * 1.28, mVein * 0.42 * detailFade);
+          vec3 checkerCol = mix(darkMarble, lightMarble, checker);
+
+          vec2 edgeDist = min(tileLocal, 1.0 - tileLocal);
+          float seam = (1.0 - smoothstep(0.006, max(0.015, maxDeriv * 1.1), min(edgeDist.x, edgeDist.y))) * detailFade;
+          checkerCol = mix(checkerCol, mix(uSecondaryColor, uBaseColor, 0.28) * 0.75, seam * 0.72);
+
+          vec3 refl = samplePlanarRefl(projUv, camDist, 0.52, uFastMode);
+          float reflMix = clamp(reflBudget * mix(0.65, 1.05, fresnel) * distFade * (1.0 - seam * 0.88), 0.0, 0.6);
           floorRgb = mix(checkerCol, refl, reflMix);
         } else if (uFloorMode == 4) {
           // 5. Sand Dunes (warm desert sand, wind ripples & sunset directional slope shading)

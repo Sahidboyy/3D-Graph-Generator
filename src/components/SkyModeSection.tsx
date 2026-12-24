@@ -59,12 +59,37 @@ function SkyThumbSvg({ def }: { def: SkyModeDef }) {
           <circle cx="31" cy="12" r="3.6" fill="#60a5fa" />
         </g>
       )}
-      {def.defaultCloudAmount > 10 && (
-        <g fill={def.cloudLit} opacity="0.78">
-          <ellipse cx="14" cy="18" rx="8" ry="3.2" />
-          <ellipse cx="29" cy="20" rx="9" ry="3" />
+      {def.defaultCloudAmount > 10 && def.cloudStyle === 'cirrus' && (
+        <g stroke={def.cloudLit} strokeLinecap="round" opacity="0.8">
+          <line x1="5" y1="10" x2="21" y2="8.5" strokeWidth="1.2" />
+          <line x1="20" y1="13" x2="38" y2="11.5" strokeWidth="1.1" />
+          <line x1="8" y1="16" x2="24" y2="15" strokeWidth="0.9" opacity="0.65" />
         </g>
       )}
+      {def.defaultCloudAmount > 10 && def.cloudStyle === 'altocumulus' && (
+        <g fill={def.cloudLit} opacity="0.82">
+          <ellipse cx="9" cy="11" rx="4.5" ry="1.8" />
+          <ellipse cx="21" cy="9.5" rx="5" ry="1.9" />
+          <ellipse cx="34" cy="12" rx="4.5" ry="1.7" />
+          <ellipse cx="14" cy="17.5" rx="6" ry="2.2" />
+          <ellipse cx="30" cy="18.5" rx="5.5" ry="2.1" />
+        </g>
+      )}
+      {def.defaultCloudAmount > 10 && def.cloudStyle === 'hazy' && (
+        <g fill={def.cloudLit} opacity="0.52">
+          <rect x="0" y="19" width="44" height="9" />
+          <ellipse cx="18" cy="16" rx="14" ry="2.1" opacity="0.6" />
+        </g>
+      )}
+      {def.defaultCloudAmount > 10 &&
+        def.cloudStyle !== 'cirrus' &&
+        def.cloudStyle !== 'altocumulus' &&
+        def.cloudStyle !== 'hazy' && (
+          <g fill={def.cloudLit} opacity={def.cloudStyle === 'dramatic' ? '0.92' : '0.8'}>
+            <ellipse cx="13" cy={def.cloudStyle === 'dramatic' ? 16 : 18} rx="8" ry={def.cloudStyle === 'dramatic' ? 4.2 : 3.2} />
+            <ellipse cx="29" cy={def.cloudStyle === 'dramatic' ? 17.5 : 20} rx="9.5" ry={def.cloudStyle === 'dramatic' ? 4.0 : 3} />
+          </g>
+        )}
     </svg>
   );
 }
@@ -196,31 +221,47 @@ export const SkyModeSection: React.FC<SkyModeSectionProps> = ({
             role="listbox"
             aria-label="Sky Mode"
             data-testid="sky-mode-listbox"
-            className="absolute z-40 left-0 right-0 mt-1 max-h-64 overflow-y-auto bg-[#121215] border border-zinc-700 rounded-xl shadow-2xl p-1 flex flex-col gap-0.5"
+            className="absolute z-40 left-0 right-0 mt-1 max-h-80 overflow-y-auto bg-[#121215] border border-zinc-700 rounded-xl shadow-2xl p-1 flex flex-col gap-0.5"
           >
-            {SKY_MODES.map((s) => {
-              const selected = s.id === sky.mode;
+            {(() => {
+              const daylightModes = SKY_MODES.filter((s) => s.group === 'daylight');
+              const otherModes = SKY_MODES.filter((s) => s.group !== 'daylight');
+              const renderOption = (s: SkyModeDef) => {
+                const selected = s.id === sky.mode;
+                return (
+                  <button
+                    key={s.id}
+                    type="button"
+                    role="option"
+                    aria-selected={selected}
+                    onClick={() => handleSelectSky(s.id)}
+                    className={`w-full flex items-center gap-2.5 px-2 py-1.5 rounded-lg text-left transition-colors ${
+                      selected
+                        ? 'bg-[#dc2626]/20 text-white border border-[#dc2626]/50'
+                        : 'hover:bg-zinc-800/80 text-zinc-200 border border-transparent'
+                    }`}
+                  >
+                    <SkyThumbSvg def={s} />
+                    <div className="min-w-0 flex-1">
+                      <div className="text-xs font-medium truncate">{s.label}</div>
+                      <div className="text-[10px] text-zinc-400 truncate">{s.subtitle}</div>
+                    </div>
+                  </button>
+                );
+              };
               return (
-                <button
-                  key={s.id}
-                  type="button"
-                  role="option"
-                  aria-selected={selected}
-                  onClick={() => handleSelectSky(s.id)}
-                  className={`w-full flex items-center gap-2.5 px-2 py-1.5 rounded-lg text-left transition-colors ${
-                    selected
-                      ? 'bg-[#dc2626]/20 text-white border border-[#dc2626]/50'
-                      : 'hover:bg-zinc-800/80 text-zinc-200 border border-transparent'
-                  }`}
-                >
-                  <SkyThumbSvg def={s} />
-                  <div className="min-w-0 flex-1">
-                    <div className="text-xs font-medium truncate">{s.label}</div>
-                    <div className="text-[10px] text-zinc-400 truncate">{s.subtitle}</div>
+                <>
+                  <div className="px-2 pt-1 pb-0.5 text-[10px] font-semibold uppercase tracking-wider text-zinc-400">
+                    Daylight ({daylightModes.length})
                   </div>
-                </button>
+                  {daylightModes.map(renderOption)}
+                  <div className="px-2 pt-2 pb-0.5 mt-1 border-t border-zinc-800 text-[10px] font-semibold uppercase tracking-wider text-zinc-400">
+                    Sunset, Night &amp; Studio
+                  </div>
+                  {otherModes.map(renderOption)}
+                </>
               );
-            })}
+            })()}
           </div>
         )}
       </div>

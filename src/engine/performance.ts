@@ -99,6 +99,57 @@ export function computeEffectiveDpr(
   return Math.max(1, Math.min(safeDpr, spec.maxDpr));
 }
 
+export interface DynamicResState {
+  scale: number;
+  emaFrameMs: number;
+  stableFrames: number;
+}
+
+export function createDynamicResState(): DynamicResState {
+  return { scale: 1.0, emaFrameMs: 16.6, stableFrames: 0 };
+}
+
+/**
+ * Dynamically scales live preview resolution between 1.0x and 0.6x based on measured frame time
+ * instead of dropping frames or switching the user's selected quality preset.
+ */
+export function computeNextDynamicResScale(
+  prev: DynamicResState,
+  frameMs: number,
+  isSoftwareGl: boolean
+): DynamicResState {
+  const safeMs = Number.isFinite(frameMs) && frameMs > 0 ? Math.min(500, frameMs) : prev.emaFrameMs;
+  const ema = prev.emaFrameMs * 0.8 + safeMs * 0.2;
+  const minScale = 0.6;
+  const maxScale = 1.0;
+
+  if (isSoftwareGl) {
+    // Keep software preview crisp and responsive at >= 0.6x without runaway oscillations
+    const target = ema > 85 ? Math.max(minScale, prev.scale - 0.05) : ema < 45 ? Math.min(maxScale, prev.scale + 0.02) : prev.scale;
+    return { scale: Math.round(target * 100) / 100, emaFrameMs: ema, stableFrames: 0 };
+  }
+
+  let nextScale = prev.scale;
+  let stableFrames = prev.stableFrames;
+  if (ema > 34) {
+    nextScale = Math.max(minScale, prev.scale - 0.05);
+    stableFrames = 0;
+  } else if (ema < 20) {
+    stableFrames += 1;
+    if (stableFrames >= 12) {
+      nextScale = Math.min(maxScale, prev.scale + 0.02);
+      stableFrames = 0;
+    }
+  } else {
+    stableFrames = 0;
+  }
+  return {
+    scale: Math.round(nextScale * 100) / 100,
+    emaFrameMs: ema,
+    stableFrames,
+  };
+}
+
 export function computeShadowMapResolution(
   preset: PerformancePreset,
   maxTextureSize: number,

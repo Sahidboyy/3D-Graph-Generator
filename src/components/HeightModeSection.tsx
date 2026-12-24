@@ -1,12 +1,19 @@
 import React, { useId, useMemo } from 'react';
-import { AlertTriangle, BarChart3, ArrowRight } from 'lucide-react';
-import type { ScaleCurve, VideoTemplateConfig } from '../types/template';
+import { AlertTriangle, BarChart3, ArrowRight, Box } from 'lucide-react';
+import type { ScaleCurve, UnitPresetId, VideoTemplateConfig } from '../types/template';
 import {
+  DEFAULT_BLEND_PERCENT,
   DEFAULT_FIXED_STEP_UNITS,
+  DEFAULT_FOOTPRINT_SCALE,
+  DEFAULT_HEIGHT_EXAGGERATION,
+  DEFAULT_MAX_HEIGHT,
   DEFAULT_MAX_HEIGHT_CAP,
+  DEFAULT_MIN_HEIGHT,
   DEFAULT_MULTIPLIER_FACTOR,
   DEFAULT_POWER_EXPONENT,
+  DEFAULT_UNIT_CUBE_SIDE,
   HEIGHT_MODES,
+  MAX_WIDTH_GROWTH_EXPONENT,
   computeAllPillarHeightPlan,
   formatRatioCompact,
 } from '../engine/heightModes';
@@ -23,13 +30,23 @@ export const HeightModeSection: React.FC<HeightModeSectionProps> = ({
   onOpenDataTab,
 }) => {
   const modeSelectId = useId();
+  const unitPresetId = useId();
+  const unitValId = useId();
+  const unitLabelId = useId();
+  const cubeSideId = useId();
+  const widthGrowthId = useId();
   const expId = useId();
   const stepId = useId();
+  const blendId = useId();
   const multId = useId();
+  const minHId = useId();
+  const maxHId = useId();
+  const exagId = useId();
+  const footId = useId();
   const capId = useId();
 
   const plan = useMemo(() => computeAllPillarHeightPlan(config), [config]);
-  const modeDef = HEIGHT_MODES.find((m) => m.id === plan.mode) ?? HEIGHT_MODES[1];
+  const modeDef = HEIGHT_MODES.find((m) => m.id === plan.mode) ?? HEIGHT_MODES[0];
   const maxBarH = Math.max(0.01, ...plan.dims.map((d) => d.height));
 
   return (
@@ -37,6 +54,196 @@ export const HeightModeSection: React.FC<HeightModeSectionProps> = ({
       className="border-t border-zinc-800 pt-3 flex flex-col gap-3"
       data-testid="height-mode-section"
     >
+      {/* THE UNIT CUBE */}
+      <div
+        className="rounded-lg border border-zinc-800/90 bg-[#09090b] p-2.5 flex flex-col gap-2"
+        data-testid="unit-cube-section"
+      >
+        <div className="flex items-center justify-between gap-2">
+          <div className="flex items-center gap-1.5 text-zinc-200 font-semibold text-[11px]">
+            <Box className="w-3.5 h-3.5 text-sky-400" />
+            <span>Unit Cube Standard</span>
+          </div>
+          <span
+            data-testid="resolved-unit-badge"
+            className="text-[10px] font-semibold text-sky-300 bg-sky-950/60 border border-sky-800/60 px-1.5 py-0.5 rounded tabular-nums"
+          >
+            {plan.unit.unitLabel}
+          </span>
+        </div>
+
+        {/* Auto / Manual toggle */}
+        <div className="grid grid-cols-2 gap-1 bg-zinc-950 p-0.5 rounded-md border border-zinc-800/80 text-[10px]">
+          <button
+            type="button"
+            data-testid="unit-mode-auto-btn"
+            onClick={() => onPatchConfig({ unitMode: 'auto' })}
+            className={`py-1 rounded font-medium transition-colors ${
+              plan.unit.mode === 'auto'
+                ? 'bg-zinc-800 text-zinc-100'
+                : 'text-zinc-400 hover:text-zinc-200'
+            }`}
+          >
+            Auto
+          </button>
+          <button
+            type="button"
+            data-testid="unit-mode-manual-btn"
+            onClick={() => onPatchConfig({ unitMode: 'manual' })}
+            className={`py-1 rounded font-medium transition-colors ${
+              plan.unit.mode === 'manual'
+                ? 'bg-zinc-800 text-zinc-100'
+                : 'text-zinc-400 hover:text-zinc-200'
+            }`}
+          >
+            Manual
+          </button>
+        </div>
+
+        {plan.unit.mode === 'manual' && (
+          <div className="flex flex-col gap-1.5">
+            <label htmlFor={unitPresetId} className="sr-only">
+              Unit Preset
+            </label>
+            <select
+              id={unitPresetId}
+              data-testid="unit-preset-select"
+              value={plan.unit.preset}
+              onChange={(e) =>
+                onPatchConfig({ unitPreset: e.target.value as UnitPresetId })
+              }
+              className="w-full bg-[#121215] border border-zinc-800 rounded px-2 py-1 text-[11px] text-zinc-100 focus:outline-none focus:border-zinc-500"
+            >
+              <option value="thousand">Thousand (1,000)</option>
+              <option value="million">Million (1,000,000)</option>
+              <option value="billion">Billion (1,000,000,000)</option>
+              <option value="trillion">Trillion (1,000,000,000,000)</option>
+              <option value="custom">Custom number &amp; label</option>
+            </select>
+
+            {plan.unit.preset === 'custom' && (
+              <div className="grid grid-cols-2 gap-1.5">
+                <div className="flex flex-col gap-0.5">
+                  <label htmlFor={unitValId} className="text-[10px] text-zinc-400">
+                    Unit value
+                  </label>
+                  <input
+                    id={unitValId}
+                    data-testid="unit-custom-value-input"
+                    type="number"
+                    min={0.001}
+                    step="any"
+                    value={config.unitValue ?? plan.unit.unitAbsValue}
+                    onChange={(e) => {
+                      const val = parseFloat(e.target.value);
+                      if (Number.isFinite(val) && val > 0) {
+                        onPatchConfig({ unitValue: val });
+                      }
+                    }}
+                    className="w-full bg-[#121215] border border-zinc-800 rounded px-2 py-1 text-[11px] text-zinc-100 tabular-nums focus:outline-none focus:border-zinc-500"
+                  />
+                </div>
+                <div className="flex flex-col gap-0.5">
+                  <label htmlFor={unitLabelId} className="text-[10px] text-zinc-400">
+                    Cube label
+                  </label>
+                  <input
+                    id={unitLabelId}
+                    data-testid="unit-custom-label-input"
+                    type="text"
+                    placeholder="e.g. 5 MILLION"
+                    value={config.unitLabel ?? ''}
+                    onChange={(e) => onPatchConfig({ unitLabel: e.target.value })}
+                    className="w-full bg-[#121215] border border-zinc-800 rounded px-2 py-1 text-[11px] text-zinc-100 focus:outline-none focus:border-zinc-500"
+                  />
+                </div>
+              </div>
+            )}
+          </div>
+        )}
+
+        {/* Cube side s0 slider */}
+        <div className="flex flex-col gap-1">
+          <div className="flex items-center justify-between text-[11px]">
+            <label htmlFor={cubeSideId} className="text-zinc-300">
+              Cube side (s₀)
+            </label>
+            <div className="flex items-center gap-1.5">
+              <span
+                data-testid="unit-cube-side-value"
+                className="text-zinc-200 font-semibold tabular-nums"
+              >
+                {plan.unitCubeSide.toFixed(1)} u
+              </span>
+              {Math.abs(plan.unitCubeSide - DEFAULT_UNIT_CUBE_SIDE) > 0.05 && (
+                <button
+                  type="button"
+                  onClick={() => onPatchConfig({ unitCubeSide: DEFAULT_UNIT_CUBE_SIDE })}
+                  className="text-[9px] text-zinc-400 hover:text-white px-1 rounded border border-zinc-800"
+                >
+                  Reset
+                </button>
+              )}
+            </div>
+          </div>
+          <input
+            id={cubeSideId}
+            data-testid="unit-cube-side-slider"
+            type="range"
+            min={1.0}
+            max={4.0}
+            step={0.1}
+            value={plan.unitCubeSide}
+            onChange={(e) => onPatchConfig({ unitCubeSide: parseFloat(e.target.value) })}
+            className="w-full accent-sky-400 cursor-pointer"
+          />
+        </div>
+
+        {/* Unit cube toggles */}
+        <div className="flex flex-col gap-1.5 pt-0.5 text-[11px]">
+          <div className="flex items-center justify-between gap-2">
+            <label htmlFor="tpl-unit-intro" className="text-zinc-300 cursor-pointer">
+              Unit Cube Intro (5 s)
+            </label>
+            <input
+              id="tpl-unit-intro"
+              data-testid="unit-cube-intro-toggle"
+              type="checkbox"
+              checked={plan.unitCubeIntroEnabled}
+              onChange={(e) => onPatchConfig({ unitCubeIntroEnabled: e.target.checked })}
+              className="w-3.5 h-3.5 accent-sky-400 cursor-pointer"
+            />
+          </div>
+          <div className="flex items-center justify-between gap-2">
+            <label htmlFor="tpl-ref-cube" className="text-zinc-300 cursor-pointer">
+              Keep reference cube
+            </label>
+            <input
+              id="tpl-ref-cube"
+              data-testid="keep-ref-cube-toggle"
+              type="checkbox"
+              checked={plan.keepReferenceCube}
+              onChange={(e) => onPatchConfig({ keepReferenceCube: e.target.checked })}
+              className="w-3.5 h-3.5 accent-sky-400 cursor-pointer"
+            />
+          </div>
+          <div className="flex items-center justify-between gap-2">
+            <label htmlFor="tpl-cube-count-badge" className="text-zinc-300 cursor-pointer">
+              Show cube count badge
+            </label>
+            <input
+              id="tpl-cube-count-badge"
+              data-testid="show-cube-count-badge-toggle"
+              type="checkbox"
+              checked={plan.showCubeCountBadge}
+              onChange={(e) => onPatchConfig({ showCubeCountBadge: e.target.checked })}
+              className="w-3.5 h-3.5 accent-sky-400 cursor-pointer"
+            />
+          </div>
+        </div>
+      </div>
+
+      {/* PILLAR HEIGHT MODE */}
       <div className="flex items-center justify-between gap-2">
         <div className="flex items-center gap-1.5 text-zinc-200 font-semibold">
           <BarChart3 className="w-3.5 h-3.5 text-[#dc2626]" />
@@ -66,10 +273,7 @@ export const HeightModeSection: React.FC<HeightModeSectionProps> = ({
             value={plan.mode}
             onChange={(e) => {
               const nextMode = e.target.value as ScaleCurve;
-              onPatchConfig({
-                scaleCurve: nextMode,
-                ...(nextMode === 'realRatio' ? { showRealRatioLabels: true } : {}),
-              });
+              onPatchConfig({ scaleCurve: nextMode });
             }}
             className="w-full bg-[#09090b] border border-zinc-800 rounded-lg px-2.5 py-2 text-zinc-100 text-xs focus:outline-none focus:border-zinc-500"
           >
@@ -115,7 +319,21 @@ export const HeightModeSection: React.FC<HeightModeSectionProps> = ({
         </div>
       </div>
 
-      {/* Warning when Linear / Real Ratio smallest pillar < 3% of tallest */}
+      {/* Compressed note for Real Comparison when bisection cannot fit [minH, maxH] with exact volume */}
+      {(plan.mode === 'realComparison' || plan.mode === 'blend') && plan.isCompressed && (
+        <div
+          data-testid="real-comparison-compressed-note"
+          className="rounded-lg border border-amber-700/60 bg-amber-950/35 px-2.5 py-1.5 flex items-center gap-1.5 text-[10px] text-amber-200"
+        >
+          <AlertTriangle className="w-3.5 h-3.5 text-amber-400 shrink-0" />
+          <span>
+            Compressed (exponent p = {plan.compressionExponent.toFixed(2)}) so heights fit Min–Max
+            range.
+          </span>
+        </div>
+      )}
+
+      {/* Warning when Linear smallest pillar < 3% of tallest */}
       {plan.tinySmallestLinearWarning && (
         <div
           data-testid="linear-tiny-warning"
@@ -150,6 +368,105 @@ export const HeightModeSection: React.FC<HeightModeSectionProps> = ({
       )}
 
       {/* Mode-specific controls */}
+      {(plan.mode === 'realComparison' || plan.mode === 'blend') && (
+        <div className="flex flex-col gap-1 bg-[#09090b] border border-zinc-800/80 rounded-lg p-2.5">
+          <div className="flex items-center justify-between text-[11px]">
+            <label htmlFor={widthGrowthId} className="text-zinc-300 font-medium">
+              Width growth (a)
+            </label>
+            <div className="flex items-center gap-2">
+              <span
+                data-testid="width-growth-value"
+                className="text-sky-300 font-semibold tabular-nums"
+              >
+                {plan.widthGrowthExponent.toFixed(3)}
+              </span>
+              <label className="flex items-center gap-1 text-[10px] text-zinc-300 cursor-pointer">
+                <input
+                  type="checkbox"
+                  data-testid="width-growth-auto-toggle"
+                  checked={plan.widthGrowthAuto}
+                  onChange={(e) => onPatchConfig({ widthGrowthAuto: e.target.checked })}
+                  className="w-3 h-3 accent-sky-400 cursor-pointer"
+                />
+                <span>AUTO</span>
+              </label>
+            </div>
+          </div>
+          <input
+            id={widthGrowthId}
+            data-testid="width-growth-slider"
+            type="range"
+            min={0}
+            max={MAX_WIDTH_GROWTH_EXPONENT}
+            step={0.005}
+            disabled={plan.widthGrowthAuto}
+            value={plan.widthGrowthExponent}
+            onChange={(e) =>
+              onPatchConfig({
+                widthGrowthAuto: false,
+                widthGrowthExponent: parseFloat(e.target.value),
+              })
+            }
+            className={`w-full accent-sky-400 ${
+              plan.widthGrowthAuto ? 'opacity-50 cursor-not-allowed' : 'cursor-pointer'
+            }`}
+          />
+          <div className="flex justify-between text-[9px] text-zinc-500">
+            <span>0.000 (fixed width)</span>
+            <span>0.333 (true cube)</span>
+          </div>
+        </div>
+      )}
+
+      {plan.mode === 'blend' && (
+        <div className="flex flex-col gap-1">
+          <div className="flex items-center justify-between text-[11px]">
+            <label htmlFor={blendId} className="text-zinc-300 font-medium">
+              Blend (Fixed Step ↔ Real)
+            </label>
+            <span className="text-zinc-200 font-semibold tabular-nums" data-testid="blend-percent-value">
+              {Math.round(plan.blendPercent ?? DEFAULT_BLEND_PERCENT)}%
+            </span>
+          </div>
+          <input
+            id={blendId}
+            data-testid="blend-percent-slider"
+            type="range"
+            min={0}
+            max={100}
+            step={1}
+            value={plan.blendPercent ?? DEFAULT_BLEND_PERCENT}
+            onChange={(e) => onPatchConfig({ blendPercent: parseFloat(e.target.value) })}
+            className="w-full accent-[#dc2626] cursor-pointer"
+          />
+        </div>
+      )}
+
+      {(plan.mode === 'fixedStep' || plan.mode === 'blend') && (
+        <div className="flex flex-col gap-1">
+          <div className="flex items-center justify-between text-[11px]">
+            <label htmlFor={stepId} className="text-zinc-300 font-medium">
+              Fixed Step per Rank
+            </label>
+            <span className="text-zinc-200 font-semibold tabular-nums" data-testid="fixed-step-value">
+              +{(plan.fixedStepUnits || DEFAULT_FIXED_STEP_UNITS).toFixed(1)} u
+            </span>
+          </div>
+          <input
+            id={stepId}
+            data-testid="fixed-step-slider"
+            type="range"
+            min={0.5}
+            max={6.0}
+            step={0.1}
+            value={plan.fixedStepUnits || DEFAULT_FIXED_STEP_UNITS}
+            onChange={(e) => onPatchConfig({ fixedStepUnits: parseFloat(e.target.value) })}
+            className="w-full accent-[#dc2626] cursor-pointer"
+          />
+        </div>
+      )}
+
       {plan.mode === 'power' && (
         <div className="flex flex-col gap-1">
           <div className="flex items-center justify-between text-[11px]">
@@ -180,30 +497,6 @@ export const HeightModeSection: React.FC<HeightModeSectionProps> = ({
             step={0.02}
             value={plan.powerExponent}
             onChange={(e) => onPatchConfig({ powerExponent: parseFloat(e.target.value) })}
-            className="w-full accent-[#dc2626] cursor-pointer"
-          />
-        </div>
-      )}
-
-      {plan.mode === 'fixedStep' && (
-        <div className="flex flex-col gap-1">
-          <div className="flex items-center justify-between text-[11px]">
-            <label htmlFor={stepId} className="text-zinc-300 font-medium">
-              Height Step per Rank
-            </label>
-            <span className="text-zinc-200 font-semibold tabular-nums" data-testid="fixed-step-value">
-              +{plan.fixedStepUnits.toFixed(1)}x units
-            </span>
-          </div>
-          <input
-            id={stepId}
-            data-testid="fixed-step-slider"
-            type="range"
-            min={0.3}
-            max={3.0}
-            step={0.1}
-            value={plan.fixedStepUnits || DEFAULT_FIXED_STEP_UNITS}
-            onChange={(e) => onPatchConfig({ fixedStepUnits: parseFloat(e.target.value) })}
             className="w-full accent-[#dc2626] cursor-pointer"
           />
         </div>
@@ -249,6 +542,116 @@ export const HeightModeSection: React.FC<HeightModeSectionProps> = ({
           )}
         </div>
       )}
+
+      {/* Common Height / Footprint controls */}
+      <div className="bg-[#09090b] border border-zinc-800/80 rounded-lg p-2.5 flex flex-col gap-2">
+        <div className="grid grid-cols-2 gap-2.5">
+          <div className="flex flex-col gap-1">
+            <div className="flex items-center justify-between text-[10px]">
+              <label htmlFor={minHId} className="text-zinc-300">
+                Min Height
+              </label>
+              <span className="text-zinc-200 font-semibold tabular-nums" data-testid="min-height-value">
+                {plan.minHeight.toFixed(1)} u
+              </span>
+            </div>
+            <input
+              id={minHId}
+              data-testid="min-height-slider"
+              type="range"
+              min={1}
+              max={24}
+              step={0.5}
+              value={config.minPillarHeight ?? DEFAULT_MIN_HEIGHT}
+              onChange={(e) => onPatchConfig({ minPillarHeight: parseFloat(e.target.value) })}
+              className="w-full accent-[#dc2626] cursor-pointer"
+            />
+          </div>
+
+          <div className="flex flex-col gap-1">
+            <div className="flex items-center justify-between text-[10px]">
+              <label htmlFor={maxHId} className="text-zinc-300">
+                Max Height
+              </label>
+              <span className="text-zinc-200 font-semibold tabular-nums" data-testid="max-height-value">
+                {plan.maxHeight.toFixed(0)} u
+              </span>
+            </div>
+            <input
+              id={maxHId}
+              data-testid="max-height-slider"
+              type="range"
+              min={10}
+              max={80}
+              step={1}
+              value={plan.maxHeight ?? DEFAULT_MAX_HEIGHT}
+              onChange={(e) => onPatchConfig({ maxPillarHeight: parseFloat(e.target.value) })}
+              className="w-full accent-[#dc2626] cursor-pointer"
+            />
+          </div>
+        </div>
+
+        <div className="grid grid-cols-2 gap-2.5">
+          <div className="flex flex-col gap-1">
+            <div className="flex items-center justify-between text-[10px]">
+              <label htmlFor={exagId} className="text-zinc-300">
+                Exaggeration
+              </label>
+              <span className="text-zinc-200 font-semibold tabular-nums" data-testid="height-exag-value">
+                {(plan.heightExaggeration ?? DEFAULT_HEIGHT_EXAGGERATION).toFixed(2)}x
+              </span>
+            </div>
+            <input
+              id={exagId}
+              data-testid="height-exag-slider"
+              type="range"
+              min={0.5}
+              max={2.0}
+              step={0.05}
+              value={plan.heightExaggeration ?? DEFAULT_HEIGHT_EXAGGERATION}
+              onChange={(e) => onPatchConfig({ heightExaggeration: parseFloat(e.target.value) })}
+              className="w-full accent-[#dc2626] cursor-pointer"
+            />
+          </div>
+
+          <div className="flex flex-col gap-1">
+            <div className="flex items-center justify-between text-[10px]">
+              <label htmlFor={footId} className="text-zinc-300">
+                Footprint
+              </label>
+              <span className="text-zinc-200 font-semibold tabular-nums" data-testid="footprint-scale-value">
+                {(plan.footprintScale ?? DEFAULT_FOOTPRINT_SCALE).toFixed(2)}x
+              </span>
+            </div>
+            <input
+              id={footId}
+              data-testid="footprint-scale-slider"
+              type="range"
+              min={0.6}
+              max={1.6}
+              step={0.05}
+              value={plan.footprintScale ?? DEFAULT_FOOTPRINT_SCALE}
+              onChange={(e) => onPatchConfig({ footprintScale: parseFloat(e.target.value) })}
+              className="w-full accent-[#dc2626] cursor-pointer"
+            />
+          </div>
+        </div>
+      </div>
+
+      {/* Show step line toggle */}
+      <div className="flex items-center justify-between gap-2 text-[11px]">
+        <label htmlFor="tpl-step-line" className="text-zinc-300 cursor-pointer">
+          Show step line (gold previous height &amp; +delta)
+        </label>
+        <input
+          id="tpl-step-line"
+          data-testid="show-step-line-toggle"
+          type="checkbox"
+          checked={plan.showStepLine}
+          onChange={(e) => onPatchConfig({ showStepLine: e.target.checked })}
+          className="w-3.5 h-3.5 accent-amber-400 cursor-pointer"
+        />
+      </div>
 
       {/* Real Ratio Labels toggle */}
       <div className="flex items-center justify-between gap-2 text-[11px]">

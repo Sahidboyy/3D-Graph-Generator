@@ -36,6 +36,12 @@ export type PillarColorMode = 'perItem' | 'singleAccent' | 'twoToneGradient';
 
 export type SkyModeId =
   | 'clearBlueDay'
+  | 'crispCerulean'
+  | 'summerNoon'
+  | 'morningMist'
+  | 'partlyCloudyDramatic'
+  | 'mediterraneanSun'
+  | 'springPastel'
   | 'softCloudy'
   | 'goldenHour'
   | 'overcastGrey'
@@ -49,15 +55,45 @@ export type SkyModeId =
   | 'customGradient'
   | 'customImage';
 
-export type CameraLayout = 'linear' | 'zigzag' | 'arc' | 'serpentine' | 'singleRow';
-export type ScaleCurve =
-  | 'power'
+export type CameraLayout =
+  | 'singleRow'
+  | 'twoRows'
+  | 'threeRows'
   | 'linear'
-  | 'log'
+  | 'zigzag'
+  | 'arc'
+  | 'serpentine';
+export type RowSplitMode = 'split' | 'alternate';
+export type ScaleCurve =
+  | 'realComparison'
+  | 'linear'
+  | 'rangeStretch'
   | 'fixedStep'
+  | 'blend'
+  | 'sqrt'
+  | 'log'
+  | 'power'
   | 'multiplier'
   | 'realRatio'
   | 'manual';
+
+export type UnitMode = 'auto' | 'manual';
+export type UnitPresetId = 'thousand' | 'million' | 'billion' | 'trillion' | 'custom';
+
+export type PillarEntranceMode =
+  | 'preRendered'
+  | 'growFromGround'
+  | 'growFromSetHeight'
+  | 'riseFromUnderground'
+  | 'slideIn'
+  | 'dropFromAbove'
+  | 'tileBuild'
+  | 'scalePop'
+  | 'countUpSync';
+
+export type PillarEntranceApplyTo = 'all' | 'top5' | 'range';
+export type PillarEntranceEasing = 'easeOut' | 'easeOutBack' | 'spring' | 'linear';
+export type PillarEntranceSlideDir = 'left' | 'right' | 'back';
 export type AspectMode = '16:9' | '9:16';
 export type ExportResolution = '720p' | '1080p' | '4k';
 export type ExportFps = 30 | 60;
@@ -123,6 +159,7 @@ export interface RankingItem {
   scaleBadge?: string; // non-red scale reference tag shown on pillar (e.g. "Smallest state")
   isMysteryReveal?: boolean; // hide pillar behind "?" until camera reaches it
   revealHoldSec?: number; // hold seconds on mystery reveal
+  rankTrend?: 'up' | 'down' | 'flat'; // optional 3D up/down triangle next to rank (#N)
 }
 
 export interface ScaleIntroConfig {
@@ -206,7 +243,16 @@ export interface VideoTemplateConfig {
   skyCustomImageUrl?: string;
   cameraLayout: CameraLayout;
   panDirection?: 'rightToLeft' | 'leftToRight';
+  pillarGapFactor?: number; // gap between neighbours = factor * avg width (0.1..1.5, default 0.35)
+  rowGapFactor?: number; // clear Z distance between rows = factor * avg depth (0..1.5, default 0.25)
+  rowStagger?: number; // sideways stagger fraction of a pitch (0..1, default 0.5)
+  backRowScaleBoost?: number; // scale boost for back rows (0.9..1.3, default 1.0)
+  rowSplitMode?: RowSplitMode; // 'split' (smaller in front, larger in back) | 'alternate'
+  rowSplitRatio?: number; // front-row split fraction (0.2..0.8, default auto)
+  rowsFollowRankDirection?: boolean; // default true on twoRows/threeRows; false = serpentine wrap
   cameraStyle?: CameraStyleId;
+  cameraDirectorEnabled?: boolean; // default true (auto-directs camera styles by rank)
+  cameraDirectorIntensity?: number; // 0.5..1.5, default 1.0
   cameraMovementSpeed?: number; // 0.4..2.0, default 1.0
   cameraEaseAmount?: number; // 0..100, default 65
   cameraSlowdown?: number; // 0..85 (%), default 65 (slows to ~35% cruising speed at pillars)
@@ -241,14 +287,42 @@ export interface VideoTemplateConfig {
   rankSizeScale?: number; // 0.6..1.6, default 1.0
   rankGlowStrength?: number; // 0..100, default 25
   scaleCurve: ScaleCurve;
+  unitMode?: UnitMode; // default 'auto'
+  unitPreset?: UnitPresetId; // manual preset: thousand/million/billion/trillion/custom
+  unitValue?: number; // manual absolute unit value (e.g. 1_000_000)
+  unitLabel?: string; // manual unit label (e.g. '1 MILLION')
+  unitCubeSide?: number; // s0 default 2.0 (slider 1..4)
+  unitCubeIntroEnabled?: boolean; // default true on realComparison (5s intro)
+  keepReferenceCube?: boolean; // default true
+  showCubeCountBadge?: boolean; // default false ("= 21 cubes")
+  widthGrowthAuto?: boolean; // default true (bisection 0..0.333)
+  widthGrowthExponent?: number; // a in [0..0.333]
+  minPillarHeight?: number; // default 6 (at least 3*s0 in realComparison)
+  maxPillarHeight?: number; // default 40
+  heightExaggeration?: number; // 0.5..2.0, default 1.0
+  footprintScale?: number; // 0.6..1.6, default 1.0
+  blendPercent?: number; // 0..100, default 50
+  showStepLine?: boolean; // default false (gold line at previous pillar height)
   powerExponent?: number; // 0.3..1.0, default 0.42
-  fixedStepUnits?: number; // 0.3..3.0, default 1.0
+  fixedStepUnits?: number; // 0.5..6.0, default 1.0
   multiplierFactor?: number; // 1.1..3.0, default 1.25
-  showRealRatioLabels?: boolean; // default true in 'realRatio' mode
+  showRealRatioLabels?: boolean; // default true in legacy 'realRatio' mode
   maxHeightCapEnabled?: boolean;
   maxHeightCap?: number; // 8..80 world units, default 26
   brokenPillarCap?: boolean; // zigzag break mark when capped, default true
   showNotToScaleTag?: boolean; // default true
+  pillarEntranceMode?: PillarEntranceMode; // default 'growFromGround'
+  pillarEntranceApplyTo?: PillarEntranceApplyTo; // default 'all'
+  pillarEntranceRankMin?: number; // default 1
+  pillarEntranceRankMax?: number; // default 10
+  pillarEntranceDuration?: number; // 0.4..3.0s
+  pillarEntranceEasing?: PillarEntranceEasing; // easeOut/easeOutBack/spring/linear
+  pillarEntranceTriggerLeadSec?: number; // default 1.4s before camera reaches pillar
+  pillarEntranceStaggerSec?: number; // default 0.15s for grouped pillars
+  pillarEntranceStartHeightPct?: number; // 10..90%, default 35%
+  pillarEntranceSlideDir?: PillarEntranceSlideDir; // left/right/back, default 'left'
+  pillarEntranceShakeEnabled?: boolean; // default false
+  pillarEntranceShakeAmount?: number; // 0..0.4 degrees, default 0.2
   secondsPerItem: number;
   introHookDuration?: number; // custom establishing intro hook duration (seconds)
   outroDuration?: number; // custom closing/outro duration (seconds)
@@ -274,6 +348,7 @@ export interface TimelineInfo {
   outroDur: number;
   totalDuration: number;
   forceScaleIntro?: boolean;
+  isUnitCubeIntro?: boolean;
 }
 
 export type ActPhase = 'intro' | 'scale' | 'pillars' | 'overview' | 'spotlight' | 'outro';

@@ -1,5 +1,6 @@
 import React, { useMemo, useState } from 'react';
 import {
+  AlertTriangle,
   ArrowDown,
   ArrowUp,
   ArrowUpDown,
@@ -25,20 +26,20 @@ import type {
   AspectMode,
   CameraControlMode,
   CameraControlSettings,
-  CameraLayout,
   ScaleCurve,
-  ThemeId,
   VideoTemplateConfig,
 } from '../types/template';
 import { LookStylePicker } from './LookStylePicker';
 import { LightingEffectsSection } from './LightingEffectsSection';
 import { SkyModeSection } from './SkyModeSection';
 import { HeightModeSection } from './HeightModeSection';
+import { PillarEntranceSection } from './PillarEntranceSection';
 import { FlagStyleSection } from './FlagStyleSection';
 import { RankStyleSection } from './RankStyleSection';
 import { TitleOverlaySection } from './TitleOverlaySection';
 import { CameraModeSection } from './CameraModeSection';
-import { computeDefaultManualPct } from '../engine/heightModes';
+import { PillarLayoutSection } from './PillarLayoutSection';
+import { computeAllPillarHeightPlan, computeDefaultManualPct } from '../engine/heightModes';
 import { PILLAR_VIDEO_RIGHTS_NOTICE } from '../engine/pillarVideo';
 
 export type InspectorTab = 'design' | 'data' | 'camera' | 'audio' | 'ai';
@@ -123,6 +124,9 @@ export const StudioInspector: React.FC<StudioInspectorProps> = ({
   const [dragRowIdx, setDragRowIdx] = useState<number | null>(null);
   const [dragOverRowIdx, setDragOverRowIdx] = useState<number | null>(null);
   const [videoErrors, setVideoErrors] = useState<Record<number, string>>({});
+  const [showDebugTable, setShowDebugTable] = useState(true);
+
+  const heightPlan = useMemo(() => computeAllPillarHeightPlan(config), [config]);
 
   const updateField = <K extends keyof VideoTemplateConfig>(
     key: K,
@@ -289,27 +293,6 @@ export const StudioInspector: React.FC<StudioInspectorProps> = ({
 
             <TitleOverlaySection config={config} onPatchConfig={patchConfig} />
 
-            <div>
-              <label htmlFor="tpl-theme" className="text-zinc-400 font-medium block mb-1.5">
-                3D Theme
-              </label>
-              <select
-                id="tpl-theme"
-                value={config.theme}
-                onChange={(e) => updateField('theme', e.target.value as ThemeId)}
-                className="w-full bg-[#09090b] border border-zinc-800 rounded-lg px-3 py-2 text-zinc-100 focus:outline-none focus:border-zinc-500"
-              >
-                <option value="boldTiles">Bold Tiles</option>
-                <option value="cash">Cash Bills ($100)</option>
-                <option value="mosaic">Social Mosaic (TikTok/IG)</option>
-                <option value="marble">Historical Marble</option>
-                <option value="trophy">World Cup Trophy</option>
-                <option value="skyscraper">Glass Skyscraper</option>
-                <option value="cyber">Cyber Neon</option>
-                <option value="gold">Luxury Gold</option>
-              </select>
-            </div>
-
             <LookStylePicker config={config} onPatchConfig={patchConfig} />
 
             <LightingEffectsSection config={config} onPatchConfig={patchConfig} />
@@ -321,6 +304,8 @@ export const StudioInspector: React.FC<StudioInspectorProps> = ({
               onPatchConfig={patchConfig}
               onOpenDataTab={() => onTabChange('data')}
             />
+
+            <PillarEntranceSection config={config} onPatchConfig={patchConfig} />
 
             <FlagStyleSection config={config} onPatchConfig={patchConfig} />
 
@@ -474,6 +459,108 @@ export const StudioInspector: React.FC<StudioInspectorProps> = ({
                 <Plus className="w-3.5 h-3.5" />
                 <span>Add Pillar</span>
               </button>
+            </div>
+
+            {/* Height Difference Validation Warnings */}
+            {heightPlan.validationWarnings.length > 0 && (
+              <div
+                data-testid="height-validation-warnings"
+                className="rounded-lg border border-amber-700/60 bg-amber-950/35 px-2.5 py-2 flex flex-col gap-1 text-[10px] text-amber-200"
+              >
+                <div className="flex items-center gap-1.5 font-semibold">
+                  <AlertTriangle className="w-3.5 h-3.5 text-amber-400 shrink-0" />
+                  <span>
+                    {heightPlan.validationWarnings.length} adjacent{' '}
+                    {heightPlan.validationWarnings.length === 1 ? 'pair has' : 'pairs have'} ≥3%
+                    value diff but &lt;6% height diff
+                  </span>
+                </div>
+                <div className="max-h-24 overflow-y-auto flex flex-col gap-0.5 text-[10px] text-amber-100/90 tabular-nums">
+                  {heightPlan.validationWarnings.map((w) => (
+                    <div key={`${w.prevIndex}-${w.index}`} className="truncate">
+                      • {w.prevName} → {w.name}: +{w.valueDiffPct.toFixed(1)}% value vs{' '}
+                      {w.heightDiffPct.toFixed(1)}% height
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
+
+            {/* Collapsible Height / Volume Debug Table */}
+            <div className="rounded-lg border border-zinc-800 bg-[#09090b] overflow-hidden">
+              <button
+                type="button"
+                data-testid="toggle-debug-table-btn"
+                onClick={() => setShowDebugTable((v) => !v)}
+                className="w-full px-2.5 py-1.5 flex items-center justify-between text-[11px] text-zinc-200 hover:bg-zinc-900/70 transition-colors"
+              >
+                <span className="font-semibold">
+                  Height Debug Table ({heightPlan.debugRows.length})
+                </span>
+                <span className="text-[10px] text-zinc-400 tabular-nums">
+                  {heightPlan.mode === 'realComparison'
+                    ? `a=${heightPlan.widthGrowthExponent.toFixed(3)} • s₀=${heightPlan.unitCubeSide.toFixed(1)}`
+                    : heightPlan.mode}
+                  {showDebugTable ? ' ▾' : ' ▸'}
+                </span>
+              </button>
+              {showDebugTable && (
+                <div
+                  data-testid="height-debug-table"
+                  className="max-h-56 overflow-auto border-t border-zinc-800/80"
+                >
+                  <table className="w-full text-[9.5px] tabular-nums border-collapse">
+                    <thead className="sticky top-0 bg-zinc-950 text-zinc-400">
+                      <tr>
+                        <th className="text-left px-1.5 py-1 font-medium">#</th>
+                        <th className="text-left px-1.5 py-1 font-medium">Name</th>
+                        <th className="text-right px-1.5 py-1 font-medium">Val</th>
+                        <th className="text-right px-1.5 py-1 font-medium">r</th>
+                        <th className="text-right px-1.5 py-1 font-medium">W×D</th>
+                        <th className="text-right px-1.5 py-1 font-medium">H</th>
+                        <th
+                          className="text-right px-1.5 py-1 font-medium"
+                          title="h × w² / (s₀³ × r)"
+                        >
+                          VolChk
+                        </th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-zinc-800/60 text-zinc-300">
+                      {heightPlan.debugRows.map((row) => {
+                        const ok = Math.abs(row.volumeCheck - 1) < 0.015;
+                        return (
+                          <tr key={row.index} className="hover:bg-zinc-900/50">
+                            <td className="px-1.5 py-1 text-zinc-500">{row.rank}</td>
+                            <td className="px-1.5 py-1 max-w-[92px] truncate" title={row.name}>
+                              {row.name}
+                            </td>
+                            <td className="px-1.5 py-1 text-right">{row.value.toFixed(1)}</td>
+                            <td className="px-1.5 py-1 text-right">{row.ratioR.toFixed(1)}</td>
+                            <td className="px-1.5 py-1 text-right">
+                              {row.width.toFixed(2)}×{row.depth.toFixed(2)}
+                            </td>
+                            <td className="px-1.5 py-1 text-right text-zinc-100 font-medium">
+                              {row.height.toFixed(2)}
+                            </td>
+                            <td
+                              className={`px-1.5 py-1 text-right font-semibold ${
+                                heightPlan.mode === 'realComparison'
+                                  ? ok
+                                    ? 'text-emerald-400'
+                                    : 'text-amber-400'
+                                  : 'text-zinc-500'
+                              }`}
+                            >
+                              {row.volumeCheck.toFixed(2)}
+                            </td>
+                          </tr>
+                        );
+                      })}
+                    </tbody>
+                  </table>
+                </div>
+              )}
             </div>
 
             {/* Data Table Rows */}
@@ -952,23 +1039,10 @@ export const StudioInspector: React.FC<StudioInspectorProps> = ({
               </button>
             </div>
 
-            <div>
-              <label htmlFor="tpl-layout" className="text-zinc-400 font-medium block mb-1.5">
-                Camera Path
-              </label>
-              <select
-                id="tpl-layout"
-                value={config.cameraLayout}
-                onChange={(e) => updateField('cameraLayout', e.target.value as CameraLayout)}
-                className="w-full bg-[#09090b] border border-zinc-800 rounded-lg px-3 py-2 text-zinc-100 focus:outline-none focus:border-zinc-500"
-              >
-                <option value="linear">10-Per-Row Serpentine (R → L / L → R)</option>
-                <option value="singleRow">Single Row (All in One Row R → L)</option>
-                <option value="zigzag">Zigzag Sweeps (10/Row)</option>
-                <option value="serpentine">Multi-Row Parade</option>
-                <option value="arc">3D Arena Arc</option>
-              </select>
-            </div>
+            <PillarLayoutSection
+              config={config}
+              onPatchConfig={patchConfig}
+            />
 
             <CameraModeSection
               config={config}

@@ -7,10 +7,12 @@ import {
   resolveEffectiveSky,
 } from './skyModes';
 
-test('All 13 Sky Modes exist with valid lighting, sun, fog, and cloud defaults', () => {
-  assert.equal(SKY_MODES.length, 13);
+test('All 19 Sky Modes exist with 8 daylight variations and valid lighting, sun, fog, and cloud defaults', () => {
+  assert.equal(SKY_MODES.length, 19);
   const ids = new Set(SKY_MODES.map((s) => s.id));
-  assert.equal(ids.size, 13);
+  assert.equal(ids.size, 19);
+  const daylight = SKY_MODES.filter((s) => s.group === 'daylight');
+  assert.equal(daylight.length, 8);
   for (const s of SKY_MODES) {
     assert.ok(s.sunIntensity > 0);
     assert.ok(s.hemiIntensity > 0);

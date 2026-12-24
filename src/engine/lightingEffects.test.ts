@@ -220,32 +220,38 @@ test('default Golden Hour resolved lighting matches exact cinematic target speci
   assert.equal(resolved.sliders.sunAzimuth, DEFAULT_SUN_AZIMUTH);
   assert.equal(resolved.sliders.sunElevation, DEFAULT_SUN_ELEVATION);
 
-  assert.equal(resolved.shadowColorHex, '#1a2a4a');
+  assert.equal(resolved.shadowColorHex, '#152442');
   assert.equal(resolved.shadowOpacity, DEFAULT_SHADOW_STRENGTH);
   assert.equal(resolved.castShadowsEnabled, true);
   assert.equal(resolved.shadowRadius, DEFAULT_SHADOW_SOFTNESS);
   assert.equal(resolved.shadowBias, -0.0004);
   assert.equal(resolved.shadowNormalBias, 0.03);
 
-  assert.equal(resolved.hemiSkyHex, '#9CC7FF');
-  assert.equal(resolved.hemiGroundHex, '#C9B07A');
-  assert.equal(resolved.hemiIntensity, 0.45);
-  assert.equal(resolved.fillColorHex, '#8DB8FF');
-  assert.equal(resolved.fillIntensity, 0.5);
+  assert.equal(resolved.hemiSkyHex, '#8AB8F0');
+  assert.equal(resolved.hemiGroundHex, '#B89B6A');
+  assert.equal(resolved.hemiIntensity, 0.4);
+  assert.equal(resolved.fillColorHex, '#7AA8F0');
+  assert.equal(resolved.fillIntensity, 0.42);
 
   assert.equal(resolved.rimEnabled, true);
-  assert.equal(resolved.rimColorHex, '#FFE2B0');
-  assert.equal(resolved.rimIntensity, 0.8);
+  assert.equal(resolved.rimColorHex, '#FFE0B0');
+  assert.equal(resolved.rimIntensity, 0.3);
 
-  assert.equal(resolved.skyZenithHex, '#3E7BD8');
-  assert.equal(resolved.skyMidHex, '#8CB8EE');
-  assert.equal(resolved.skyHorizonHex, '#FFD7A8');
+  // Total ambient + hemi + fill + rim stays at ~35% of sun intensity
+  const nonSunTotal = resolved.hemiIntensity + resolved.fillIntensity + resolved.rimIntensity;
+  assert.ok(Math.abs(nonSunTotal / resolved.sunIntensity - 0.35) < 0.02);
+
+  assert.equal(resolved.skyZenithHex, '#16469A');
+  assert.equal(resolved.skyMidHex, '#3E7FD2');
+  assert.equal(resolved.skyHorizonHex, '#F2C794');
 
   assert.equal(resolved.fogEnabled, true);
-  assert.equal(resolved.fogColorHex, '#F3D9B8');
+  assert.equal(resolved.fogColorHex, '#9AB8DC');
   assert.equal(resolved.fogDensity, DEFAULT_HAZE_DENSITY);
+  assert.ok(resolved.fogDensity <= 0.004);
 
   assert.equal(resolved.exposure, DEFAULT_EXPOSURE);
+  assert.ok(resolved.exposure <= 1.0);
   assert.equal(resolved.sunRaysStrength, DEFAULT_SUN_RAYS_STRENGTH);
   assert.equal(resolved.gradeContrast, 1.07);
   assert.equal(resolved.gradeVignetteStrength, 0.15);
@@ -256,7 +262,7 @@ test('default Golden Hour resolved lighting matches exact cinematic target speci
   assert.equal(resolved.bloomStrength, 0.2);
 });
 
-test('Low and Medium tiers skip rim light, FogExp2 haze, and sun rays while keeping sun and floor shadows', () => {
+test('Low and Medium tiers skip rim light, Fog haze, and sun rays while keeping sun and floor shadows', () => {
   for (const tier of ['low', 'medium'] as const) {
     const l = resolveSceneLighting({}, tier);
     assert.equal(l.castShadowsEnabled, true);
@@ -270,7 +276,7 @@ test('Low and Medium tiers skip rim light, FogExp2 haze, and sun rays while keep
   for (const tier of ['high', 'final'] as const) {
     const l = resolveSceneLighting({}, tier);
     assert.equal(l.rimEnabled, true);
-    assert.equal(l.rimIntensity, 0.8);
+    assert.equal(l.rimIntensity, 0.3);
     assert.equal(l.fogEnabled, true);
     assert.equal(l.sunRaysStrength, 0.12);
   }

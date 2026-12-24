@@ -1,5 +1,5 @@
-import React, { useEffect } from 'react';
-import { CheckCircle2, Film, Loader2, Monitor, Smartphone, X, AlertCircle, AlertTriangle } from 'lucide-react';
+import React, { useEffect, useState } from 'react';
+import { CheckCircle2, Film, Loader2, Monitor, Smartphone, X, AlertCircle, AlertTriangle, Zap } from 'lucide-react';
 import {
   getExportDimensions,
   type AspectMode,
@@ -33,6 +33,8 @@ interface ExportDialogProps {
   onAspectModeChange: (aspect: AspectMode) => void;
   onSegmentsChange: (segments: ExportSegments) => void;
   onStartExport: () => void;
+  onStartQuickTestExport?: (startRank: number, endRank: number) => void;
+  getRangeDurationSec?: (startRank: number, endRank: number) => number;
   onCancelExport: () => void;
   onClose: () => void;
 }
@@ -60,9 +62,20 @@ export const ExportDialog: React.FC<ExportDialogProps> = ({
   onAspectModeChange,
   onSegmentsChange,
   onStartExport,
+  onStartQuickTestExport,
+  getRangeDurationSec,
   onCancelExport,
   onClose,
 }) => {
+  const defaultStartRank = Math.min(pillarCount, Math.max(2, Math.min(10, pillarCount)));
+  const defaultEndRank = 1;
+  const [quickStartRank, setQuickStartRank] = useState<number>(defaultStartRank);
+  const [quickEndRank, setQuickEndRank] = useState<number>(defaultEndRank);
+
+  useEffect(() => {
+    setQuickStartRank((prev) => Math.max(1, Math.min(pillarCount, prev)));
+    setQuickEndRank((prev) => Math.max(1, Math.min(pillarCount, prev)));
+  }, [pillarCount]);
   useEffect(() => {
     if (!isOpen) return;
     const onKeyDown = (e: KeyboardEvent) => {
@@ -288,6 +301,78 @@ export const ExportDialog: React.FC<ExportDialogProps> = ({
               </span>
             </div>
           </div>
+
+          {/* Quick Test Export (640x360, 30fps, exact same camera path) */}
+          {onStartQuickTestExport && pillarCount >= 1 && (() => {
+            const hiRank = Math.max(quickStartRank, quickEndRank);
+            const loRank = Math.min(quickStartRank, quickEndRank);
+            const rangeDur = getRangeDurationSec ? getRangeDurationSec(hiRank, loRank) : 0;
+            const rankOptions = Array.from({ length: pillarCount }, (_, idx) => pillarCount - idx);
+            return (
+              <div
+                data-testid="quick-test-export-card"
+                className="bg-[#09090b] border border-zinc-800 rounded-lg p-3 flex flex-col gap-2"
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <div className="flex items-center gap-1.5 text-zinc-100 font-semibold">
+                    <Zap className="w-3.5 h-3.5 text-amber-400" />
+                    <span>Quick Test Export</span>
+                  </div>
+                  <span className="text-[11px] text-zinc-400 tabular-nums">
+                    {aspectMode === '9:16' ? '360×640' : '640×360'} · 30 fps
+                    {rangeDur > 0 ? ` · ${rangeDur.toFixed(1)}s` : ''}
+                  </span>
+                </div>
+                <p className="text-[11px] text-zinc-400 leading-snug">
+                  Fast preview MP4 (no shadows, reflections, or bloom) using the exact same camera path and timing.
+                </p>
+                <div className="flex flex-wrap items-center gap-2">
+                  <label className="flex items-center gap-1.5 text-[11px] text-zinc-300">
+                    <span>From</span>
+                    <select
+                      data-testid="quick-test-start-rank"
+                      disabled={isExporting}
+                      value={hiRank}
+                      onChange={(e) => setQuickStartRank(Number(e.target.value))}
+                      className="bg-[#121215] border border-zinc-700 rounded px-2 py-1 text-zinc-100 text-xs tabular-nums"
+                    >
+                      {rankOptions.map((r) => (
+                        <option key={r} value={r}>
+                          #{r}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                  <label className="flex items-center gap-1.5 text-[11px] text-zinc-300">
+                    <span>To</span>
+                    <select
+                      data-testid="quick-test-end-rank"
+                      disabled={isExporting}
+                      value={loRank}
+                      onChange={(e) => setQuickEndRank(Number(e.target.value))}
+                      className="bg-[#121215] border border-zinc-700 rounded px-2 py-1 text-zinc-100 text-xs tabular-nums"
+                    >
+                      {rankOptions.map((r) => (
+                        <option key={r} value={r}>
+                          #{r}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                  <button
+                    type="button"
+                    data-testid="quick-test-export-btn"
+                    disabled={isExporting}
+                    onClick={() => onStartQuickTestExport(hiRank, loRank)}
+                    className="ml-auto px-3 py-1.5 rounded-lg text-xs font-semibold bg-amber-600 hover:bg-amber-500 text-white flex items-center gap-1.5 disabled:opacity-50 transition-colors"
+                  >
+                    <Zap className="w-3.5 h-3.5" />
+                    <span>Quick Test (640×360)</span>
+                  </button>
+                </div>
+              </div>
+            );
+          })()}
 
           {/* Progress / Status */}
           {(isExporting || statusMsg) && (

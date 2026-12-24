@@ -43,6 +43,7 @@ test('getCameraCapabilities disables dollyZoom in 9:16 and shared controls in ma
 function buildFixtureForPreset(presetCfg: VideoTemplateConfig, style: CameraStyleId, aspect: number) {
   const cfg: VideoTemplateConfig = {
     ...presetCfg,
+    cameraDirectorEnabled: false,
     cameraStyle: style,
     ...(style === 'manualKeyframes'
       ? { cameraKeyframes: generateKeyframesFromStyle(presetCfg, 'smoothPan', aspect) }
@@ -255,6 +256,60 @@ test('usStatesGdp2025 builds one continuous L->R path with zero cuts and increas
     assert.ok(
       sampleXs[i] > sampleXs[i - 1],
       `Expected L->R look.x increase from slot ${i - 1} (${sampleXs[i - 1]}) to ${i} (${sampleXs[i]})`
+    );
+  }
+});
+
+test('Tall pillars pull back gently without going excessively far back across all camera styles', () => {
+  for (const styleDef of CAMERA_STYLES) {
+    if (styleDef.id === 'manualKeyframes' || styleDef.id === 'staticWide') continue;
+
+    // 1. Standard Bold Tiles tall #1 (h=14.5m): stays < 37m away
+    const pop = buildFixtureForPreset(PRESETS.populousCountries, styleDef.id, 16 / 9);
+    const idxFirst = 0;
+    const idxTop1 = pop.cfg.items.length - 1;
+    const sFirst = sampleCompiledCameraPath(
+      pop.compiled,
+      pop.tl.slotStarts[idxFirst] + pop.tl.slotDurs[idxFirst] * 0.62
+    );
+    const sTop1 = sampleCompiledCameraPath(
+      pop.compiled,
+      pop.tl.slotStarts[idxTop1] + pop.tl.slotDurs[idxTop1] * 0.62
+    );
+    const dFirst = Math.hypot(
+      sFirst.pose.pos[0] - pop.placements[idxFirst].x,
+      sFirst.pose.pos[1] - pop.heights[idxFirst] * 0.5,
+      sFirst.pose.pos[2] - pop.placements[idxFirst].z
+    );
+    const dTop1 = Math.hypot(
+      sTop1.pose.pos[0] - pop.placements[idxTop1].x,
+      sTop1.pose.pos[1] - pop.heights[idxTop1] * 0.5,
+      sTop1.pose.pos[2] - pop.placements[idxTop1].z
+    );
+    assert.ok(
+      dTop1 > dFirst * 1.05,
+      `${styleDef.id} should pull back gently on tall #1 (${dTop1.toFixed(1)}m > ${dFirst.toFixed(1)}m)`
+    );
+    assert.ok(
+      dTop1 < 37.5,
+      `${styleDef.id} #1 distance too far back (${dTop1.toFixed(1)}m >= 37.5m)`
+    );
+
+    // 2. Realistic linear tall #1 California (h=28.0m): stays < 53m away (previously 62-84m)
+    const gdp = buildFixtureForPreset(PRESETS.usStatesGdp2025, styleDef.id, 16 / 9);
+    const gTop1 = gdp.cfg.items.length - 1;
+    const sCal = sampleCompiledCameraPath(
+      gdp.compiled,
+      gdp.tl.slotStarts[gTop1] + gdp.tl.slotDurs[gTop1] * 0.62
+    );
+    const dCal = Math.hypot(
+      sCal.pose.pos[0] - gdp.placements[gTop1].x,
+      sCal.pose.pos[1] - gdp.heights[gTop1] * 0.5,
+      sCal.pose.pos[2] - gdp.placements[gTop1].z
+    );
+    assert.ok(
+      dCal < 53.0,
+      `${styleDef.id} California #1 distance too far back (${dCal.toFixed(1)}m >= 53.0m)`
     );
   }
 });

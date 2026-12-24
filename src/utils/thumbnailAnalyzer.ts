@@ -1,11 +1,17 @@
 import type { RankingItem, VideoTemplateConfig } from '../types/template';
 import {
+  deriveMegaDuelDefaults,
+  MEGA_DUEL_DEFAULT_COLORS,
+  type MegaDuelIconId,
+} from './megaDuel';
+import {
   isThumbnailPromptStyle,
   type ThumbnailPromptStyleId,
 } from './thumbnailPrompts';
 import { resolveBoldTileColors } from './timeline';
 
 export type ThumbnailLayoutStyle =
+  | 'megaDuel'
   | 'ladder'
   | 'isNo1Real'
   | 'top2Duel'
@@ -30,6 +36,10 @@ export interface ThumbnailAnalysis {
   calloutFontSize: number;
   calloutTargetSlot: number;
   showQuestionMark: boolean;
+  megaDuelIcon: MegaDuelIconId;
+  megaDuelHeadlineWord: string;
+  megaDuelTiltEnabled: boolean;
+  megaDuelTiltDeg: number;
 }
 
 export interface ThumbnailOptions {
@@ -48,6 +58,10 @@ export interface ThumbnailOptions {
   showHeadline?: boolean;
   showRankNumbers?: boolean;
   showItemIcons?: boolean;
+  megaDuelIcon?: MegaDuelIconId;
+  megaDuelHeadlineWord?: string;
+  megaDuelTiltEnabled?: boolean;
+  megaDuelTiltDeg?: number;
   width: number;
   height: number;
 }
@@ -149,6 +163,10 @@ export function parseHeadlineWordsForLayout(
   raw: string,
   style: ThumbnailLayoutStyle
 ): string[] {
+  if (style === 'megaDuel') {
+    const first = raw.trim().toUpperCase().split(/\s+/).filter(Boolean)[0];
+    return [first || 'MOST'];
+  }
   if (style === 'isNo1Real' || isThumbnailPromptStyle(style)) {
     const words = raw
       .trim()
@@ -259,21 +277,25 @@ export function resolveDistinctThumbnailColors(
 
 /**
  * Computes recommended 3D Bold Tiles thumbnail settings for a video project.
- * Defaults to the new "Ladder" staircase layout.
+ * Defaults to the dramatic 2-pillar "Mega Duel" layout.
  */
 export function analyzeVideoForThumbnail(config: VideoTemplateConfig): ThumbnailAnalysis {
   const { headline, highlightWord } = deriveThumbnailHeadline(config.title);
+  const megaDefaults = deriveMegaDuelDefaults(config);
   const maxAvailable = Math.min(MAX_LADDER_COUNT, Math.max(1, config.items.length));
   const defaultCount = Math.min(maxAvailable, Math.max(Math.min(MIN_LADDER_COUNT, maxAvailable), DEFAULT_LADDER_COUNT));
   const topIndices = getSortedContenderIndices(config.items, maxAvailable);
-  const pillarColors = resolveDistinctThumbnailColors(config.items, topIndices);
+  const distinctColors = resolveDistinctThumbnailColors(config.items, topIndices);
+  const pillarColors = [...distinctColors];
+  pillarColors[0] = MEGA_DUEL_DEFAULT_COLORS[0];
+  pillarColors[1] = MEGA_DUEL_DEFAULT_COLORS[1];
 
   const bigNumber = '';
   const topItem = typeof topIndices[0] === 'number' ? config.items[topIndices[0]] : undefined;
   const calloutText = deriveDefaultCalloutText(topItem?.name ?? '');
 
   return {
-    recommendedStyle: 'ladder',
+    recommendedStyle: 'megaDuel',
     headline,
     highlightWord,
     bigNumber,
@@ -285,6 +307,10 @@ export function analyzeVideoForThumbnail(config: VideoTemplateConfig): Thumbnail
     calloutFontSize: 100,
     calloutTargetSlot: 0,
     showQuestionMark: true,
+    megaDuelIcon: megaDefaults.icon,
+    megaDuelHeadlineWord: megaDefaults.headlineWord,
+    megaDuelTiltEnabled: true,
+    megaDuelTiltDeg: megaDefaults.tiltDeg,
   };
 }
 
@@ -310,6 +336,10 @@ export function buildDefaultThumbnailOptions(
     showHeadline: true,
     showRankNumbers: true,
     showItemIcons: true,
+    megaDuelIcon: analysis.megaDuelIcon,
+    megaDuelHeadlineWord: analysis.megaDuelHeadlineWord,
+    megaDuelTiltEnabled: analysis.megaDuelTiltEnabled,
+    megaDuelTiltDeg: analysis.megaDuelTiltDeg,
     width,
     height,
   };

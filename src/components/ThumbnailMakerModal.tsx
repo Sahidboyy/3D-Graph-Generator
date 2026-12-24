@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
+  ArrowLeftRight,
   Check,
   CheckCircle2,
   Copy,
@@ -41,6 +42,15 @@ import {
   THUMBNAIL_PROMPT_PRESETS,
   type ThumbnailPromptPreset,
 } from '../utils/thumbnailPrompts';
+import {
+  deriveMegaDuelDefaults,
+  MEGA_DUEL_DEFAULT_COLORS,
+  MEGA_DUEL_ICON_OPTIONS,
+  MEGA_DUEL_MAX_TILT_DEG,
+  MEGA_DUEL_MIN_TILT_DEG,
+  sanitizeOneWordHeadline,
+  type MegaDuelIconId,
+} from '../utils/megaDuel';
 
 interface VideoEntry {
   id: string;
@@ -58,6 +68,7 @@ interface ThumbnailMakerModalProps {
 }
 
 const LAYOUT_CHOICES: Array<{ id: ThumbnailLayoutStyle; label: string }> = [
+  { id: 'megaDuel', label: 'Mega Duel' },
   { id: 'ladder', label: 'Ladder' },
   { id: 'isNo1Real', label: 'Is #1 Real?' },
   { id: 'top2Duel', label: 'Top 2 Duel' },
@@ -109,6 +120,10 @@ export const ThumbnailMakerModal: React.FC<ThumbnailMakerModalProps> = ({
       ['skyscrapers', 'Skyscrapers'],
       ['usStatesGdp2025', 'US States by GDP (2025)'],
       ['topFootballClubs2026', 'Top 30 Football Clubs (2026)'],
+      ['richestCountries2026', 'Top 50 Richest Countries'],
+      ['mostValuableFootballers2026', 'Most Valuable Footballers (2026)'],
+      ['highestPaidFootballers2026', 'Top 30 Highest Paid Footballers'],
+      ['topFootballTransfers2026', 'Top 30 Football Transfers'],
     ];
 
     return presetEntries.map(([key, label]) => ({
@@ -168,6 +183,11 @@ export const ThumbnailMakerModal: React.FC<ThumbnailMakerModalProps> = ({
   const headlineWords = useMemo(
     () => parseHeadlineWordsForLayout(options.headline, options.style),
     [options.headline, options.style]
+  );
+
+  const megaDuelDefaults = useMemo(
+    () => deriveMegaDuelDefaults(selectedVideo.config),
+    [selectedVideo.config]
   );
 
   const renderPreview = useCallback(
@@ -351,6 +371,7 @@ export const ThumbnailMakerModal: React.FC<ThumbnailMakerModalProps> = ({
 
   if (!isOpen) return null;
 
+  const isMegaDuel = options.style === 'megaDuel';
   const isNo1Real = options.style === 'isNo1Real';
   const isLadder = options.style === 'ladder' || isNo1Real;
   const activePromptPreset = isThumbnailPromptStyle(options.style)
@@ -364,14 +385,43 @@ export const ThumbnailMakerModal: React.FC<ThumbnailMakerModalProps> = ({
 
   const slotCount = activePromptPreset
     ? Math.min(activePromptPreset.pillarCount, selectedVideo.config.items.length)
-    : isLadder
-      ? Math.max(
-          Math.min(MIN_LADDER_COUNT, selectedVideo.config.items.length),
-          Math.min(options.ladderCount, Math.min(MAX_LADDER_COUNT, selectedVideo.config.items.length))
-        )
-      : options.style === 'top2Duel'
-        ? Math.min(2, selectedVideo.config.items.length)
-        : Math.min(3, selectedVideo.config.items.length);
+    : isMegaDuel
+      ? Math.min(2, selectedVideo.config.items.length)
+      : isLadder
+        ? Math.max(
+            Math.min(MIN_LADDER_COUNT, selectedVideo.config.items.length),
+            Math.min(options.ladderCount, Math.min(MAX_LADDER_COUNT, selectedVideo.config.items.length))
+          )
+        : options.style === 'top2Duel'
+          ? Math.min(2, selectedVideo.config.items.length)
+          : Math.min(3, selectedVideo.config.items.length);
+
+  const megaDuelHeadlineWord = options.megaDuelHeadlineWord ?? megaDuelDefaults.headlineWord;
+  const megaDuelIcon: MegaDuelIconId = options.megaDuelIcon ?? megaDuelDefaults.icon;
+  const megaDuelTiltEnabled = options.megaDuelTiltEnabled !== false;
+  const megaDuelTiltDeg = options.megaDuelTiltDeg ?? megaDuelDefaults.tiltDeg;
+
+  const handleSwapMegaDuel = () => {
+    setOptions((prev) => {
+      const i0 = prev.featuredIndices[0] ?? sortedItemIndices[0] ?? 0;
+      const i1 = prev.featuredIndices[1] ?? sortedItemIndices[1] ?? i0;
+      const nextIndices = [...prev.featuredIndices];
+      nextIndices[0] = i1;
+      nextIndices[1] = i0;
+
+      const c0 = prev.pillarColors[0] ?? MEGA_DUEL_DEFAULT_COLORS[0];
+      const c1 = prev.pillarColors[1] ?? MEGA_DUEL_DEFAULT_COLORS[1];
+      const nextColors = [...prev.pillarColors];
+      nextColors[0] = c1;
+      nextColors[1] = c0;
+
+      return {
+        ...prev,
+        featuredIndices: nextIndices,
+        pillarColors: nextColors,
+      };
+    });
+  };
 
   return (
     <div
@@ -565,9 +615,9 @@ export const ThumbnailMakerModal: React.FC<ThumbnailMakerModalProps> = ({
             <div className="bg-[#121215] border border-zinc-800 rounded-lg p-4 flex flex-col gap-4 text-xs">
               {/* Layout Selector + Headline / Highlight / Big Number */}
               <div className="grid grid-cols-1 md:grid-cols-12 gap-3 items-start">
-                <div className="md:col-span-6">
+                <div className={isMegaDuel ? 'md:col-span-12' : 'md:col-span-6'}>
                   <span className="text-zinc-300 font-medium block mb-1.5">Layout</span>
-                  <div className="grid grid-cols-5 gap-1 bg-[#09090b] p-1 rounded-lg border border-zinc-800">
+                  <div className="grid grid-cols-3 sm:grid-cols-6 gap-1 bg-[#09090b] p-1 rounded-lg border border-zinc-800">
                     {LAYOUT_CHOICES.map((layout) => (
                       <button
                         key={layout.id}
@@ -587,6 +637,31 @@ export const ThumbnailMakerModal: React.FC<ThumbnailMakerModalProps> = ({
                           const isNextLadderLike =
                             layout.id === 'ladder' || layout.id === 'isNo1Real';
                           setOptions((prev) => {
+                            if (layout.id === 'megaDuel') {
+                              const md = deriveMegaDuelDefaults(selectedVideo.config);
+                              const nextColors = [...prev.pillarColors];
+                              if (!nextColors[0]) nextColors[0] = MEGA_DUEL_DEFAULT_COLORS[0];
+                              if (!nextColors[1]) nextColors[1] = MEGA_DUEL_DEFAULT_COLORS[1];
+                              const nextFeatured = [...prev.featuredIndices];
+                              if (typeof nextFeatured[0] !== 'number' && typeof sortedItemIndices[0] === 'number') {
+                                nextFeatured[0] = sortedItemIndices[0];
+                              }
+                              if (typeof nextFeatured[1] !== 'number' && typeof sortedItemIndices[1] === 'number') {
+                                nextFeatured[1] = sortedItemIndices[1];
+                              }
+                              return {
+                                ...prev,
+                                style: 'megaDuel',
+                                bigNumber: '',
+                                megaDuelIcon: prev.megaDuelIcon ?? md.icon,
+                                megaDuelHeadlineWord: prev.megaDuelHeadlineWord ?? md.headlineWord,
+                                megaDuelTiltEnabled: prev.megaDuelTiltEnabled ?? true,
+                                megaDuelTiltDeg: prev.megaDuelTiltDeg ?? md.tiltDeg,
+                                featuredIndices: nextFeatured,
+                                pillarColors: nextColors,
+                              };
+                            }
+
                             let nextNum = prev.bigNumber;
                             if (isNextLadderLike && prev.bigNumber === suggested) {
                               nextNum = '';
@@ -617,69 +692,184 @@ export const ThumbnailMakerModal: React.FC<ThumbnailMakerModalProps> = ({
                   </div>
                 </div>
 
-                <div className="md:col-span-2">
-                  <label
-                    htmlFor="thumb-headline-input"
-                    className="text-zinc-300 font-medium block mb-1.5"
-                  >
-                    {isNo1Real || isPromptScene ? 'Headline (1–4 words)' : 'Headline (2–4 words)'}
-                  </label>
-                  <input
-                    id="thumb-headline-input"
-                    value={options.headline}
-                    onChange={(e) =>
-                      setOptions((prev) => ({ ...prev, headline: e.target.value }))
-                    }
-                    placeholder={isNo1Real ? 'REALLY?' : 'MOST POPULOUS COUNTRIES'}
-                    className="w-full bg-[#09090b] border border-zinc-800 rounded-lg px-2.5 py-2 text-zinc-100 focus:outline-none focus:border-zinc-500"
-                  />
-                </div>
+                {!isMegaDuel && (
+                  <>
+                    <div className="md:col-span-2">
+                      <label
+                        htmlFor="thumb-headline-input"
+                        className="text-zinc-300 font-medium block mb-1.5"
+                      >
+                        {isNo1Real || isPromptScene ? 'Headline (1–4 words)' : 'Headline (2–4 words)'}
+                      </label>
+                      <input
+                        id="thumb-headline-input"
+                        value={options.headline}
+                        onChange={(e) =>
+                          setOptions((prev) => ({ ...prev, headline: e.target.value }))
+                        }
+                        placeholder={isNo1Real ? 'REALLY?' : 'MOST POPULOUS COUNTRIES'}
+                        className="w-full bg-[#09090b] border border-zinc-800 rounded-lg px-2.5 py-2 text-zinc-100 focus:outline-none focus:border-zinc-500"
+                      />
+                    </div>
 
-                <div className="md:col-span-2">
-                  <label
-                    htmlFor="thumb-highlight-word"
-                    className="text-zinc-300 font-medium block mb-1.5"
-                  >
-                    Highlight Word
-                  </label>
-                  <select
-                    id="thumb-highlight-word"
-                    value={
-                      headlineWords.find(
-                        (w) => w === options.highlightWord.trim().toUpperCase()
-                      ) ?? headlineWords[headlineWords.length - 1]
-                    }
-                    onChange={(e) =>
-                      setOptions((prev) => ({ ...prev, highlightWord: e.target.value }))
-                    }
-                    className="w-full bg-[#09090b] border border-zinc-800 rounded-lg px-2.5 py-2 text-zinc-100 focus:outline-none focus:border-zinc-500"
-                  >
-                    {headlineWords.map((word, wi) => (
-                      <option key={`${word}-${wi}`} value={word}>
-                        {word}
-                      </option>
-                    ))}
-                  </select>
-                </div>
+                    <div className="md:col-span-2">
+                      <label
+                        htmlFor="thumb-highlight-word"
+                        className="text-zinc-300 font-medium block mb-1.5"
+                      >
+                        Highlight Word
+                      </label>
+                      <select
+                        id="thumb-highlight-word"
+                        value={
+                          headlineWords.find(
+                            (w) => w === options.highlightWord.trim().toUpperCase()
+                          ) ?? headlineWords[headlineWords.length - 1]
+                        }
+                        onChange={(e) =>
+                          setOptions((prev) => ({ ...prev, highlightWord: e.target.value }))
+                        }
+                        className="w-full bg-[#09090b] border border-zinc-800 rounded-lg px-2.5 py-2 text-zinc-100 focus:outline-none focus:border-zinc-500"
+                      >
+                        {headlineWords.map((word, wi) => (
+                          <option key={`${word}-${wi}`} value={word}>
+                            {word}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
 
-                <div className="md:col-span-2">
-                  <label
-                    htmlFor="thumb-number-input"
-                    className="text-zinc-300 font-medium block mb-1.5"
-                  >
-                    Number (Max 1)
-                  </label>
-                  <input
-                    id="thumb-number-input"
-                    value={options.bigNumber}
-                    onChange={(e) =>
-                      setOptions((prev) => ({ ...prev, bigNumber: e.target.value }))
-                    }
-                    placeholder="Optional"
-                    className="w-full bg-[#09090b] border border-zinc-800 rounded-lg px-2.5 py-2 text-zinc-100 focus:outline-none focus:border-zinc-500"
-                  />
-                </div>
+                    <div className="md:col-span-2">
+                      <label
+                        htmlFor="thumb-number-input"
+                        className="text-zinc-300 font-medium block mb-1.5"
+                      >
+                        Number (Max 1)
+                      </label>
+                      <input
+                        id="thumb-number-input"
+                        value={options.bigNumber}
+                        onChange={(e) =>
+                          setOptions((prev) => ({ ...prev, bigNumber: e.target.value }))
+                        }
+                        placeholder="Optional"
+                        className="w-full bg-[#09090b] border border-zinc-800 rounded-lg px-2.5 py-2 text-zinc-100 focus:outline-none focus:border-zinc-500"
+                      />
+                    </div>
+                  </>
+                )}
               </div>
+
+              {/* Mega Duel Dedicated Controls */}
+              {isMegaDuel && (
+                <div className="pt-3 border-t border-zinc-800 grid grid-cols-1 md:grid-cols-12 gap-3 items-end">
+                  <div className="md:col-span-3">
+                    <label
+                      htmlFor="mega-duel-headline-input"
+                      className="text-zinc-300 font-medium block mb-1.5"
+                    >
+                      Headline Word (1 word)
+                    </label>
+                    <input
+                      id="mega-duel-headline-input"
+                      value={megaDuelHeadlineWord}
+                      onChange={(e) =>
+                        setOptions((prev) => ({
+                          ...prev,
+                          megaDuelHeadlineWord: e.target.value,
+                        }))
+                      }
+                      onBlur={(e) =>
+                        setOptions((prev) => ({
+                          ...prev,
+                          megaDuelHeadlineWord: sanitizeOneWordHeadline(
+                            e.target.value,
+                            megaDuelDefaults.headlineWord
+                          ),
+                        }))
+                      }
+                      placeholder={megaDuelDefaults.headlineWord}
+                      className="w-full bg-[#09090b] border border-zinc-800 rounded-lg px-3 py-2 text-zinc-100 uppercase font-semibold tracking-wide focus:outline-none focus:border-zinc-500"
+                    />
+                  </div>
+
+                  <div className="md:col-span-3">
+                    <label
+                      htmlFor="mega-duel-icon-select"
+                      className="text-zinc-300 font-medium block mb-1.5"
+                    >
+                      3D Topic Icon
+                    </label>
+                    <select
+                      id="mega-duel-icon-select"
+                      value={megaDuelIcon}
+                      onChange={(e) =>
+                        setOptions((prev) => ({
+                          ...prev,
+                          megaDuelIcon: e.target.value as MegaDuelIconId,
+                        }))
+                      }
+                      className="w-full bg-[#09090b] border border-zinc-800 rounded-lg px-2.5 py-2 text-zinc-100 focus:outline-none focus:border-zinc-500"
+                    >
+                      {MEGA_DUEL_ICON_OPTIONS.map((opt) => (
+                        <option key={opt.id} value={opt.id}>
+                          {opt.label}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+
+                  <div className="md:col-span-4">
+                    <div className="flex items-center justify-between mb-1.5">
+                      <label className="inline-flex items-center gap-1.5 text-zinc-300 font-medium cursor-pointer">
+                        <input
+                          type="checkbox"
+                          checked={megaDuelTiltEnabled}
+                          onChange={(e) =>
+                            setOptions((prev) => ({
+                              ...prev,
+                              megaDuelTiltEnabled: e.target.checked,
+                            }))
+                          }
+                          className="accent-[#dc2626] rounded"
+                        />
+                        <span>Tilt</span>
+                      </label>
+                      <span className="text-zinc-400 tabular-nums">
+                        {megaDuelTiltEnabled ? `${megaDuelTiltDeg}°` : '0° (Off)'}
+                      </span>
+                    </div>
+                    <input
+                      id="mega-duel-tilt-slider"
+                      type="range"
+                      min={MEGA_DUEL_MIN_TILT_DEG}
+                      max={MEGA_DUEL_MAX_TILT_DEG}
+                      step={1}
+                      disabled={!megaDuelTiltEnabled}
+                      aria-label="Mega Duel tilt degrees"
+                      value={megaDuelTiltDeg}
+                      onChange={(e) =>
+                        setOptions((prev) => ({
+                          ...prev,
+                          megaDuelTiltDeg: Number(e.target.value),
+                        }))
+                      }
+                      className="w-full accent-[#dc2626] cursor-pointer disabled:opacity-40 h-2 bg-[#09090b] rounded-lg"
+                    />
+                  </div>
+
+                  <div className="md:col-span-2 flex justify-end">
+                    <button
+                      type="button"
+                      onClick={handleSwapMegaDuel}
+                      className="w-full bg-[#18181c] hover:bg-zinc-800 border border-zinc-700 text-zinc-100 px-3 py-2 rounded-lg font-medium flex items-center justify-center gap-1.5 whitespace-nowrap transition-colors"
+                    >
+                      <ArrowLeftRight className="w-3.5 h-3.5 text-[#dc2626] shrink-0" />
+                      <span>Swap #1 &amp; #2</span>
+                    </button>
+                  </div>
+                </div>
+              )}
 
               {/* 10 Prompt Scenes & Overlay Toggles */}
               <div className="pt-3 border-t border-zinc-800 flex flex-col gap-2.5">
@@ -1011,17 +1201,21 @@ export const ThumbnailMakerModal: React.FC<ThumbnailMakerModalProps> = ({
               {/* Featured Items & Pillar Colours */}
               <div className="pt-3 border-t border-zinc-800">
                 <span className="text-zinc-300 font-medium block mb-2">
-                  {isLadder || isPromptScene
-                    ? `Pillar Items & Colours (${slotCount} pillars)`
-                    : 'Featured Items & Pillar Colours'}
+                  {isMegaDuel
+                    ? 'Mega Duel Contenders & Pillar Colours (2 pillars)'
+                    : isLadder || isPromptScene
+                      ? `Pillar Items & Colours (${slotCount} pillars)`
+                      : 'Featured Items & Pillar Colours'}
                 </span>
                 <div
                   className={`grid gap-2.5 ${
                     slotCount > 8 ? 'max-h-60 overflow-y-auto pr-1' : ''
                   } ${
-                    isLadder || isPromptScene
-                      ? 'grid-cols-1 sm:grid-cols-2 lg:grid-cols-4'
-                      : 'grid-cols-1 md:grid-cols-3'
+                    isMegaDuel
+                      ? 'grid-cols-1 md:grid-cols-2'
+                      : isLadder || isPromptScene
+                        ? 'grid-cols-1 sm:grid-cols-2 lg:grid-cols-4'
+                        : 'grid-cols-1 md:grid-cols-3'
                   }`}
                 >
                   {Array.from({ length: slotCount }).map((_, slotIdx) => {
@@ -1038,8 +1232,11 @@ export const ThumbnailMakerModal: React.FC<ThumbnailMakerModalProps> = ({
                       slotIdx === 0 &&
                       ((isLadder && options.ladderMystery) ||
                         options.style === 'mysteryNo1');
-                    const slotLabel =
-                      slotIdx === 0
+                    const slotLabel = isMegaDuel
+                      ? slotIdx === 0
+                        ? '#1 Winner (Left)'
+                        : '#2 Challenger (Right)'
+                      : slotIdx === 0
                         ? isHiddenNo1
                           ? '#1 Tallest (Hidden ?)'
                           : '#1 Tallest Pillar'

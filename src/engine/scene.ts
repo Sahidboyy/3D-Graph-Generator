@@ -11,6 +11,7 @@ import { DEFAULT_CAMERA_CONTROL } from '../types/template';
 import { createFlagClothSim, updateClothSimAtTime, type ClothSim } from '../utils/cloth';
 import {
   BOLD_TILES_FOV_DEG,
+  buildPlacementOptionsFromConfig,
   CASH_TILE_WORLD_HEIGHT,
   clamp,
   computeAllPillarPlacements,
@@ -19,7 +20,8 @@ import {
   computeCounterStepValue,
   computeDisplayRanks,
   computeDynamicMoneyStepValue,
-  computePillarBaseHeights,
+  computeLayoutFootprintBounds,
+  computeReferenceCubePlacement,
   computeTimeline,
   computeValueRanks,
   evaluateCameraWithControls,
@@ -56,6 +58,19 @@ import {
 } from './lightingEffects';
 import { computeAllPillarHeightPlan } from './heightModes';
 import {
+  ENTRANCE_DUST_DURATION_SEC,
+  computeAllPillarTriggerTimes,
+  evaluateEntranceCameraMicroShake,
+  evaluatePillarEntranceAtTime,
+  isPillarTargetedForEntrance,
+  resolvePillarEntranceSettings,
+} from './pillarEntrance';
+import {
+  buildReferenceCube,
+  buildUnitCubeIntroLadder,
+  createUnitTagTexture,
+} from './unitCube';
+import {
   evaluateStyledCameraAtTime,
   getOrBuildCompiledCameraPath,
   resolveCameraSettings,
@@ -91,7 +106,9 @@ import {
 } from './performance';
 import { buildHumanScaleLandmark } from './landmarks';
 import {
+  computeRankTrendLayout,
   createPooledText3DLine,
+  createRankTrendTriangleGeometry,
   createText3DGlyphCache,
   measureText3DWidth,
   type Text3DLineController,
@@ -159,6 +176,8 @@ export interface VideoStudioEngine {
   setLightingAndEffects: (shadowIntensity?: number, bloomIntensity?: number) => void;
   setPlaybackActive: (playing: boolean) => void;
   setAudioMuted: (muted: boolean) => void;
+  setDynamicResolutionScale: (scale: number) => void;
+  setCameraOnlyPreview: (enabled: boolean) => void;
   whenReady: () => Promise<void>;
   isSoftwareGl: boolean;
   renderer: THREE.WebGLRenderer;
@@ -172,7 +191,7 @@ export function createVideoStudioEngine(
   height: number,
   imageCache: Map<string, HTMLImageElement>,
   quality: PreviewQuality = 'high',
-  options?: { isExport?: boolean }
+  options?: { isExport?: boolean; isQuickTest?: boolean }
 ): VideoStudioEngine {
   const ctx2d = displayCanvas.getContext('2d')!;
   const aspect = width / height;
@@ -197,13 +216,18 @@ export function createVideoStudioEngine(
   glCanvas.width = renderW;
   glCanvas.height = renderH;
 
+  const isQuickTest = Boolean(options?.isQuickTest);
+  const isFullExport = Boolean(options?.isExport) && !isQuickTest;
+  let dynamicResScale = 1.0;
+  let cameraOnlyMode = false;
+
   const renderer = new THREE.WebGLRenderer({
     canvas: glCanvas,
-    antialias: !isSoftwareGl,
+    antialias: !isSoftwareGl && !isQuickTest,
     powerPreference: 'high-performance',
     preserveDrawingBuffer: true,
   });
-  renderer.setPixelRatio(effectiveDpr);
+  renderer.setPixelRatio(effectiveDpr * dynamicResScale);
   renderer.setSize(width, height, false);
   renderer.outputColorSpace = THREE.SRGBColorSpace;
   const isBoldTiles = config.theme === 'boldTiles';
@@ -235,7 +259,7 @@ export function createVideoStudioEngine(
             ? 1.05
             : 0.86) * skyCfg.def.envBoost * (0.72 + 0.28 * skyCfg.brightnessFactor);
 
-  const activeTier = options?.isExport ? 'final' : quality;
+  const activeTier = isFullExport ? 'final' : quality;
   let sceneLighting: ResolvedSceneLighting = resolveSceneLighting(config, activeTier);
   const isExplicitCustomSkyMode = (cfg: VideoTemplateConfig) =>
     Boolean(
@@ -252,15 +276,46 @@ export function createVideoStudioEngine(
 
   renderer.toneMapping = THREE.ACESFilmicToneMapping;
   renderer.toneMappingExposure = sceneLighting.exposure;
-  renderer.shadowMap.enabled = true;
-  renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+  renderer.shadowMap.enabled = !isQuickTest && activeTier !== 'low';
+  renderer.shadowMap.type = THREE.PCFShadowMap;
+  renderer.localClippingEnabled = true;
+
+  const FLOOR_CLIP_PLANE = new THREE.Plane(new THREE.Vector3(0, 1, 0), 0.008);
+  const floorClipArray = [FLOOR_CLIP_PLANE];
+  const applyFloorClipToSubtree = (obj: THREE.Object3D) => {
+    obj.traverse((child) => {
+      const matProp = (child as { material?: THREE.Material | THREE.Material[] }).material;
+      if (!matProp) return;
+      if (Array.isArray(matProp)) {
+        for (const m of matProp) {
+          if (m && !m.clippingPlanes) m.clippingPlanes = floorClipArray;
+        }
+      } else if (!matProp.clippingPlanes) {
+        matProp.clippingPlanes = floorClipArray;
+      }
+    });
+  };
+
+  const heightPlan = computeAllPillarHeightPlan(config);
+  const itemDims = heightPlan.dims;
+  const placements = computeAllPillarPlacements(
+    itemDims,
+    config.cameraLayout,
+    buildPlacementOptionsFromConfig(config)
+  );
+  const layoutBounds = computeLayoutFootprintBounds(
+    itemDims,
+    placements,
+    heightPlan.unitCubeSide,
+    heightPlan.keepReferenceCube
+  );
 
   const scene = new THREE.Scene();
   const camera = new THREE.PerspectiveCamera(
     camSettings.baseFov,
     aspect,
     0.1,
-    2600
+    Math.max(2600, Math.ceil(layoutBounds.maxSpan * 5 + 1400))
   );
   camera.layers.enableAll();
 
@@ -298,15 +353,29 @@ export function createVideoStudioEngine(
   scene.background = skyFogTint.clone();
   cinematicEnv.skyMesh.userData.skipDofDepth = true;
   scene.add(cinematicEnv.skyMesh);
-  // Subtle golden-hour FogExp2 atmospheric depth in High/Final (skipped in Low/Medium)
+  const computeLinearFogBounds = (camDist: number, density: number, darkMode: boolean) => {
+    const safeDensity = Math.max(0.0005, Math.min(0.004, density));
+    const near = Math.max(95, camDist * 2.1);
+    const span = clamp((darkMode ? 1.15 : 0.72) / safeDensity, 210, 950);
+    return { near, far: near + span };
+  };
+  const applyFloorHorizonColor = (target: THREE.Color, fogTint: THREE.Color, darkMode: boolean) => {
+    target.copy(fogTint);
+    if (!darkMode) {
+      target.lerp(new THREE.Color('#35547B'), 0.52);
+    }
+  };
+  const initFogBounds = computeLinearFogBounds(
+    45,
+    keepSkyOverride ? sceneLighting.fogDensity * 0.45 : sceneLighting.fogDensity,
+    keepSkyOverride
+  );
+  // Subtle linear Fog starting well past foreground pillars so near/focused pillars stay crisp with zero fog
   scene.fog = sceneLighting.fogEnabled
-    ? new THREE.FogExp2(
-        skyFogTint.clone(),
-        keepSkyOverride ? sceneLighting.fogDensity * 0.45 : sceneLighting.fogDensity
-      )
+    ? new THREE.Fog(skyFogTint.clone(), initFogBounds.near, initFogBounds.far)
     : null;
 
-  // 1. Fill & Bounce: HemisphereLight (sky #9CC7FF, warm floor bounce #C9B07A, 0.45)
+  // 1. Fill & Bounce: HemisphereLight (sky #8AB8F0, warm floor bounce #B89B6A, 0.40)
   const hemiLight = new THREE.HemisphereLight(
     keepSkyOverride ? (useSkyOverride ? skyCfg.hemiSky : '#3b82f6') : sceneLighting.hemiSkyHex,
     keepSkyOverride ? (useSkyOverride ? skyCfg.hemiGround : '#070b14') : sceneLighting.hemiGroundHex,
@@ -315,9 +384,9 @@ export function createVideoStudioEngine(
   hemiLight.layers.enableAll();
   scene.add(hemiLight);
 
-  // 2. Weak cool fill DirectionalLight from the right (#8DB8FF, 0.5, no shadows)
+  // 2. Weak cool fill DirectionalLight angled front-right (#7AA8F0, 0.42, no shadows) so shaded front faces stay crisp at ~3:1 contrast
   const skyFillLight = new THREE.DirectionalLight(sceneLighting.fillColorHex, sceneLighting.fillIntensity);
-  skyFillLight.position.set(140, 62, 105);
+  skyFillLight.position.set(165, 55, 85);
   skyFillLight.castShadow = false;
   skyFillLight.layers.enableAll();
   scene.add(skyFillLight);
@@ -331,8 +400,9 @@ export function createVideoStudioEngine(
   scene.add(rimLight);
 
   // 4. Primary Sun DirectionalLight (#FFD9A0, 3.2, azimuth 300°, elevation 32°, ONLY shadow-casting light)
+  const shadowSunDist = Math.max(195, Math.ceil(layoutBounds.maxSpan * 0.9 + 120));
   const dirLight = new THREE.DirectionalLight(sceneLighting.sunColorHex, sceneLighting.sunIntensity);
-  dirLight.position.copy(SUN_DIR).multiplyScalar(195);
+  dirLight.position.copy(SUN_DIR).multiplyScalar(shadowSunDist);
   dirLight.castShadow = sceneLighting.castShadowsEnabled;
   const shadowMapSize = computeShadowMapResolution(
     quality,
@@ -346,7 +416,7 @@ export function createVideoStudioEngine(
   dirLight.shadow.camera.top = isBoldTiles ? 46 : 44;
   dirLight.shadow.camera.bottom = isBoldTiles ? -34 : -26;
   dirLight.shadow.camera.near = 10;
-  dirLight.shadow.camera.far = 420;
+  dirLight.shadow.camera.far = Math.max(420, Math.ceil(shadowSunDist * 2.4));
   dirLight.shadow.bias = sceneLighting.shadowBias;
   dirLight.shadow.normalBias = sceneLighting.shadowNormalBias;
   dirLight.shadow.radius = sceneLighting.shadowRadius;
@@ -384,8 +454,9 @@ export function createVideoStudioEngine(
   const strapTex = createDollarStrapTexture(maxAniso);
   const rooftopRes = createRooftopSharedResources(config.theme);
   const roofTextures: THREE.CanvasTexture[] = [pillarTopTex];
-  const FLOOR_SIZE = 3200;
-  const FLOOR_TILE_REPEATS = isBoldTiles || useCustomLook ? 800 : 220;
+  const BASE_FLOOR_TILE_REPEATS = isBoldTiles || useCustomLook ? 800 : 220;
+  const FLOOR_SIZE = Math.max(3200, Math.ceil((layoutBounds.maxSpan * 3.5 + 2400) / 400) * 400);
+  const FLOOR_TILE_REPEATS = Math.round(FLOOR_SIZE / (3200 / BASE_FLOOR_TILE_REPEATS));
   const FLOOR_TILE_STEP = FLOOR_SIZE / FLOOR_TILE_REPEATS;
   if (!styleBasePool) {
     disposables.push(
@@ -471,6 +542,35 @@ export function createVideoStudioEngine(
 
       #include <logdepthbuf_pars_fragment>
 
+      float flHash(vec2 p) {
+        p = fract(p * vec2(127.1, 311.7));
+        p += dot(p, p + 34.23);
+        return fract(p.x * p.y);
+      }
+
+      float flNoise(vec2 p) {
+        vec2 i = floor(p);
+        vec2 f = fract(p);
+        vec2 u = f * f * (3.0 - 2.0 * f);
+        return mix(
+          mix(flHash(i), flHash(i + vec2(1.0, 0.0)), u.x),
+          mix(flHash(i + vec2(0.0, 1.0)), flHash(i + vec2(1.0, 1.0)), u.x),
+          u.y
+        );
+      }
+
+      float flFbm(vec2 p) {
+        float v = 0.0;
+        float a = 0.5;
+        mat2 rot = mat2(0.8, -0.6, 0.6, 0.8);
+        for (int i = 0; i < 3; i++) {
+          v += a * flNoise(p);
+          p = rot * p * 2.02 + vec2(7.1, 3.9);
+          a *= 0.5;
+        }
+        return v;
+      }
+
       void main() {
         #include <logdepthbuf_fragment>
 
@@ -479,16 +579,16 @@ export function createVideoStudioEngine(
         float camDist = length(toCam);
         vec3 viewDir = toCam / max(0.0001, camDist);
 
-        // Distance-modulated 9-tap planar reflection blur (wider soft blur on Bold Tiles so reflected text never distracts)
-        float blurT = smoothstep(mix(8.0, 4.0, uBoldTiles), mix(96.0, 56.0, uBoldTiles), camDist);
-        float radius = mix(mix(0.00035, 0.0032, uBoldTiles), mix(0.0042, 0.0105, uBoldTiles), blurT);
+        // Tightened distance-modulated 9-tap planar reflection blur for crisp near-field pillar reflections
+        float blurT = smoothstep(5.0, 74.0, camDist);
+        float radius = mix(mix(0.00028, 0.0012, uBoldTiles), mix(0.0032, 0.0052, uBoldTiles), blurT);
         vec2 stepUv = vec2(radius / max(0.5, uAspect), radius);
 
-        vec3 refl = texture2D(tDiffuse, projUv).rgb * 0.28;
-        refl += texture2D(tDiffuse, clamp(projUv + vec2(stepUv.x, 0.0), 0.001, 0.999)).rgb * 0.12;
-        refl += texture2D(tDiffuse, clamp(projUv - vec2(stepUv.x, 0.0), 0.001, 0.999)).rgb * 0.12;
-        refl += texture2D(tDiffuse, clamp(projUv + vec2(0.0, stepUv.y), 0.001, 0.999)).rgb * 0.12;
-        refl += texture2D(tDiffuse, clamp(projUv - vec2(0.0, stepUv.y), 0.001, 0.999)).rgb * 0.12;
+        vec3 refl = texture2D(tDiffuse, projUv).rgb * 0.32;
+        refl += texture2D(tDiffuse, clamp(projUv + vec2(stepUv.x, 0.0), 0.001, 0.999)).rgb * 0.11;
+        refl += texture2D(tDiffuse, clamp(projUv - vec2(stepUv.x, 0.0), 0.001, 0.999)).rgb * 0.11;
+        refl += texture2D(tDiffuse, clamp(projUv + vec2(0.0, stepUv.y), 0.001, 0.999)).rgb * 0.11;
+        refl += texture2D(tDiffuse, clamp(projUv - vec2(0.0, stepUv.y), 0.001, 0.999)).rgb * 0.11;
         refl += texture2D(tDiffuse, clamp(projUv + vec2(stepUv.x, stepUv.y) * 0.72, 0.001, 0.999)).rgb * 0.06;
         refl += texture2D(tDiffuse, clamp(projUv + vec2(-stepUv.x, stepUv.y) * 0.72, 0.001, 0.999)).rgb * 0.06;
         refl += texture2D(tDiffuse, clamp(projUv + vec2(stepUv.x, -stepUv.y) * 0.72, 0.001, 0.999)).rgb * 0.06;
@@ -497,31 +597,50 @@ export function createVideoStudioEngine(
         vec3 floorRgb;
         float fresnel = pow(1.0 - clamp(viewDir.y, 0.0, 1.0), 1.9);
         if (uBoldTiles > 0.5) {
-          // Light blue-grey grid floor with large 4m x 4m square tiles stretching cleanly to the horizon
+          // Architectural honed porcelain slabs with veining, matte grout & Nyquist moiré fade
           vec2 tileCoord = vWorldPos.xz * 0.25;
+          vec2 tileId = floor(tileCoord);
+          vec2 tileLocal = fract(tileCoord);
           vec2 tileDeriv = max(vec2(0.0001), fwidth(tileCoord));
-          vec2 tileGrid = abs(fract(tileCoord - 0.5) - 0.5) / tileDeriv;
-          float seam = 1.0 - min(min(tileGrid.x, tileGrid.y), 1.0);
-          float seamFade = 1.0 - smoothstep(45.0, 220.0, camDist);
+          float maxDeriv = max(tileDeriv.x, tileDeriv.y);
+          float seamFade = (1.0 - smoothstep(0.025, 0.115, maxDeriv)) * (1.0 - smoothstep(42.0, 135.0, camDist));
+          float detailFade = 1.0 - smoothstep(0.022, 0.13, maxDeriv);
+          float microFade = 1.0 - smoothstep(14.0, 75.0, camDist);
 
-          float checker = mod(floor(tileCoord.x) + floor(tileCoord.y), 2.0);
-          vec3 tileCol = mix(uBaseColor * 0.97, uBaseColor * 1.03, checker);
-          vec3 groutCol = uBaseColor * 0.74;
-          vec3 litTiles = mix(tileCol, groutCol, seam * 0.72 * seamFade);
+          vec2 edgeDist = min(tileLocal, 1.0 - tileLocal);
+          float groutW = max(0.0075, maxDeriv * 0.92);
+          float seam = max(
+            1.0 - smoothstep(groutW * 0.4, groutW * 1.25, edgeDist.x),
+            1.0 - smoothstep(groutW * 0.4, groutW * 1.25, edgeDist.y)
+          ) * seamFade;
 
-          float reflMix = mix(0.24, 0.32, fresnel);
+          float checker = mod(tileId.x + tileId.y, 2.0);
+          float tileHash = flHash(tileId + vec2(17.3, 41.9));
+          vec3 slabCol = mix(uBaseColor * 0.94, uBaseColor * 1.05, checker * 0.4 + tileHash * 0.6);
+          vec2 stoneUv = vWorldPos.xz * 0.45 + tileId * vec2(2.71, 1.93);
+          float grain = (flFbm(stoneUv * 0.5) - 0.5) * 0.085 + (flNoise(vWorldPos.xz * 10.5) - 0.5) * 0.04 * microFade;
+          slabCol *= 1.0 + grain * detailFade;
+
+          float edgeAo = smoothstep(groutW * 0.8, groutW + 0.038, min(edgeDist.x, edgeDist.y));
+          slabCol *= mix(0.91, 1.0, mix(1.0, edgeAo, seamFade));
+          vec3 groutCol = uBaseColor * 0.70;
+          vec3 litTiles = mix(slabCol, groutCol, seam * 0.78);
+
+          float reflMix = mix(0.24, 0.34, fresnel) * (1.0 - seam * 0.95);
           float distFade = 1.0 - smoothstep(uReflFadeStart, uReflFadeEnd, camDist) * 0.85;
-          floorRgb = mix(litTiles, refl, clamp(reflMix * distFade, 0.0, 0.33));
+          floorRgb = mix(litTiles, refl, clamp(reflMix * distFade, 0.0, 0.36));
         } else {
-          // Subtle antialiased architectural expansion seams on dark studio floor
-          vec2 tileCoord = vWorldPos.xz * 0.15;
+          // Subtle architectural slate slabs with micro-grain and recessed joints
+          vec2 tileCoord = vWorldPos.xz * 0.16;
+          vec2 tileId = floor(tileCoord);
           vec2 tileDeriv = max(vec2(0.0001), fwidth(tileCoord));
           vec2 tileGrid = abs(fract(tileCoord - 0.5) - 0.5) / tileDeriv;
           float seam = 1.0 - min(min(tileGrid.x, tileGrid.y), 1.0);
           float seamFade = 1.0 - smoothstep(30.0, 140.0, camDist);
-          vec3 stoneBase = mix(uBaseColor, uBaseColor * 1.48, seam * 0.24 * seamFade);
+          float stoneVar = (flFbm(vWorldPos.xz * 0.35 + tileId * 1.7) - 0.5) * 0.22;
+          vec3 stoneBase = mix(uBaseColor * (1.0 + stoneVar * seamFade), uBaseColor * 1.48, seam * 0.28 * seamFade);
 
-          float reflStrength = mix(0.48, 0.80, fresnel);
+          float reflStrength = mix(0.48, 0.80, fresnel) * (1.0 - seam * 0.6);
           float distFade = 1.0 - smoothstep(uReflFadeStart, uReflFadeEnd, camDist) * 0.86;
           floorRgb = stoneBase * (0.45 + 0.55 * (1.0 - distFade * 0.35)) + refl * (reflStrength * distFade);
         }
@@ -567,7 +686,7 @@ export function createVideoStudioEngine(
     origBeforeRender: Reflector['onBeforeRender']
   ) => {
     reflector.onBeforeRender = function (ren, sc, cam, geo, mat, grp) {
-      if (sc.overrideMaterial || sc.userData?.isBloomExtract) return;
+      if (sc.overrideMaterial || sc.userData?.isBloomExtract || cameraOnlyMode) return;
       const heightDelta = Math.abs(currentVisibleHeightChecksum - reflLastHeightSum);
       const camPosMoved = cam.position.distanceToSquared(reflLastCamPos) > 1e-6;
       const camRotMoved = Math.abs(cam.quaternion.dot(reflLastCamQuat)) < 0.999999;
@@ -605,7 +724,19 @@ export function createVideoStudioEngine(
     isSoftwareGl
   );
 
-  if (useCustomLook) {
+  if (isQuickTest) {
+    // Fast flat matte floor for Quick Test Export (no planar reflector pass)
+    const quickFloorMat = new THREE.MeshBasicMaterial({
+      color: keepSkyOverride ? 0x131b2c : 0xdbe4ef,
+    });
+    const quickFloorMesh = new THREE.Mesh(floorGeo, quickFloorMat);
+    quickFloorMesh.rotation.x = -Math.PI / 2;
+    quickFloorMesh.renderOrder = 0;
+    scene.add(quickFloorMesh);
+    floorObject = quickFloorMesh;
+    floorReflUniforms = {};
+    disposables.push(quickFloorMat);
+  } else if (useCustomLook) {
     const unifiedShader = createUnifiedFloorReflectorShader(
       look.floorDef,
       look.floorReflection,
@@ -663,7 +794,7 @@ export function createVideoStudioEngine(
 
   if (floorReflUniforms) {
     if (floorReflUniforms.uHorizonColor && floorReflUniforms.uHorizonColor.value instanceof THREE.Color) {
-      floorReflUniforms.uHorizonColor.value.copy(skyFogTint);
+      applyFloorHorizonColor(floorReflUniforms.uHorizonColor.value, skyFogTint, keepSkyOverride);
     }
     if (floorReflUniforms.uSunDir && floorReflUniforms.uSunDir.value instanceof THREE.Vector3) {
       floorReflUniforms.uSunDir.value.copy(SUN_DIR);
@@ -717,11 +848,15 @@ export function createVideoStudioEngine(
     opacity: sceneLighting.shadowOpacity,
     transparent: true,
     depthWrite: false,
+    fog: false,
+    polygonOffset: true,
+    polygonOffsetFactor: -2,
+    polygonOffsetUnits: -2,
     side: THREE.FrontSide,
   });
   const shadowFloor = new THREE.Mesh(shadowFloorGeo, shadowFloorMat);
   shadowFloor.rotation.x = -Math.PI / 2;
-  shadowFloor.position.y = 0.006;
+  shadowFloor.position.y = 0.024;
   shadowFloor.receiveShadow = true;
   shadowFloor.renderOrder = 1;
   shadowFloor.userData.skipDofDepth = true;
@@ -1150,9 +1285,9 @@ export function createVideoStudioEngine(
   });
   const bezelBackingGeo = new THREE.PlaneGeometry(bezelHoleW * 2, bezelHoleH * 2);
   const bezelBackingMat = new THREE.MeshStandardMaterial({
-    color: '#070b14',
-    roughness: 0.82,
-    metalness: 0.15,
+    color: '#dce6f2',
+    roughness: 0.78,
+    metalness: 0.05,
   });
   const bezelGlassMat = new THREE.MeshPhysicalMaterial({
     color: '#ffffff',
@@ -1404,20 +1539,130 @@ export function createVideoStudioEngine(
   disposables.push(rankGlyphCache);
   if (rankOutlineGlyphCache) disposables.push(rankOutlineGlyphCache);
 
+  const hasAnyRankTrend = config.items.some(
+    (it) => it.rankTrend === 'up' || it.rankTrend === 'down'
+  );
+  const rankTrendGeos = hasAnyRankTrend
+    ? {
+        up: createRankTrendTriangleGeometry('up', 0.28, 0.036, 0.028, 2),
+        down: createRankTrendTriangleGeometry('down', 0.28, 0.036, 0.028, 2),
+        upOutline: rankOutlineGlyphCache
+          ? createRankTrendTriangleGeometry('up', 0.28, 0.022, rankOutlineBevel, 2)
+          : null,
+        downOutline: rankOutlineGlyphCache
+          ? createRankTrendTriangleGeometry('down', 0.28, 0.022, rankOutlineBevel, 2)
+          : null,
+      }
+    : null;
+  const rankTrendMats = hasAnyRankTrend
+    ? {
+        up: [
+          new THREE.MeshPhysicalMaterial({
+            color: '#22c55e',
+            emissive: new THREE.Color('#16a34a'),
+            emissiveIntensity: 0.38,
+            metalness: 0.16,
+            roughness: 0.24,
+            clearcoat: 0.78,
+            clearcoatRoughness: 0.14,
+            envMapIntensity: rankEnvBoost,
+          }),
+          new THREE.MeshStandardMaterial({
+            color: '#15803d',
+            metalness: 0.3,
+            roughness: 0.32,
+            envMapIntensity: rankEnvBoost * 0.82,
+          }),
+        ] as [THREE.Material, THREE.Material],
+        down: [
+          new THREE.MeshPhysicalMaterial({
+            color: '#ef4444',
+            emissive: new THREE.Color('#dc2626'),
+            emissiveIntensity: 0.38,
+            metalness: 0.16,
+            roughness: 0.24,
+            clearcoat: 0.78,
+            clearcoatRoughness: 0.14,
+            envMapIntensity: rankEnvBoost,
+          }),
+          new THREE.MeshStandardMaterial({
+            color: '#991b1b',
+            metalness: 0.3,
+            roughness: 0.32,
+            envMapIntensity: rankEnvBoost * 0.82,
+          }),
+        ] as [THREE.Material, THREE.Material],
+      }
+    : null;
+  if (rankTrendGeos) {
+    disposables.push(rankTrendGeos.up, rankTrendGeos.down);
+    if (rankTrendGeos.upOutline) disposables.push(rankTrendGeos.upOutline);
+    if (rankTrendGeos.downOutline) disposables.push(rankTrendGeos.downOutline);
+  }
+  if (rankTrendMats) {
+    disposables.push(
+      rankTrendMats.up[0],
+      rankTrendMats.up[1],
+      rankTrendMats.down[0],
+      rankTrendMats.down[1]
+    );
+  }
+
   const valueRanks = computeValueRanks(config.items);
   const displayRanks = computeDisplayRanks(config.items);
   const minVal = Math.min(...config.items.map((d) => d.value));
   const maxVal = Math.max(...config.items.map((d) => d.value));
   const cashWorldScale = computeCashWorldScale(maxVal, config.unitSuffix);
 
-  const heightPlan = computeAllPillarHeightPlan(config);
-  const itemDims = heightPlan.dims;
-  const placements = computeAllPillarPlacements(
-    itemDims,
-    config.cameraLayout,
-    config.theme,
-    config.panDirection
-  );
+  const UNIT_CUBE_INTRO_ORIGIN_X = 14.0;
+  const shouldBuildUnitIntro =
+    !hasPopOpening &&
+    !(config.introHookDuration && config.introHookDuration > 0) &&
+    heightPlan.unitCubeIntroEnabled;
+  const unitCubeIntro = shouldBuildUnitIntro
+    ? buildUnitCubeIntroLadder(
+        UNIT_CUBE_INTRO_ORIGIN_X,
+        heightPlan.unitCubeSide,
+        heightPlan.unit.unitLabel,
+        pillarBaseSet.map,
+        pillarBaseSet.normalMap,
+        pillarBaseSet.roughnessMap,
+        shadowDiscGeo,
+        shadowDiscMat,
+        maxAniso,
+        disposables
+      )
+    : null;
+  if (unitCubeIntro) {
+    scene.add(unitCubeIntro.group);
+  }
+
+  const referenceCube =
+    heightPlan.keepReferenceCube && placements.length > 0
+      ? buildReferenceCube(
+          heightPlan.unitCubeSide,
+          heightPlan.unit.unitLabel,
+          pillarBaseSet.map,
+          pillarBaseSet.normalMap,
+          pillarBaseSet.roughnessMap,
+          shadowDiscGeo,
+          shadowDiscMat,
+          maxAniso,
+          disposables
+        )
+      : null;
+  const refPlacement =
+    referenceCube && placements.length > 0 && itemDims.length > 0
+      ? computeReferenceCubePlacement(
+          placements[0],
+          itemDims[0],
+          heightPlan.unitCubeSide
+        )
+      : null;
+  if (referenceCube && refPlacement) {
+    referenceCube.position.set(refPlacement.x, 0, refPlacement.z);
+    scene.add(referenceCube);
+  }
   const mysteryFlagTex = config.items.some((it) => it.isMysteryReveal)
     ? createMysteryFlagTexture(maxAniso)
     : null;
@@ -1498,6 +1743,13 @@ export function createVideoStudioEngine(
     placement: (typeof placements)[number];
     targetHeight: number;
     root: THREE.Group;
+    bodyGroup: THREE.Group;
+    pShadow: THREE.Mesh;
+    pShadowMat: THREE.MeshBasicMaterial;
+    pShadowBaseScaleX: number;
+    pShadowBaseScaleZ: number;
+    lastShadowOpacityScale: number;
+    lastShadowVisible: boolean;
     bodyMesh: THREE.Mesh;
     clonedTex: THREE.CanvasTexture;
     clonedNormal: THREE.CanvasTexture;
@@ -1569,6 +1821,8 @@ export function createVideoStudioEngine(
     mysteryMaskedState: boolean;
     portraitDirty: boolean;
     lastCalloutChars: number;
+    stepLineGroup?: THREE.Group | null;
+    prevTargetHeight?: number;
   }
 
   const pillarRecords: PillarRecord[] = config.items.map((entry, idx) => {
@@ -1586,13 +1840,24 @@ export function createVideoStudioEngine(
     const root = new THREE.Group();
     root.position.set(placement.x, 0, placement.z);
     root.rotation.y = placement.rotY;
+    const scaleBoost = placement.scaleBoost ?? 1;
+    if (Math.abs(scaleBoost - 1) > 1e-4) {
+      root.scale.setScalar(scaleBoost);
+    }
     pillarsGroup.add(root);
 
-    // 1. Tight contact ambient occlusion halo around base
-    const pShadow = new THREE.Mesh(pillarShadowGeo, contactAoMat);
+    const bodyGroup = new THREE.Group();
+    root.add(bodyGroup);
+
+    // 1. Tight contact ambient occlusion halo around base (per-pillar material opacity for entrance transitions)
+    const pShadowMat = contactAoMat.clone();
+    disposables.push(pShadowMat);
+    const pShadow = new THREE.Mesh(pillarShadowGeo, pShadowMat);
+    const pShadowBaseScaleX = shaftW + 1.0;
+    const pShadowBaseScaleZ = shaftD + 1.0;
     pShadow.rotation.x = -Math.PI / 2;
-    pShadow.scale.set(shaftW + 1.0, shaftD + 1.0, 1);
-    pShadow.position.y = 0.011;
+    pShadow.scale.set(pShadowBaseScaleX, pShadowBaseScaleZ, 1);
+    pShadow.position.y = 0.03;
     pShadow.renderOrder = 2;
     pShadow.userData.skipDofDepth = true;
     root.add(pShadow);
@@ -1636,7 +1901,7 @@ export function createVideoStudioEngine(
       plinthHigh.receiveShadow = true;
       const baseReveal = new THREE.Mesh(revealCollarGeo, revealMat);
       baseReveal.position.y = isCashTheme ? 0.132 : 0.48;
-      root.add(plinthLow, plinthHigh, baseReveal);
+      bodyGroup.add(plinthLow, plinthHigh, baseReveal);
     }
 
     // 3. Beveled Monolith shaft (pooled across pillars with identical footprint)
@@ -1673,7 +1938,7 @@ export function createVideoStudioEngine(
       bodyMesh = new THREE.Mesh(pGeo, styleMatSet.materialsArray);
       bodyMesh.castShadow = true;
       bodyMesh.receiveShadow = true;
-      root.add(bodyMesh);
+      bodyGroup.add(bodyMesh);
       clonedTex = styleMatSet.clonedFrontMaps[0] as THREE.CanvasTexture;
       clonedNormal = styleMatSet.clonedFrontMaps[1] as THREE.CanvasTexture;
       clonedRough = styleMatSet.clonedFrontMaps[2] as THREE.CanvasTexture;
@@ -1912,7 +2177,7 @@ export function createVideoStudioEngine(
       ]);
       bodyMesh.castShadow = true;
       bodyMesh.receiveShadow = true;
-      root.add(bodyMesh);
+      bodyGroup.add(bodyMesh);
       legacyMats = {
         frontMat: sMat,
         sideMat: sideDepthMat,
@@ -1946,17 +2211,17 @@ export function createVideoStudioEngine(
     highlightEdgeMesh.visible = false;
     highlightEdgeMesh.renderOrder = 4;
     markCrispOverlaySubtree(highlightEdgeMesh);
-    root.add(highlightEdgeMesh);
+    bodyGroup.add(highlightEdgeMesh);
     disposables.push(hlEdgesMat);
 
     // 4. Top Assembly
     const topAssembly = new THREE.Group();
-    root.add(topAssembly);
+    bodyGroup.add(topAssembly);
 
     const styleAccents = useCustomLook
       ? attachPillarStyle3DAccents({
           styleId: look.pillarStyle,
-          root,
+          root: bodyGroup,
           topAssembly,
           width: shaftW,
           depth: shaftD,
@@ -2084,7 +2349,9 @@ export function createVideoStudioEngine(
           hasBadge,
           flagSizeScale,
           rankStyleCfg.sizeScale,
-          calloutLen
+          calloutLen,
+          shaftW,
+          shaftD
         )
       : null;
 
@@ -2251,6 +2518,7 @@ export function createVideoStudioEngine(
         unitMat
       );
 
+      let nextExtraBadgeY = boldPanel.unitOffsetY - boldPanel.unitH * 0.5;
       if (heightPlan.showRatioLabels && heightPlan.ratioLabels[idx]) {
         const ratioCanvas = document.createElement('canvas');
         ratioCanvas.width = 512;
@@ -2269,11 +2537,36 @@ export function createVideoStudioEngine(
           toneMapped: false,
         });
         const ratioMesh = new THREE.Mesh(ratioGeo, ratioMat);
-        ratioMesh.position.set(0, boldPanel.unitOffsetY - boldPanel.unitH * 0.5 - rH * 0.65, shaftD * 0.5 + 0.045);
+        ratioMesh.position.set(0, nextExtraBadgeY - rH * 0.65, shaftD * 0.5 + 0.045);
         ratioMesh.renderOrder = 3;
         markCrispOverlaySubtree(ratioMesh);
         displayHeadGroup.add(ratioMesh);
         disposables.push(ratioTex, ratioGeo, ratioMat);
+        nextExtraBadgeY -= rH * 1.18 + 0.06;
+      }
+
+      if (heightPlan.showCubeCountBadge && heightPlan.cubeCountLabels[idx]) {
+        const cubeTex = createUnitTagTexture(
+          heightPlan.cubeCountLabels[idx],
+          '#e0f2fe',
+          'rgba(56, 189, 248, 0.88)',
+          maxAniso
+        );
+        const cW = Math.min(shaftW * 0.84, 3.6);
+        const cH = cW * (128 / 384);
+        const cubeGeo = new THREE.PlaneGeometry(cW, cH);
+        const cubeMat = new THREE.MeshBasicMaterial({
+          map: cubeTex,
+          transparent: true,
+          depthWrite: false,
+          toneMapped: false,
+        });
+        const cubeMesh = new THREE.Mesh(cubeGeo, cubeMat);
+        cubeMesh.position.set(0, nextExtraBadgeY - cH * 0.6, shaftD * 0.5 + 0.048);
+        cubeMesh.renderOrder = 3;
+        markCrispOverlaySubtree(cubeMesh);
+        displayHeadGroup.add(cubeMesh);
+        disposables.push(cubeTex, cubeGeo, cubeMat);
       }
     } else {
       const headVisualGroup = new THREE.Group();
@@ -2358,6 +2651,7 @@ export function createVideoStudioEngine(
       number3DLine.group.position.set(0, roofDeckY + 0.7, plinthZ - 0.16);
       displayHeadGroup.add(number3DLine.group);
 
+      let nextLegacyExtraY = -0.06 - headerH * headScale;
       if (heightPlan.showRatioLabels && heightPlan.ratioLabels[idx]) {
         const ratioCanvas = document.createElement('canvas');
         ratioCanvas.width = 512;
@@ -2376,12 +2670,81 @@ export function createVideoStudioEngine(
           toneMapped: false,
         });
         const ratioMesh = new THREE.Mesh(ratioGeo, ratioMat);
-        ratioMesh.position.set(0, -0.06 - headerH * headScale - rH * 0.65, shaftD * 0.5 + 0.045);
+        ratioMesh.position.set(0, nextLegacyExtraY - rH * 0.65, shaftD * 0.5 + 0.045);
         ratioMesh.renderOrder = 3;
         markCrispOverlaySubtree(ratioMesh);
         displayHeadGroup.add(ratioMesh);
         disposables.push(ratioTex, ratioGeo, ratioMat);
+        nextLegacyExtraY -= rH * 1.18 + 0.06;
       }
+
+      if (heightPlan.showCubeCountBadge && heightPlan.cubeCountLabels[idx]) {
+        const cubeTex = createUnitTagTexture(
+          heightPlan.cubeCountLabels[idx],
+          '#e0f2fe',
+          'rgba(56, 189, 248, 0.88)',
+          maxAniso
+        );
+        const cW = Math.min(shaftW * 0.84, 3.4);
+        const cH = cW * (128 / 384);
+        const cubeGeo = new THREE.PlaneGeometry(cW, cH);
+        const cubeMat = new THREE.MeshBasicMaterial({
+          map: cubeTex,
+          transparent: true,
+          depthWrite: false,
+          toneMapped: false,
+        });
+        const cubeMesh = new THREE.Mesh(cubeGeo, cubeMat);
+        cubeMesh.position.set(0, nextLegacyExtraY - cH * 0.6, shaftD * 0.5 + 0.048);
+        cubeMesh.renderOrder = 3;
+        markCrispOverlaySubtree(cubeMesh);
+        displayHeadGroup.add(cubeMesh);
+        disposables.push(cubeTex, cubeGeo, cubeMat);
+      }
+    }
+
+    // Gold step line across each pillar at the previous pillar's height + "+delta" tag
+    const prevTargetHeight = idx >= 1 ? itemDims[idx - 1].height : 0;
+    let stepLineGroup: THREE.Group | null = null;
+    if (heightPlan.showStepLine && idx >= 1 && targetHeight > prevTargetHeight + 0.08) {
+      stepLineGroup = new THREE.Group();
+      stepLineGroup.position.set(0, prevTargetHeight, 0);
+      const lineThick = 0.11;
+      const bandGeo = new THREE.BoxGeometry(shaftW + 0.16, lineThick, shaftD + 0.16);
+      const bandMat = new THREE.MeshBasicMaterial({
+        color: '#facc15',
+        toneMapped: false,
+      });
+      const bandMesh = new THREE.Mesh(bandGeo, bandMat);
+      stepLineGroup.add(bandMesh);
+      disposables.push(bandGeo, bandMat);
+
+      const deltaText = heightPlan.stepDeltaLabels[idx];
+      if (deltaText) {
+        const tagTex = createUnitTagTexture(
+          deltaText,
+          '#facc15',
+          'rgba(250, 204, 21, 0.92)',
+          maxAniso
+        );
+        const tagW = Math.min(shaftW * 0.72, 2.55);
+        const tagH = tagW * (128 / 384);
+        const tagGeo = new THREE.PlaneGeometry(tagW, tagH);
+        const tagMat = new THREE.MeshBasicMaterial({
+          map: tagTex,
+          transparent: true,
+          depthWrite: false,
+          toneMapped: false,
+        });
+        const tagMesh = new THREE.Mesh(tagGeo, tagMat);
+        tagMesh.position.set(0, lineThick * 0.5 + tagH * 0.55, shaftD * 0.5 + 0.11);
+        tagMesh.renderOrder = 4;
+        markCrispOverlaySubtree(tagMesh);
+        stepLineGroup.add(tagMesh);
+        disposables.push(tagTex, tagGeo, tagMat);
+      }
+
+      bodyGroup.add(stepLineGroup);
     }
 
     // Broken pillar zigzag break mark when capped by Max height cap
@@ -2603,16 +2966,17 @@ export function createVideoStudioEngine(
     const rankBaseY = boldPanel ? boldPanel.rankCenterOffset : legacyCardLayout.rankCenterY;
     const rankText = `#${rankNum}`;
     const rankMaxW = shaftW * 0.78;
-    const rankRawW = measureText3DWidth(rankText, 0.055);
-    const actualRankScale = Math.min(rankH, rankMaxW / Math.max(0.01, rankRawW));
+    const trendLayout = computeRankTrendLayout(rankText, rankH, rankMaxW, entry.rankTrend, 0.055);
+    const actualRankScale = trendLayout.actualRankScale;
+    const rankTextFitW = trendLayout.hasTrend ? trendLayout.renderedRankW : rankMaxW;
     const rank3DLine = createPooledText3DLine(
       rankGlyphCache,
       [rankFaceMat, rankSideMat],
       6,
       rankH
     );
-    rank3DLine.setText(rankText, rankMaxW, 0.055);
-    rank3DLine.group.position.set(0, -0.5 * actualRankScale, 0);
+    rank3DLine.setText(rankText, rankTextFitW, 0.055);
+    rank3DLine.group.position.set(trendLayout.rankOffsetX, -0.5 * actualRankScale, 0);
 
     const rankFloatGroup = new THREE.Group();
     rankFloatGroup.position.set(0, rankBaseY, isBoldTiles ? shaftD * 0.14 : 0.08);
@@ -2627,8 +2991,8 @@ export function createVideoStudioEngine(
         6,
         rankH
       );
-      rankOutlineLine.setText(rankText, rankMaxW, 0.055);
-      rankOutlineLine.group.position.set(0, -0.5 * actualRankScale, -0.024);
+      rankOutlineLine.setText(rankText, rankTextFitW, 0.055);
+      rankOutlineLine.group.position.set(trendLayout.rankOffsetX, -0.5 * actualRankScale, -0.024);
       markCrispOverlaySubtree(rankOutlineLine.group);
 
       const rankShadowMat = new THREE.MeshBasicMaterial({
@@ -2644,14 +3008,56 @@ export function createVideoStudioEngine(
         6,
         rankH
       );
-      rankShadowLine.setText(rankText, rankMaxW, 0.055);
-      rankShadowLine.group.position.set(0.045, -0.5 * actualRankScale - 0.055, -0.048);
+      rankShadowLine.setText(rankText, rankTextFitW, 0.055);
+      rankShadowLine.group.position.set(
+        trendLayout.rankOffsetX + 0.045,
+        -0.5 * actualRankScale - 0.055,
+        -0.048
+      );
       markCrispOverlaySubtree(rankShadowLine.group);
 
       rankFloatGroup.add(rankShadowLine.group, rankOutlineLine.group);
+      if (trendLayout.hasTrend && rankTrendGeos && (entry.rankTrend === 'up' || entry.rankTrend === 'down')) {
+        const triOutlineGeo =
+          entry.rankTrend === 'up' ? rankTrendGeos.upOutline : rankTrendGeos.downOutline;
+        if (triOutlineGeo) {
+          const triShadowMesh = new THREE.Mesh(triOutlineGeo, rankShadowMat);
+          triShadowMesh.scale.setScalar(actualRankScale);
+          triShadowMesh.position.set(trendLayout.triCenterX + 0.045, -0.055, -0.048);
+          triShadowMesh.castShadow = false;
+          triShadowMesh.receiveShadow = false;
+          markCrispOverlaySubtree(triShadowMesh);
+
+          const triOutlineMesh = new THREE.Mesh(triOutlineGeo, rankOutlineMat);
+          triOutlineMesh.scale.setScalar(actualRankScale);
+          triOutlineMesh.position.set(trendLayout.triCenterX, 0, -0.024);
+          triOutlineMesh.castShadow = false;
+          triOutlineMesh.receiveShadow = false;
+          markCrispOverlaySubtree(triOutlineMesh);
+
+          rankFloatGroup.add(triShadowMesh, triOutlineMesh);
+        }
+      }
       disposables.push(rankOutlineMat, rankShadowMat);
     }
     rankFloatGroup.add(rank3DLine.group);
+    if (
+      trendLayout.hasTrend &&
+      rankTrendGeos &&
+      rankTrendMats &&
+      (entry.rankTrend === 'up' || entry.rankTrend === 'down')
+    ) {
+      const triMesh = new THREE.Mesh(
+        entry.rankTrend === 'up' ? rankTrendGeos.up : rankTrendGeos.down,
+        entry.rankTrend === 'up' ? rankTrendMats.up : rankTrendMats.down
+      );
+      triMesh.scale.setScalar(actualRankScale);
+      triMesh.position.set(trendLayout.triCenterX, 0, 0);
+      triMesh.castShadow = true;
+      triMesh.receiveShadow = true;
+      markCrispOverlaySubtree(triMesh);
+      rankFloatGroup.add(triMesh);
+    }
     if (rankStyleCfg.glowStrength <= 5 || (rankNum > 3 && rankStyleCfg.glowStrength < 40)) {
       markCrispOverlaySubtree(rank3DLine.group);
     }
@@ -2803,12 +3209,21 @@ export function createVideoStudioEngine(
       displayHeadGroup.add(calloutGroup);
     }
 
+    applyFloorClipToSubtree(bodyGroup);
+
     return {
       entry,
       dims,
       placement,
       targetHeight,
       root,
+      bodyGroup,
+      pShadow,
+      pShadowMat,
+      pShadowBaseScaleX,
+      pShadowBaseScaleZ,
+      lastShadowOpacityScale: 1,
+      lastShadowVisible: true,
       bodyMesh,
       clonedTex,
       clonedNormal,
@@ -2864,6 +3279,8 @@ export function createVideoStudioEngine(
       mysteryMaskedState: false,
       portraitDirty: portraitState.dirty,
       lastCalloutChars: -1,
+      stepLineGroup,
+      prevTargetHeight,
     };
   });
 
@@ -2907,11 +3324,17 @@ export function createVideoStudioEngine(
 
     shadowFloorMat.color.set(resolved.shadowColorHex);
     shadowFloorMat.opacity = resolved.shadowOpacity;
-    shadowFloor.visible = resolved.castShadowsEnabled && resolved.shadowOpacity > 0.001;
+    shadowFloor.visible =
+      !isQuickTest && !cameraOnlyMode && resolved.castShadowsEnabled && resolved.shadowOpacity > 0.001;
 
     const aoScale = clamp(resolved.shadowOpacity / 0.65, 0, 1.35);
     contactAoMat.opacity = clamp(baseContactAoOpacity * aoScale, 0, 0.92);
-    contactAoMat.visible = resolved.castShadowsEnabled && contactAoMat.opacity > 0.005;
+    contactAoMat.visible =
+      !isQuickTest && !cameraOnlyMode && resolved.castShadowsEnabled && contactAoMat.opacity > 0.005;
+    for (const rec of pillarRecords) {
+      rec.pShadowMat.opacity = clamp(contactAoMat.opacity * rec.lastShadowOpacityScale, 0, 0.95);
+      rec.pShadow.visible = contactAoMat.visible && rec.lastShadowVisible;
+    }
 
     keepSkyOverride = isDarkOrExplicitAtmosphere(nextCfg);
     if (!keepSkyOverride) {
@@ -2928,8 +3351,13 @@ export function createVideoStudioEngine(
 
       skyFogTint.set(resolved.fogColorHex);
       scene.background = skyFogTint.clone();
+      const nextFogBounds = computeLinearFogBounds(
+        45,
+        resolved.fogDensity,
+        false
+      );
       scene.fog = resolved.fogEnabled
-        ? new THREE.FogExp2(skyFogTint.clone(), resolved.fogDensity)
+        ? new THREE.Fog(skyFogTint.clone(), nextFogBounds.near, nextFogBounds.far)
         : null;
 
       cinematicEnv.updateAtmosphere({
@@ -2945,7 +3373,7 @@ export function createVideoStudioEngine(
       });
 
       if (floorReflUniforms?.uHorizonColor?.value instanceof THREE.Color) {
-        floorReflUniforms.uHorizonColor.value.copy(skyFogTint);
+        applyFloorHorizonColor(floorReflUniforms.uHorizonColor.value, skyFogTint, false);
       }
       if (floorReflUniforms?.uSunDir?.value instanceof THREE.Vector3) {
         floorReflUniforms.uSunDir.value.copy(SUN_DIR);
@@ -2969,8 +3397,9 @@ export function createVideoStudioEngine(
       rimLight.intensity = resolved.rimIntensity;
       rimLight.visible = resolved.rimEnabled;
       cinematicEnv.skyUniforms.uSunDir.value.copy(SUN_DIR);
+      const nextDarkFog = computeLinearFogBounds(45, resolved.fogDensity * 0.45, true);
       scene.fog = resolved.fogEnabled
-        ? new THREE.FogExp2(skyFogTint.clone(), resolved.fogDensity * 0.45)
+        ? new THREE.Fog(skyFogTint.clone(), nextDarkFog.near, nextDarkFog.far)
         : null;
       if (floorReflUniforms?.uSunDir?.value instanceof THREE.Vector3) {
         floorReflUniforms.uSunDir.value.copy(SUN_DIR);
@@ -3102,7 +3531,6 @@ export function createVideoStudioEngine(
   }
 
   const targetHeights = pillarRecords.map((rec) => rec.targetHeight);
-  const baseHeights = computePillarBaseHeights(targetHeights);
   const baseValues = pillarRecords.map((rec, i) =>
     i === 0 ? rec.entry.value * 0.45 : Math.min(rec.entry.value, pillarRecords[i - 1].entry.value)
   );
@@ -3391,6 +3819,286 @@ export function createVideoStudioEngine(
     }
   };
 
+  // Lightweight "Camera only" preview group: simple colored boxes + rank/name labels
+  // (no shadows, reflections, bloom, or portrait textures) for smooth review on slow PCs.
+  type CameraOnlyBoxRec = {
+    mesh: THREE.Mesh;
+    label: THREE.Sprite;
+  };
+  let cameraOnlyGroup: THREE.Group | null = null;
+  let cameraOnlyFloor: THREE.Mesh | null = null;
+  const cameraOnlyBoxes: CameraOnlyBoxRec[] = [];
+  const CAMERA_ONLY_PALETTE = [
+    0x3b82f6, 0x10b981, 0xf59e0b, 0xef4444, 0x8b5cf6, 0x06b6d4, 0xf97316, 0xec4899,
+  ];
+
+  const ensureCameraOnlyScene = () => {
+    if (cameraOnlyGroup) return;
+    const grp = new THREE.Group();
+    grp.visible = false;
+    const floorMat = new THREE.MeshBasicMaterial({ color: 0x1e2430 });
+    const floorGeoSimple = new THREE.PlaneGeometry(FLOOR_SIZE, FLOOR_SIZE);
+    const simpleFloor = new THREE.Mesh(floorGeoSimple, floorMat);
+    simpleFloor.rotation.x = -Math.PI / 2;
+    simpleFloor.position.y = 0;
+    grp.add(simpleFloor);
+    cameraOnlyFloor = simpleFloor;
+    disposables.push(floorGeoSimple, floorMat);
+
+    const gridSize = Math.max(FLOOR_SIZE * 0.4, Math.ceil((layoutBounds.maxSpan + 120) / 40) * 40);
+    const grid = new THREE.GridHelper(gridSize, Math.max(80, Math.round(gridSize / 16)), 0x3b4861, 0x2a3345);
+    grid.position.set(layoutBounds.centerX, 0.02, layoutBounds.centerZ);
+    grp.add(grid);
+    disposables.push(grid);
+
+    const boxGeo = new THREE.BoxGeometry(1, 1, 1);
+    disposables.push(boxGeo);
+
+    for (let i = 0; i < pillarRecords.length; i++) {
+      const rec = pillarRecords[i];
+      const rank = config.items.length - i;
+      const boost = rec.placement.scaleBoost ?? 1;
+      const boxColor = CAMERA_ONLY_PALETTE[i % CAMERA_ONLY_PALETTE.length];
+      const boxMat = new THREE.MeshLambertMaterial({ color: boxColor });
+      const boxMesh = new THREE.Mesh(boxGeo, boxMat);
+      boxMesh.castShadow = false;
+      boxMesh.receiveShadow = false;
+      boxMesh.scale.set(rec.dims.width * boost, rec.targetHeight * boost, rec.dims.depth * boost);
+      boxMesh.position.set(rec.placement.x, rec.targetHeight * boost * 0.5, rec.placement.z);
+      boxMesh.rotation.y = rec.placement.rotY;
+      grp.add(boxMesh);
+      disposables.push(boxMat);
+
+      const lblCanvas = document.createElement('canvas');
+      lblCanvas.width = 512;
+      lblCanvas.height = 128;
+      const lctx = lblCanvas.getContext('2d')!;
+      lctx.fillStyle = 'rgba(9, 12, 18, 0.85)';
+      lctx.fillRect(0, 0, 512, 128);
+      lctx.strokeStyle = 'rgba(255,255,255,0.28)';
+      lctx.lineWidth = 4;
+      lctx.strokeRect(2, 2, 508, 124);
+      lctx.fillStyle = '#fbbf24';
+      lctx.font = 'bold 44px system-ui, sans-serif';
+      lctx.textAlign = 'center';
+      lctx.textBaseline = 'middle';
+      const titleText = `#${rank} ${rec.entry.name}`;
+      lctx.fillText(titleText.slice(0, 22), 256, 48);
+      lctx.fillStyle = '#e2e8f0';
+      lctx.font = '600 32px system-ui, sans-serif';
+      const valText = `${config.unitPrefix || ''}${Math.round(rec.entry.value).toLocaleString()}${config.unitSuffix || ''}`;
+      lctx.fillText(valText.slice(0, 24), 256, 94);
+
+      const lblTex = new THREE.CanvasTexture(lblCanvas);
+      lblTex.colorSpace = THREE.SRGBColorSpace;
+      const lblMat = new THREE.SpriteMaterial({ map: lblTex, transparent: true, depthTest: false });
+      const lblSprite = new THREE.Sprite(lblMat);
+      lblSprite.scale.set(rec.dims.width * boost * 1.15, rec.dims.width * boost * 0.29, 1);
+      lblSprite.position.set(rec.placement.x, rec.targetHeight * boost + 1.6, rec.placement.z);
+      lblSprite.renderOrder = 20;
+      grp.add(lblSprite);
+      disposables.push(lblTex, lblMat);
+
+      cameraOnlyBoxes.push({ mesh: boxMesh, label: lblSprite });
+    }
+
+    scene.add(grp);
+    cameraOnlyGroup = grp;
+  };
+
+  const setDynamicResolutionScale = (scale: number) => {
+    if (options?.isExport) return;
+    const clamped = clamp(scale, 0.6, 1.0);
+    if (Math.abs(clamped - dynamicResScale) < 0.01) return;
+    dynamicResScale = clamped;
+    renderer.setPixelRatio(effectiveDpr * dynamicResScale);
+    renderer.setSize(width, height, false);
+  };
+
+  const setCameraOnlyPreview = (enabled: boolean) => {
+    if (options?.isExport) return;
+    const next = Boolean(enabled);
+    if (next === cameraOnlyMode) return;
+    cameraOnlyMode = next;
+    if (next) {
+      ensureCameraOnlyScene();
+      renderer.shadowMap.enabled = false;
+      shadowFloor.visible = false;
+      floorObject.visible = false;
+      if (citySkyline) citySkyline.group.visible = false;
+      worldScaleGroup.visible = false;
+      if (unitCubeIntro) unitCubeIntro.group.visible = false;
+      if (referenceCube) referenceCube.visible = false;
+      for (const rec of pillarRecords) rec.root.visible = false;
+      if (cameraOnlyGroup) cameraOnlyGroup.visible = true;
+    } else {
+      if (cameraOnlyGroup) cameraOnlyGroup.visible = false;
+      floorObject.visible = true;
+      if (citySkyline) citySkyline.group.visible = true;
+      renderer.shadowMap.enabled = activeTier !== 'low';
+      shadowFloor.visible =
+        sceneLighting.castShadowsEnabled && sceneLighting.shadowOpacity > 0.001;
+    }
+    renderAtTime(lastRenderTime);
+  };
+
+  // Lightweight pooled FX sprites & decals for pillar entrances (disabled cleanly in Low preset)
+  const fxEnabled = activeTier !== 'low' && !isQuickTest;
+  const MAX_ENTRANCE_FX = 10;
+  interface EntranceFxSlot {
+    group: THREE.Group;
+    apertureMesh: THREE.Mesh;
+    apertureMat: THREE.MeshBasicMaterial;
+    impactRingMesh: THREE.Mesh;
+    impactRingMat: THREE.MeshBasicMaterial;
+    dustSprites: THREE.Sprite[];
+    dustMats: THREE.SpriteMaterial[];
+    tileChips: THREE.Mesh[];
+    tileChipMats: THREE.MeshStandardMaterial[];
+  }
+  const entranceFxGroup = new THREE.Group();
+  entranceFxGroup.userData.skipDofDepth = true;
+  scene.add(entranceFxGroup);
+  const entranceFxSlots: EntranceFxSlot[] = [];
+
+  if (fxEnabled) {
+    const dustCanvas = document.createElement('canvas');
+    dustCanvas.width = 64;
+    dustCanvas.height = 64;
+    const dCtx = dustCanvas.getContext('2d')!;
+    const dg = dCtx.createRadialGradient(32, 32, 2, 32, 32, 31);
+    dg.addColorStop(0, 'rgba(241, 236, 224, 0.92)');
+    dg.addColorStop(0.42, 'rgba(226, 220, 206, 0.48)');
+    dg.addColorStop(1, 'rgba(214, 208, 194, 0.0)');
+    dCtx.fillStyle = dg;
+    dCtx.fillRect(0, 0, 64, 64);
+    const dustTex = new THREE.CanvasTexture(dustCanvas);
+    dustTex.colorSpace = THREE.SRGBColorSpace;
+
+    const ringCanvas = document.createElement('canvas');
+    ringCanvas.width = 128;
+    ringCanvas.height = 128;
+    const rCtx = ringCanvas.getContext('2d')!;
+    const rg = rCtx.createRadialGradient(64, 64, 26, 64, 64, 62);
+    rg.addColorStop(0, 'rgba(245, 240, 230, 0)');
+    rg.addColorStop(0.55, 'rgba(238, 232, 218, 0.65)');
+    rg.addColorStop(0.85, 'rgba(226, 218, 204, 0.28)');
+    rg.addColorStop(1, 'rgba(226, 218, 204, 0)');
+    rCtx.fillStyle = rg;
+    rCtx.fillRect(0, 0, 128, 128);
+    const ringTex = new THREE.CanvasTexture(ringCanvas);
+    ringTex.colorSpace = THREE.SRGBColorSpace;
+
+    const apCanvas = document.createElement('canvas');
+    apCanvas.width = 128;
+    apCanvas.height = 128;
+    const aCtx = apCanvas.getContext('2d')!;
+    aCtx.clearRect(0, 0, 128, 128);
+    aCtx.fillStyle = 'rgba(7, 10, 16, 0.92)';
+    aCtx.beginPath();
+    aCtx.roundRect(14, 14, 100, 100, 10);
+    aCtx.fill();
+    aCtx.lineWidth = 4;
+    aCtx.strokeStyle = 'rgba(148, 163, 184, 0.42)';
+    aCtx.stroke();
+    const apTex = new THREE.CanvasTexture(apCanvas);
+    apTex.colorSpace = THREE.SRGBColorSpace;
+
+    const sharedPlaneGeo = new THREE.PlaneGeometry(1, 1);
+    const sharedChipGeo = new THREE.BoxGeometry(1, 1, 1);
+    disposables.push(dustTex, ringTex, apTex, sharedPlaneGeo, sharedChipGeo);
+
+    for (let s = 0; s < MAX_ENTRANCE_FX; s++) {
+      const slotGroup = new THREE.Group();
+      slotGroup.visible = false;
+      entranceFxGroup.add(slotGroup);
+
+      const apertureMat = new THREE.MeshBasicMaterial({
+        map: apTex,
+        transparent: true,
+        opacity: 0.9,
+        depthWrite: false,
+      });
+      const apertureMesh = new THREE.Mesh(sharedPlaneGeo, apertureMat);
+      apertureMesh.rotation.x = -Math.PI / 2;
+      apertureMesh.position.y = 0.036;
+      apertureMesh.renderOrder = 2;
+      apertureMesh.visible = false;
+      slotGroup.add(apertureMesh);
+
+      const impactRingMat = new THREE.MeshBasicMaterial({
+        map: ringTex,
+        transparent: true,
+        opacity: 0,
+        depthWrite: false,
+      });
+      const impactRingMesh = new THREE.Mesh(sharedPlaneGeo, impactRingMat);
+      impactRingMesh.rotation.x = -Math.PI / 2;
+      impactRingMesh.position.y = 0.042;
+      impactRingMesh.renderOrder = 3;
+      impactRingMesh.visible = false;
+      slotGroup.add(impactRingMesh);
+
+      const dustSprites: THREE.Sprite[] = [];
+      const dustMats: THREE.SpriteMaterial[] = [];
+      for (let d = 0; d < 8; d++) {
+        const dMat = new THREE.SpriteMaterial({
+          map: dustTex,
+          transparent: true,
+          opacity: 0,
+          depthWrite: false,
+        });
+        const sp = new THREE.Sprite(dMat);
+        sp.renderOrder = 4;
+        sp.visible = false;
+        slotGroup.add(sp);
+        dustSprites.push(sp);
+        dustMats.push(dMat);
+        disposables.push(dMat);
+      }
+
+      const tileChips: THREE.Mesh[] = [];
+      const tileChipMats: THREE.MeshStandardMaterial[] = [];
+      for (let c = 0; c < 4; c++) {
+        const cMat = new THREE.MeshStandardMaterial({
+          color: '#ffffff',
+          roughness: 0.35,
+          metalness: 0.1,
+        });
+        const cm = new THREE.Mesh(sharedChipGeo, cMat);
+        cm.castShadow = true;
+        cm.visible = false;
+        slotGroup.add(cm);
+        tileChips.push(cm);
+        tileChipMats.push(cMat);
+        disposables.push(cMat);
+      }
+
+      disposables.push(apertureMat, impactRingMat);
+      entranceFxSlots.push({
+        group: slotGroup,
+        apertureMesh,
+        apertureMat,
+        impactRingMesh,
+        impactRingMat,
+        dustSprites,
+        dustMats,
+        tileChips,
+        tileChipMats,
+      });
+    }
+  }
+
+  const resetEntranceFxPool = () => {
+    for (const slot of entranceFxSlots) {
+      slot.group.visible = false;
+      slot.apertureMesh.visible = false;
+      slot.impactRingMesh.visible = false;
+      for (let d = 0; d < slot.dustSprites.length; d++) slot.dustSprites[d].visible = false;
+      for (let c = 0; c < slot.tileChips.length; c++) slot.tileChips[c].visible = false;
+    }
+  };
+
   const renderAtTime = (t: number, cameraControl?: CameraControlSettings) => {
     lastRenderTime = t;
     if (cameraControl) {
@@ -3402,6 +4110,12 @@ export function createVideoStudioEngine(
       act === 'overview' ||
       (activeCameraControl.mode === 'manual' && activeCameraControl.targetIndex === -1);
     const isOutro = act === 'outro';
+
+    const entranceSettings = resolvePillarEntranceSettings(activeConfig);
+    const entranceTriggerTimes = computeAllPillarTriggerTimes(activeTl.slotStarts, entranceSettings);
+    const resolvedEntryRanks = pillarRecords.map(
+      (_, idx) => displayRanks[idx] ?? pillarRecords.length - idx
+    );
 
     const camFrame = evaluateStyledCameraAtTime(
       t,
@@ -3428,11 +4142,93 @@ export function createVideoStudioEngine(
     }
     _vec3A.set(...pose.pos);
     _vec3B.set(...pose.look);
+    camera.up.set(0, 1, 0);
     camera.position.copy(_vec3A);
     camera.lookAt(_vec3B);
+    if (camFrame.roll && Math.abs(camFrame.roll) > 1e-5) {
+      camera.rotateZ(camFrame.roll);
+    }
+    const [shakeRx, shakeRy, shakeRz] = evaluateEntranceCameraMicroShake({
+      time: t,
+      slotStarts: activeTl.slotStarts,
+      totalCount: pillarRecords.length,
+      entryRanks: resolvedEntryRanks,
+      settings: entranceSettings,
+    });
+    if (shakeRx !== 0 || shakeRy !== 0 || shakeRz !== 0) {
+      camera.rotateX(shakeRx);
+      camera.rotateY(shakeRy);
+      camera.rotateZ(shakeRz);
+    }
 
     cinematicEnv.skyUniforms.uTime.value = skyCfg.cloudDrift ? t : 0;
     cinematicEnv.skyMesh.position.copy(camera.position);
+
+    if (cameraOnlyMode) {
+      resetEntranceFxPool();
+      ensureCameraOnlyScene();
+      shadowFloor.visible = false;
+      floorObject.visible = false;
+      if (citySkyline) citySkyline.group.visible = false;
+      worldScaleGroup.visible = false;
+      if (unitCubeIntro) unitCubeIntro.group.visible = false;
+      if (referenceCube) referenceCube.visible = false;
+      for (let i = 0; i < pillarRecords.length; i++) {
+        const rec = pillarRecords[i];
+        rec.root.visible = false;
+        const ev = evaluatePillarEntranceAtTime({
+          time: t,
+          triggerTime: entranceTriggerTimes[i],
+          targetHeight: rec.targetHeight,
+          width: rec.dims.width,
+          depth: rec.dims.depth,
+          isTargeted: isPillarTargetedForEntrance(
+            i,
+            pillarRecords.length,
+            entranceSettings,
+            resolvedEntryRanks[i]
+          ),
+          settings: entranceSettings,
+          layoutMaxSpan: layoutBounds.maxSpan,
+        });
+        const boost = rec.placement.scaleBoost ?? 1;
+        const boxRec = cameraOnlyBoxes[i];
+        if (boxRec) {
+          boxRec.mesh.visible = ev.visible;
+          boxRec.label.visible = ev.visible;
+          if (ev.visible) {
+            boxRec.mesh.scale.set(
+              rec.dims.width * boost * ev.scaleXZ,
+              ev.curHeight * boost,
+              rec.dims.depth * boost * ev.scaleXZ
+            );
+            boxRec.mesh.position.set(
+              rec.placement.x + ev.offsetX,
+              Math.max(0, ev.curHeight * boost * 0.5 + ev.offsetY * boost),
+              rec.placement.z + ev.offsetZ
+            );
+            boxRec.label.position.set(
+              rec.placement.x + ev.offsetX,
+              Math.max(0.5, (ev.curHeight + ev.offsetY) * boost + Math.max(1.2, rec.dims.width * boost * 0.2)),
+              rec.placement.z + ev.offsetZ
+            );
+          }
+        }
+      }
+      if (cameraOnlyFloor) {
+        const snapX = Math.round(pose.pos[0] / FLOOR_TILE_STEP) * FLOOR_TILE_STEP;
+        const snapZ = Math.round(pose.pos[2] / FLOOR_TILE_STEP) * FLOOR_TILE_STEP;
+        cameraOnlyFloor.position.set(snapX, 0, snapZ);
+      }
+      if (cameraOnlyGroup) cameraOnlyGroup.visible = true;
+      renderer.render(scene, camera);
+      ctx2d.setTransform(1, 0, 0, 1, 0, 0);
+      ctx2d.clearRect(0, 0, renderW, renderH);
+      ctx2d.drawImage(glCanvas, 0, 0, renderW, renderH);
+      return;
+    }
+
+    resetEntranceFxPool();
 
     let popOpeningState: BoldTilesOpeningState = {
       visible: false,
@@ -3440,9 +4236,15 @@ export function createVideoStudioEngine(
       unitLabel: '',
       alpha: 0,
     };
+    let unitIntroVisible = false;
     if (popOpening) {
       popOpeningState = popOpening.updateAtTime(t, activeTl);
-    } else if (activeConfig.scaleIntro.enabled && !isBoldTiles) {
+      worldScaleGroup.visible = false;
+    } else if (unitCubeIntro && activeTl.isUnitCubeIntro) {
+      unitIntroVisible = unitCubeIntro.updateAtTime(t, activeTl);
+      worldScaleGroup.visible = false;
+    } else if (activeConfig.scaleIntro.enabled && !isBoldTiles && !activeTl.isUnitCubeIntro) {
+      if (unitCubeIntro) unitCubeIntro.group.visible = false;
       worldScaleGroup.visible = true;
       const smallAppear = smoothstep(0.0, 0.55, t);
       smallStackGroup.visible = true;
@@ -3470,22 +4272,39 @@ export function createVideoStudioEngine(
         largeSignMesh.position.y = 2.0 + 0.28 * smoothstep(0.1, 0.85, millionP);
       }
     } else {
+      if (unitCubeIntro) unitCubeIntro.group.visible = false;
       worldScaleGroup.visible = false;
+    }
+
+    if (referenceCube) {
+      referenceCube.visible = !(unitIntroVisible && t < activeTl.pillarStart - 0.8);
     }
 
     let activeHeroIdx = 0;
     let activeHeroH = 1.0;
 
+    // Evaluate all pillar entrances deterministically from time `t`
+    const entranceEvals = pillarRecords.map((rec, i) =>
+      evaluatePillarEntranceAtTime({
+        time: t,
+        triggerTime: entranceTriggerTimes[i],
+        targetHeight: rec.targetHeight,
+        width: rec.dims.width,
+        depth: rec.dims.depth,
+        isTargeted: isPillarTargetedForEntrance(
+          i,
+          pillarRecords.length,
+          entranceSettings,
+          resolvedEntryRanks[i]
+        ),
+        settings: entranceSettings,
+        layoutMaxSpan: layoutBounds.maxSpan,
+      })
+    );
+
     // Pre-mark visibility so active top-3 nearest video pool only loads visible pillars near camera
     pillarRecords.forEach((rec, i) => {
-      const start = activeTl.slotStarts[i];
-      if (i === 0 && t < start) {
-        rec.root.visible =
-          activeTl.introDur > 0 ||
-          (isBoldTiles && activeTl.scaleDur >= 4.5 && t >= start - 1.25);
-      } else {
-        rec.root.visible = true;
-      }
+      rec.root.visible = entranceEvals[i].visible;
     });
     syncActiveVideoPool(t);
 
@@ -3498,64 +4317,169 @@ export function createVideoStudioEngine(
     _sunUp.copy(SUN_DIR).cross(_sunRight).normalize();
 
     let visibleHeightChecksum = 0;
-    const shadowCasterPool: ShadowCasterBox[] = pillarRecords.map(() => ({
-      x: 0,
-      z: 0,
-      halfW: 1,
-      halfD: 1,
-      height: 1,
-    }));
+    const shadowCasterPool: ShadowCasterBox[] = Array.from(
+      { length: pillarRecords.length + 1 },
+      () => ({
+        x: 0,
+        z: 0,
+        halfW: 1,
+        halfD: 1,
+        height: 1,
+      })
+    );
     let visShadowCount = 0;
+    if (sceneLighting.castShadowsEnabled && referenceCube && referenceCube.visible && refPlacement) {
+      const box = shadowCasterPool[visShadowCount++];
+      box.x = refPlacement.x;
+      box.z = refPlacement.z;
+      box.halfW = heightPlan.unitCubeSide * 0.55;
+      box.halfD = heightPlan.unitCubeSide * 0.55;
+      box.height = heightPlan.unitCubeSide + 1.2;
+    }
+    const maxShadowDist = Math.max(175, layoutBounds.maxSpan * 2.2);
+    let nextFxSlotIdx = 0;
 
-    // Pre-generate pillars 1..N-1 to the previous pillar's height before the video starts;
-    // when pillar i's turn begins, smoothly grow from prevH -> targetHeight (and prevVal -> targetVal).
     for (let i = 0; i < pillarRecords.length; i++) {
       const rec = pillarRecords[i];
+      const ev = entranceEvals[i];
+      const boost = rec.placement.scaleBoost ?? 1;
       const start = activeTl.slotStarts[i];
       const dur = activeTl.slotDurs[i];
-      const baseH = activeTl.introDur > 0 ? rec.targetHeight : baseHeights[i];
-      const startVal = baseValues[i];
 
-      if (i === 0 && t < start) {
-        rec.root.visible =
-          activeTl.introDur > 0 ||
-          (isBoldTiles && activeTl.scaleDur >= 4.5 && t >= start - 1.25);
-        if (!rec.root.visible) continue;
+      if (!ev.visible) {
+        rec.root.visible = false;
+        continue;
       }
 
       rec.root.visible = true;
-      const localP = t < start ? 0 : clamp((t - start) / (dur * 0.54), 0, 1);
-      const easeOut = t < start ? 0 : 1 - Math.pow(1 - localP, 3);
-      const curH = Math.max(0.06, baseH + (rec.targetHeight - baseH) * easeOut);
+      rec.root.position.set(rec.placement.x + ev.offsetX, 0, rec.placement.z + ev.offsetZ);
+      rec.bodyGroup.position.set(0, ev.offsetY, 0);
+      rec.bodyGroup.scale.set(ev.scaleXZ, 1, ev.scaleXZ);
+      rec.pShadow.scale.set(
+        rec.pShadowBaseScaleX * ev.shadowScale,
+        rec.pShadowBaseScaleZ * ev.shadowScale,
+        1
+      );
+      rec.lastShadowOpacityScale = clamp(ev.shadowOpacity, 0, 1.45);
+      rec.lastShadowVisible =
+        ev.shadowOpacity > 0.01 &&
+        (ev.effectiveMode !== 'riseFromUnderground' || ev.rawProgress > 0.04);
+      rec.pShadowMat.opacity = clamp(contactAoMat.opacity * rec.lastShadowOpacityScale, 0, 0.95);
+      rec.pShadow.visible = contactAoMat.visible && rec.lastShadowVisible;
+
+      const curH = ev.curHeight;
+      const startVal = ev.counterProgressOverride !== null ? 0 : baseValues[i];
 
       if (t >= start) {
         activeHeroIdx = i;
-        activeHeroH = curH;
+        activeHeroH = Math.max(0.5, curH + ev.offsetY);
       }
 
-      const halfSpan = Math.max(rec.dims.width, rec.dims.depth) * 0.65 + 0.9;
-      _bbox.min.set(rec.placement.x - halfSpan, 0, rec.placement.z - halfSpan);
-      _bbox.max.set(rec.placement.x + halfSpan, curH + 6.5, rec.placement.z + halfSpan);
+      const topWorldY = Math.max(0, (curH + ev.offsetY + 6.5) * boost);
+      const halfSpan = Math.max(rec.dims.width, rec.dims.depth) * boost * 0.65 + 0.9;
+      _bbox.min.set(
+        rec.placement.x + ev.offsetX - halfSpan,
+        Math.max(0, ev.offsetY * boost),
+        rec.placement.z + ev.offsetZ - halfSpan
+      );
+      _bbox.max.set(
+        rec.placement.x + ev.offsetX + halfSpan,
+        topWorldY,
+        rec.placement.z + ev.offsetZ + halfSpan
+      );
       const inFrustum = _frustum.intersectsBox(_bbox);
       const distCam = camera.position.distanceTo(rec.root.position);
       const lodFull = inFrustum && (distCam < 105 || isOverview);
+      const visibleAboveFloor = curH + ev.offsetY > 0.05;
       const shadowNeeded =
+        visibleAboveFloor &&
         sceneLighting.castShadowsEnabled &&
-        act !== 'scale' &&
-        (inFrustum || distCam < 56) &&
-        (distCam < 175 || isOverview);
+        ((inFrustum || distCam < 56) && distCam < maxShadowDist || isOverview);
       rec.bodyMesh.castShadow = shadowNeeded;
       if (inFrustum || distCam < 55) {
-        visibleHeightChecksum += curH * (i + 1);
+        visibleHeightChecksum += (curH + Math.max(0, ev.offsetY)) * (i + 1);
       }
 
       if (shadowNeeded) {
         const box = shadowCasterPool[visShadowCount++];
-        box.x = rec.placement.x;
-        box.z = rec.placement.z;
-        box.halfW = rec.dims.width * 0.52;
-        box.halfD = rec.dims.depth * 0.52;
-        box.height = curH + 4.2;
+        box.x = rec.placement.x + ev.offsetX;
+        box.z = rec.placement.z + ev.offsetZ;
+        box.halfW = rec.dims.width * boost * 0.52 * ev.scaleXZ;
+        box.halfD = rec.dims.depth * boost * 0.52 * ev.scaleXZ;
+        box.height = Math.max(0.6, (curH + ev.offsetY + 4.2) * boost);
+      }
+
+      // Cheap pooled entrance FX (underground opening mask, dust puff, drop ring, tileBuild cascade chips)
+      const needsFx =
+        fxEnabled &&
+        nextFxSlotIdx < MAX_ENTRANCE_FX &&
+        (ev.openingRingProgress > 0.01 ||
+          ev.impactDustAge >= 0 ||
+          ev.undergroundDustAge >= 0 ||
+          (ev.tileBuildProgress >= 0 && ev.tileBuildProgress < 0.995));
+      if (needsFx) {
+        const slot = entranceFxSlots[nextFxSlotIdx++];
+        slot.group.visible = true;
+        slot.group.position.set(rec.placement.x + ev.offsetX, 0, rec.placement.z + ev.offsetZ);
+        slot.group.rotation.y = rec.placement.rotY;
+        slot.group.scale.setScalar(boost);
+
+        if (ev.openingRingProgress > 0.01) {
+          slot.apertureMesh.visible = true;
+          const rScale = 0.85 + 0.34 * ev.openingRingProgress;
+          slot.apertureMesh.scale.set(rec.dims.width * rScale, rec.dims.depth * rScale, 1);
+          slot.apertureMat.opacity = clamp(ev.openingRingProgress * 0.95, 0, 0.95);
+        }
+
+        const dustAge = ev.impactDustAge >= 0 ? ev.impactDustAge : ev.undergroundDustAge;
+        const isImpactDust = ev.impactDustAge >= 0;
+        if (dustAge >= 0) {
+          const dP = clamp(dustAge / ENTRANCE_DUST_DURATION_SEC, 0, 1);
+          if (isImpactDust) {
+            slot.impactRingMesh.visible = true;
+            const ringSpan = Math.max(rec.dims.width, rec.dims.depth) * (1.1 + dP * 1.45);
+            slot.impactRingMesh.scale.set(ringSpan, ringSpan, 1);
+            slot.impactRingMat.opacity = Math.pow(1 - dP, 1.5) * 0.72;
+          }
+          const numDust = isImpactDust ? 8 : 6;
+          for (let d = 0; d < numDust; d++) {
+            const ang = (d / numDust) * Math.PI * 2 + (i % 5) * 0.41;
+            const radial =
+              Math.max(rec.dims.width, rec.dims.depth) * 0.54 +
+              dP * (isImpactDust ? 4.4 : 2.3);
+            const sp = slot.dustSprites[d];
+            sp.visible = true;
+            sp.position.set(
+              Math.cos(ang) * radial,
+              0.24 + Math.sin(dP * Math.PI) * (isImpactDust ? 1.15 : 0.78),
+              Math.sin(ang) * radial
+            );
+            const puffScale = (isImpactDust ? 1.4 : 0.95) * (0.65 + dP * 1.35);
+            sp.scale.set(puffScale, puffScale, 1);
+            slot.dustMats[d].opacity = Math.pow(1 - dP, 1.65) * (isImpactDust ? 0.56 : 0.38);
+          }
+        }
+
+        if (ev.tileBuildProgress >= 0 && ev.tileBuildProgress < 0.995) {
+          const rowStep = ev.tileBuildProgress * ev.tileBuildRows;
+          const rowLocal = rowStep - Math.floor(rowStep);
+          const chipH = Math.min(0.55, Math.max(0.24, (rec.targetHeight / Math.max(4, ev.tileBuildRows)) * 0.52));
+          const chipW = Math.min(0.85, Math.max(0.36, rec.dims.width * 0.2));
+          const chipD = Math.min(0.85, Math.max(0.36, rec.dims.depth * 0.2));
+          for (let c = 0; c < 4; c++) {
+            const phase = clamp(rowLocal * 1.5 - c * 0.14, 0, 1);
+            if (phase <= 0 || phase >= 1) continue;
+            const cm = slot.tileChips[c];
+            cm.visible = true;
+            slot.tileChipMats[c].color.set(rec.entry.accentColor);
+            slot.tileChipMats[c].roughness = 0.22;
+            const cx = (c % 2 === 0 ? -1 : 1) * rec.dims.width * 0.32;
+            const cz = (c < 2 ? 1 : -1) * rec.dims.depth * 0.32;
+            const drop = (1 - phase) * (1.25 + c * 0.18);
+            cm.scale.set(chipW * (0.6 + 0.4 * phase), chipH, chipD * (0.6 + 0.4 * phase));
+            cm.position.set(cx, curH + drop, cz);
+          }
+        }
       }
 
       const mysteryRevealTime = rec.entry.isMysteryReveal
@@ -3601,19 +4525,21 @@ export function createVideoStudioEngine(
       }
       rec.topAssembly.scale.setScalar(1 + 0.03 * hlW);
 
+      const ratioPad =
+        (heightPlan.showRatioLabels ? 0.62 : 0) +
+        (heightPlan.showCubeCountBadge ? 0.72 : 0);
       if (rec.styleMatSet) {
         rec.styleMatSet.updateRepeat(rec.dims.width, rec.dims.depth, curH, rec.chamferSize);
         rec.syncStyleHeight?.(curH);
         if (isBoldTiles) {
           rec.topAssembly.position.y = curH;
-          const ratioPad = heightPlan.showRatioLabels ? 0.62 : 0;
           const headLift = Math.max(0, Math.abs(rec.boldPanelData?.panel.panelBottomOffset ?? 4.93) + 0.24 + ratioPad - curH);
           rec.displayHeadGroup.position.y = headLift;
         } else {
           rec.topAssembly.position.y = curH - (isCashTheme ? 0.04 : 0.12);
           const headLift = Math.max(
             0,
-            rec.headerH * rec.headScale + (isCashTheme ? 0.18 : 0.56) - curH
+            rec.headerH * rec.headScale + (isCashTheme ? 0.18 : 0.56) + ratioPad - curH
           );
           rec.displayHeadGroup.position.y = headLift;
           rec.stanchionGroup.visible = headLift > 1.45;
@@ -3637,7 +4563,6 @@ export function createVideoStudioEngine(
           rec.clonedSideRough.repeat.set(repSideX, repY);
         }
         rec.topAssembly.position.y = curH;
-        const ratioPad = heightPlan.showRatioLabels ? 0.62 : 0;
         const headLift = Math.max(0, Math.abs(rec.boldPanelData?.panel.panelBottomOffset ?? 4.93) + 0.24 + ratioPad - curH);
         rec.displayHeadGroup.position.y = headLift;
       } else {
@@ -3671,6 +4596,13 @@ export function createVideoStudioEngine(
         if (rec.stanchionGroup.visible) {
           rec.stanchionGroup.scale.y = headLift - 1.15;
         }
+      }
+
+      rec.displayHeadGroup.scale.set(ev.labelScale, ev.labelScale, 1);
+      rec.displayHeadGroup.visible = ev.labelScale > 0.02;
+
+      if (rec.stepLineGroup) {
+        rec.stepLineGroup.visible = curH >= (rec.prevTargetHeight ?? 0) - 0.04;
       }
 
       // Real cloth physics step (only for nearby visible flags — distant/offscreen flags skip vertex math)
@@ -3767,7 +4699,7 @@ export function createVideoStudioEngine(
         rec.headerTex.needsUpdate = true;
       }
 
-      // Finish 3D number count-up strictly within <= 0.85s (or synced with mystery reveal / intro hook)
+      // Finish 3D number count-up strictly within <= 0.85s (or synced with countUpSync / mystery reveal / intro hook)
       const countUpStart = rec.entry.isMysteryReveal
         ? mysteryRevealTime
         : typeof rec.entry.durationSec === 'number'
@@ -3775,11 +4707,16 @@ export function createVideoStudioEngine(
           : start;
       const countUpDur = computeCountUpDuration(dur);
       const showOwnTrueValueWait = activeTl.introDur > 0 && !rec.entry.isMysteryReveal;
-      const counterP = showOwnTrueValueWait
-        ? 1
-        : t < countUpStart
-          ? 0
-          : clamp((t - countUpStart) / countUpDur, 0, 1);
+      const counterP =
+        ev.counterProgressOverride !== null
+          ? isMysteryMasked
+            ? 0
+            : ev.counterProgressOverride
+          : showOwnTrueValueWait
+            ? 1
+            : t < countUpStart
+              ? 0
+              : clamp((t - countUpStart) / countUpDur, 0, 1);
 
       if (isMysteryMasked) {
         if (rec.lastFormattedVal !== '__MYSTERY__') {
@@ -3911,7 +4848,7 @@ export function createVideoStudioEngine(
     const snapX = Math.round(pose.pos[0] / FLOOR_TILE_STEP) * FLOOR_TILE_STEP;
     const snapZ = Math.round(pose.pos[2] / FLOOR_TILE_STEP) * FLOOR_TILE_STEP;
     floorObject.position.set(snapX, 0, snapZ);
-    shadowFloor.position.set(snapX, 0.006, snapZ);
+    shadowFloor.position.set(snapX, 0.024, snapZ);
     if (citySkyline) {
       citySkyline.group.position.set(snapX, 0, snapZ);
     }
@@ -3919,6 +4856,15 @@ export function createVideoStudioEngine(
       floorReflUniforms.uTime.value = t;
     }
     const camDist = Math.hypot(pose.pos[0] - pose.look[0], pose.pos[1], pose.pos[2] - pose.look[2]);
+    if (scene.fog instanceof THREE.Fog) {
+      const fb = computeLinearFogBounds(
+        camDist,
+        keepSkyOverride ? sceneLighting.fogDensity * 0.45 : sceneLighting.fogDensity,
+        keepSkyOverride
+      );
+      scene.fog.near = fb.near;
+      scene.fog.far = fb.far;
+    }
     floorReflUniforms.uReflFadeStart.value = isBoldTiles || useCustomLook
       ? Math.max(24, camDist * 0.72)
       : Math.max(45, camDist * 0.95);
@@ -3942,11 +4888,11 @@ export function createVideoStudioEngine(
 
     const activeRec = pillarRecords[activeHeroIdx];
     const tightBounds =
-      act !== 'scale' && visShadowCount > 0
+      visShadowCount > 0
         ? computeTightShadowBounds(
             shadowCasterPool.slice(0, visShadowCount),
             [SUN_DIR.x, SUN_DIR.y, SUN_DIR.z],
-            195
+            shadowSunDist
           )
         : null;
 
@@ -3955,19 +4901,21 @@ export function createVideoStudioEngine(
     let desiredTop: number;
     let desiredBottom: number;
     let desiredNear = 10;
-    let desiredFar = 420;
+    let desiredFar = Math.max(420, Math.ceil(shadowSunDist * 2.4));
     let targetShadowX: number;
     let targetShadowY: number;
     let targetShadowZ: number;
 
     if (!tightBounds) {
-      desiredLeft = act === 'scale' ? -22 : isOverview ? -105 : isBoldTiles ? -42 : -28;
-      desiredRight = act === 'scale' ? 28 : isOverview ? 145 : isBoldTiles ? 48 : 28;
-      desiredTop = act === 'scale' ? 24 : isOverview ? 125 : isBoldTiles ? 46 : 44;
-      desiredBottom = act === 'scale' ? -18 : isOverview ? -95 : isBoldTiles ? -34 : -26;
+      const overviewShadowHalfX = Math.max(125, layoutBounds.spanX * 0.65 + 32);
+      const overviewShadowHalfY = Math.max(105, layoutBounds.maxH * 0.75 + layoutBounds.spanZ * 0.5 + 24);
+      desiredLeft = act === 'scale' ? -22 : isOverview ? -overviewShadowHalfX : isBoldTiles ? -42 : -28;
+      desiredRight = act === 'scale' ? 28 : isOverview ? overviewShadowHalfX : isBoldTiles ? 48 : 28;
+      desiredTop = act === 'scale' ? 24 : isOverview ? overviewShadowHalfY : isBoldTiles ? 46 : 44;
+      desiredBottom = act === 'scale' ? -18 : isOverview ? -overviewShadowHalfY : isBoldTiles ? -34 : -26;
       targetShadowX =
         act === 'scale'
-          ? hasPopOpening
+          ? hasPopOpening || unitCubeIntro
             ? 20.0
             : 5.0
           : isOverview
@@ -4039,9 +4987,9 @@ export function createVideoStudioEngine(
 
     dirLight.target.position.set(snappedX, snappedY, snappedZ);
     dirLight.position.set(
-      snappedX + SUN_DIR.x * 195,
-      snappedY + SUN_DIR.y * 195,
-      snappedZ + SUN_DIR.z * 195
+      snappedX + SUN_DIR.x * shadowSunDist,
+      snappedY + SUN_DIR.y * shadowSunDist,
+      snappedZ + SUN_DIR.z * shadowSunDist
     );
     dirLight.target.updateMatrixWorld();
 
@@ -4051,21 +4999,23 @@ export function createVideoStudioEngine(
         look.pillarStyle === 'goldBars' ||
         look.pillarStyle === 'holographic');
 
-    const allowPostInPreset = presetSpec.postEnabled || Boolean(options?.isExport);
+    const allowPostInPreset = !isQuickTest && (presetSpec.postEnabled || isFullExport);
     const activePostPipeline =
-      postPipeline ??
-      (allowPostInPreset &&
-      (sceneLighting.bloomEnabled ||
-        (Boolean(options?.isExport) && activeCamSettings.motionBlurEnabled))
-        ? (fastPostPipeline ??= (() => {
-            const p = createPostProcessingPipeline(renderer, scene, camera, width, height, effectiveDpr, {
-              lightweight: !presetSpec.postEnabled,
-              performancePreset: quality,
-            });
-            disposables.push(p);
-            return p;
-          })())
-        : null);
+      isQuickTest
+        ? null
+        : (postPipeline ??
+          (allowPostInPreset &&
+          (sceneLighting.bloomEnabled ||
+            (isFullExport && activeCamSettings.motionBlurEnabled))
+            ? (fastPostPipeline ??= (() => {
+                const p = createPostProcessingPipeline(renderer, scene, camera, width, height, effectiveDpr, {
+                  lightweight: !presetSpec.postEnabled,
+                  performancePreset: quality,
+                });
+                disposables.push(p);
+                return p;
+              })())
+            : null));
 
     let motionBlurVel: [number, number] | undefined;
     if (
@@ -4858,6 +5808,8 @@ export function createVideoStudioEngine(
     setLightingAndEffects,
     setPlaybackActive,
     setAudioMuted,
+    setDynamicResolutionScale,
+    setCameraOnlyPreview,
     whenReady,
     isSoftwareGl,
     renderer,

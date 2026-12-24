@@ -1894,6 +1894,7 @@ export function createSkylineTexture(isCyber: boolean, maxAnisotropy = 4): THREE
 }
 
 const FLAG_CODE_RULES: Array<[string[], string]> = [
+  [['republic of georgia', 'georgia (country)'], 'ge'],
   [['vermont'], 'us-vt'],
   [['north carolina'], 'us-nc'],
   [['washington'], 'us-wa'],
@@ -1906,7 +1907,8 @@ const FLAG_CODE_RULES: Array<[string[], string]> = [
   [['texas'], 'us-tx'],
   [['california'], 'us-ca'],
   [['united states', 'usa', 'u.s.', 'america'], 'us'],
-  [['united kingdom', 'uk', 'england', 'britain', 'british', 'wales', 'scotland'], 'gb'],
+  [['england'], 'gb-eng'],
+  [['united kingdom', 'uk', 'britain', 'british', 'wales', 'scotland'], 'gb'],
   [['belgium'], 'be'],
   [['brazil'], 'br'],
   [['spain'], 'es'],
@@ -1961,12 +1963,42 @@ const FLAG_CODE_RULES: Array<[string[], string]> = [
   [['tanzania'], 'tz'],
   [['czech', 'czechia'], 'cz'],
   [['singapore'], 'sg'],
-  [['israel'], 'il'],
+  [['israel', 'palestine'], 'ps'],
+  [['kazakhstan'], 'kz'],
+  [['hong kong'], 'hk'],
+  [['romania'], 'ro'],
+  [['south africa'], 'za'],
+  [['ivory coast', "cote d'ivoire", 'côte d’ivoire', 'cote divoire'], 'ci'],
+  [['ecuador'], 'ec'],
+  [['hungary'], 'hu'],
+  [['senegal'], 'sn'],
+  [['algeria'], 'dz'],
+  [['serbia'], 'rs'],
+  [['slovenia'], 'si'],
+  [['cameroon'], 'cm'],
 ];
+
+const EXACT_FLAG_CODE_MAP: Record<string, string> = {
+  il: 'ps',
+  ps: 'ps',
+  ge: 'ge',
+  ci: 'ci',
+  ec: 'ec',
+  hu: 'hu',
+  sn: 'sn',
+  dz: 'dz',
+  rs: 'rs',
+  si: 'si',
+  cm: 'cm',
+  'gb-eng': 'gb-eng',
+};
 
 export function getFlagAssetUrl(countryRaw: string): string | null {
   const c = countryRaw.trim().toLowerCase();
   if (!c) return null;
+  if (Object.prototype.hasOwnProperty.call(EXACT_FLAG_CODE_MAP, c)) {
+    return `/assets/flags/${EXACT_FLAG_CODE_MAP[c]}.svg`;
+  }
   for (const [keywords, code] of FLAG_CODE_RULES) {
     if (keywords.some((k) => c.includes(k))) {
       return `/assets/flags/${code}.svg`;
@@ -2828,9 +2860,9 @@ export function updateHeaderCanvas(
   // Full-width 1:1 square portrait/flag border + dark inset frame
   const outerW = W - 20;
   const outerH = outerW; // Exact 1:1 square frame (540x540 on 560x656)
-  ctx.fillStyle = '#f8fafc';
+  ctx.fillStyle = '#1e293b';
   ctx.fillRect(10, 8, outerW, outerH);
-  ctx.fillStyle = '#09090b';
+  ctx.fillStyle = '#eef4fb';
   ctx.fillRect(16, 14, outerW - 12, outerH - 12);
   if (videoFrame && videoFrame.readyState >= 2 && videoFrame.videoWidth > 0 && videoFrame.videoHeight > 0) {
     const r = computeVideoCoverContainRect(
@@ -2920,9 +2952,14 @@ export function updateBoldTilesFlagPanelCanvas(
   const H = canvas.height;
   ctx.clearRect(0, 0, W, H);
 
-  // Thin solid black frame around exact proportional flag or picture (no tint, no glare)
+  const isFlagPanel = Boolean(entry.imageUrl?.includes('/assets/flags/'));
+  const isClubLogoPanel = Boolean(entry.imageUrl?.includes('/assets/clubs/'));
+  const isLogoBadgePanel = Boolean(entry.imageUrl?.includes('/assets/games/') || isClubLogoPanel);
+  const isPortraitPanel = !isFlagPanel && !isLogoBadgePanel;
+
+  // Thin crisp border around panel; portraits & club logos sit on a clean light panel (never black)
   const border = Math.max(8, Math.round(W * 0.016));
-  ctx.fillStyle = '#09090b';
+  ctx.fillStyle = isPortraitPanel || isClubLogoPanel ? '#1e293b' : '#09090b';
   ctx.fillRect(0, 0, W, H);
 
   const innerX = border;
@@ -2930,7 +2967,7 @@ export function updateBoldTilesFlagPanelCanvas(
   const innerW = W - border * 2;
   const innerH = H - border * 2;
 
-  ctx.fillStyle = '#09090b';
+  ctx.fillStyle = isPortraitPanel ? '#eef4fb' : isClubLogoPanel ? '#f8fafc' : '#0f172a';
   ctx.fillRect(innerX, innerY, innerW, innerH);
 
   if (videoFrame && videoFrame.readyState >= 2 && videoFrame.videoWidth > 0 && videoFrame.videoHeight > 0) {
@@ -2979,38 +3016,27 @@ export function updateBoldTilesFlagPanelCanvas(
       return;
     }
 
-    // For non-flag pictures, fit proportionally with top-biased framing so faces/subjects stay uncropped and untinted
-    if (Math.abs(imgRatio - boxRatio) < 0.35) {
-      let sx = 0;
-      let sy = 0;
-      let sw = srcW;
-      let sh = srcH;
-      if (imgRatio > boxRatio) {
-        sw = srcH * boxRatio;
-        sx = (srcW - sw) * 0.5;
-      } else {
-        sh = srcW / boxRatio;
-        sy = Math.max(0, (srcH - sh) * 0.1);
-      }
-      ctx.drawImage(src, sx, sy, sw, sh, innerX, innerY, innerW, innerH);
+    // For portraits/people, use a clean top-biased cover crop so the face fills the light panel with zero black sidebars
+    let sx = 0;
+    let sy = 0;
+    let sw = srcW;
+    let sh = srcH;
+    if (imgRatio > boxRatio) {
+      sw = srcH * boxRatio;
+      sx = (srcW - sw) * 0.5;
     } else {
-      let dw = innerW;
-      let dh = dw / imgRatio;
-      if (dh > innerH) {
-        dh = innerH;
-        dw = dh * imgRatio;
-      }
-      const dx = innerX + (innerW - dw) * 0.5;
-      const dy = innerY + (innerH - dh) * 0.5;
-      ctx.drawImage(src, dx, dy, dw, dh);
+      sh = srcW / boxRatio;
+      sy = Math.max(0, (srcH - sh) * 0.1);
     }
+    ctx.drawImage(src, sx, sy, sw, sh, innerX, innerY, innerW, innerH);
     return;
   }
 
   // Fallback when image isn't loaded yet: vector national flag rendered directly onto panel (zero temp textures)
   const isFlagTemplate =
     Boolean(entry.imageUrl?.includes('/assets/flags/')) ||
-    (cfg.unitSuffix.toUpperCase().includes('MILLION') && !cfg.unitPrefix.includes('$'));
+    (cfg.unitSuffix.toUpperCase().includes('MILLION') &&
+      (cfg.unitPrefix ?? '').trim().length === 0);
   if (isFlagTemplate) {
     const scratch = getSharedScratchCanvas(512, 320);
     const sctx = scratch.getContext('2d');

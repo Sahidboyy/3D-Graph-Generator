@@ -27,12 +27,20 @@ export interface ExportCallbacks {
   getCurrentPlaybackTime: () => number;
 }
 
+export interface ExportRange {
+  startTime: number;
+  endTime: number;
+  label?: string;
+  isQuickTest?: boolean;
+}
+
 export interface ExportOptions {
   resolution: ExportResolution;
   fps: ExportFps;
   segments?: ExportSegments;
   signal?: AbortSignal;
   musicVolume?: number;
+  range?: ExportRange;
 }
 
 export interface FixedTimestepPlan {
@@ -54,7 +62,8 @@ export function buildFixedTimestepFramePlan(
   };
 }
 
-export function getExportBitrate(resolution: ExportResolution, fps: ExportFps): number {
+export function getExportBitrate(resolution: ExportResolution, fps: ExportFps, isQuickTest = false): number {
+  if (isQuickTest) return 2_500_000;
   if (resolution === '4k') return fps === 60 ? 42_000_000 : 28_000_000;
   if (resolution === '1080p') return fps === 60 ? 22_000_000 : 14_000_000;
   return fps === 60 ? 12_000_000 : 8_000_000;
@@ -70,13 +79,19 @@ export async function exportVideoToMP4(
   callbacks: ExportCallbacks,
   options: ExportOptions = { resolution: '1080p', fps: 60 }
 ): Promise<void> {
-  const { resolution, fps, segments = 1, signal, musicVolume = 1 } = options;
+  const { resolution, fps, segments = 1, signal, musicVolume = 1, range } = options;
   const tl = computeTimeline(config);
+  const isQuickTest = Boolean(range?.isQuickTest);
+  const startTime = range ? Math.max(0, Math.min(tl.totalDuration - 0.1, range.startTime)) : 0;
+  const endTime = range ? Math.max(startTime + 0.1, Math.min(tl.totalDuration, range.endTime)) : tl.totalDuration;
+  const exportDuration = Math.max(0.1, endTime - startTime);
   const width = canvas.width;
   const height = canvas.height;
-  const bitrate = getExportBitrate(resolution, fps);
-  const resTag = resolution.toUpperCase();
-  const filename = buildSegmentFileBaseName(config.title, aspectMode, resolution, fps, 0, 1);
+  const bitrate = getExportBitrate(resolution, fps, isQuickTest);
+  const resTag = isQuickTest ? `${width}×${height}` : resolution.toUpperCase();
+  const baseName = buildSegmentFileBaseName(config.title, aspectMode, resolution, fps, 0, 1);
+  const safeRangeTag = range?.label ? `_${range.label.replace(/[^a-zA-Z0-9_-]+/g, '')}` : '';
+  const filename = isQuickTest ? `${baseName}_quicktest${safeRangeTag}_${width}x${height}_${fps}fps` : baseName;
 
   const throwIfAborted = () => {
     if (signal?.aborted) {
@@ -86,14 +101,17 @@ export async function exportVideoToMP4(
 
   try {
     throwIfAborted();
-    callbacks.onStatus(`Synthesizing synchronized audio track (${resTag} · ${fps}fps)...`);
-    let renderedAudio: AudioBuffer | null = await renderOfflineAudioTrack(
-      config,
-      bgMusicBuffer,
-      muted,
-      musicVolume
-    );
-    throwIfAborted();
+    let renderedAudio: AudioBuffer | null = null;
+    if (!isQuickTest && !muted) {
+      callbacks.onStatus(`Synthesizing synchronized audio track (${resTag} · ${fps}fps)...`);
+      renderedAudio = await renderOfflineAudioTrack(
+        config,
+        bgMusicBuffer,
+        muted,
+        musicVolume
+      );
+      throwIfAborted();
+    }
 
     const outputFormatProbe = new Mp4OutputFormat();
     const videoCodec = await getFirstEncodableVideoCodec(
@@ -104,22 +122,26 @@ export async function exportVideoToMP4(
       throw new Error(`WebCodecs encoder unavailable for ${width}x${height}`);
     }
 
-    const audioCodec = await getFirstEncodableAudioCodec(outputFormatProbe.getSupportedAudioCodecs());
+    const audioCodec = renderedAudio
+      ? await getFirstEncodableAudioCodec(outputFormatProbe.getSupportedAudioCodecs())
+      : null;
     const isSoftGl = typeof document !== 'undefined' && detectSoftwareGl();
-    const segPlan = buildSegmentedExportPlan(tl.totalDuration, fps, segments);
+    const segPlan = buildSegmentedExportPlan(exportDuration, fps, isQuickTest ? 1 : segments);
     let totalSavedMb = 0;
 
     for (let p = 0; p < segPlan.parts.length; p++) {
       throwIfAborted();
       const part = segPlan.parts[p];
-      const partName = buildSegmentFileBaseName(
-        config.title,
-        aspectMode,
-        resolution,
-        fps,
-        part.partIndex,
-        part.totalParts
-      );
+      const partName = isQuickTest
+        ? filename
+        : buildSegmentFileBaseName(
+            config.title,
+            aspectMode,
+            resolution,
+            fps,
+            part.partIndex,
+            part.totalParts
+          );
 
       let outputFormat: Mp4OutputFormat | null = new Mp4OutputFormat();
       let target: BufferTarget | null = new BufferTarget();
@@ -131,7 +153,7 @@ export async function exportVideoToMP4(
       const videoSource = new CanvasSource(canvas, {
         codec: videoCodec,
         quality: new Quality({ bitrate }),
-        latencyMode: isSoftGl ? 'realtime' : 'quality',
+        latencyMode: isQuickTest || isSoftGl ? 'realtime' : 'quality',
       });
       output.addVideoTrack(videoSource);
 
@@ -146,23 +168,28 @@ export async function exportVideoToMP4(
 
       await output.start();
       if (audioSource && renderedAudio) {
+        const sliceStart = startTime + part.startTime;
         const partAudio =
-          part.totalParts > 1
-            ? sliceAudioBuffer(renderedAudio, part.startTime, part.durationSec)
+          part.totalParts > 1 || range
+            ? sliceAudioBuffer(renderedAudio, sliceStart, part.durationSec)
             : renderedAudio;
         await audioSource.add(partAudio);
         audioSource.close();
       }
 
-      const partTag = part.totalParts > 1 ? `Part ${p + 1}/${part.totalParts} · ` : '';
+      const partTag = isQuickTest
+        ? 'Quick Test · '
+        : part.totalParts > 1
+          ? `Part ${p + 1}/${part.totalParts} · `
+          : '';
       callbacks.onStatus(
-        `${partTag}Rendering Final quality · ${part.frameCount} frames (${width}x${height} ${fps}fps)...`
+        `${partTag}Rendering ${isQuickTest ? 'Fast Preview' : 'Final quality'} · ${part.frameCount} frames (${width}x${height} ${fps}fps)...`
       );
 
       for (let localF = 0; localF < part.frameCount; localF++) {
         throwIfAborted();
         const globalF = part.startFrame + localF;
-        const sceneTime = globalF * segPlan.frameDuration;
+        const sceneTime = startTime + globalF * segPlan.frameDuration;
         const trackTime = localF * segPlan.frameDuration;
         await renderAtTime(sceneTime);
         await videoSource.add(trackTime, segPlan.frameDuration);
@@ -202,9 +229,11 @@ export async function exportVideoToMP4(
 
     callbacks.onProgress(100);
     callbacks.onStatus(
-      segPlan.parts.length > 1
-        ? `Exported ${segPlan.parts.length} MP4 parts (${resTag} · ${fps}fps, ${totalSavedMb.toFixed(1)} MB total).`
-        : `${resTag} ${fps}fps MP4 export complete (${totalSavedMb.toFixed(1)} MB).`
+      isQuickTest
+        ? `Quick Test MP4 ready (${width}×${height} · ${fps}fps, ${exportDuration.toFixed(1)}s, ${totalSavedMb.toFixed(1)} MB).`
+        : segPlan.parts.length > 1
+          ? `Exported ${segPlan.parts.length} MP4 parts (${resTag} · ${fps}fps, ${totalSavedMb.toFixed(1)} MB total).`
+          : `${resTag} ${fps}fps MP4 export complete (${totalSavedMb.toFixed(1)} MB).`
     );
   } catch (err) {
     if (err instanceof DOMException && err.name === 'AbortError') {

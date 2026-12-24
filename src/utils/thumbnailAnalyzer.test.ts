@@ -65,9 +65,13 @@ test('parseHeadlineWords enforces strictly 2 to 4 uppercase words', () => {
   ]);
 });
 
-test('analyzeVideoForThumbnail defaults to Ladder layout with 5 pillars, 2-4 word headline, and distinct adjacent colors', () => {
+test('analyzeVideoForThumbnail defaults to Mega Duel layout with distinct colors, headline word, and topic icon', () => {
   const langs = analyzeVideoForThumbnail(PRESETS.mostSpokenLanguages);
-  assert.equal(langs.recommendedStyle, 'ladder');
+  assert.equal(langs.recommendedStyle, 'megaDuel');
+  assert.equal(langs.megaDuelIcon, 'speechBubble');
+  assert.equal(langs.megaDuelHeadlineWord, 'MOST');
+  assert.equal(langs.megaDuelTiltEnabled, true);
+  assert.equal(langs.megaDuelTiltDeg, 8);
   assert.equal(langs.headline, 'MOST SPOKEN LANGUAGES');
   assert.equal(langs.highlightWord, 'LANGUAGES');
   assert.equal(langs.bigNumber, '');
@@ -79,19 +83,25 @@ test('analyzeVideoForThumbnail defaults to Ladder layout with 5 pillars, 2-4 wor
   }
 
   const pop = analyzeVideoForThumbnail(PRESETS.populousCountries);
-  assert.equal(pop.recommendedStyle, 'ladder');
+  assert.equal(pop.recommendedStyle, 'megaDuel');
+  assert.equal(pop.megaDuelIcon, 'globe');
+  assert.equal(pop.megaDuelHeadlineWord, 'MOST');
   assert.equal(pop.headline, 'MOST POPULOUS COUNTRIES');
   assert.equal(pop.highlightWord, 'COUNTRIES');
   assert.equal(pop.bigNumber, '');
   assert.equal(pop.featuredIndices.length, DEFAULT_LADDER_COUNT);
 
   const wc = analyzeVideoForThumbnail(PRESETS.worldCup);
-  assert.equal(wc.recommendedStyle, 'ladder');
+  assert.equal(wc.recommendedStyle, 'megaDuel');
+  assert.equal(wc.megaDuelIcon, 'football');
+  assert.equal(wc.megaDuelHeadlineWord, 'WHO');
   assert.equal(wc.headline, 'WORLD CUP WINNERS');
   assert.equal(wc.highlightWord, 'WINNERS');
 
   const games = analyzeVideoForThumbnail(PRESETS.topPcGames2026);
-  assert.equal(games.recommendedStyle, 'ladder');
+  assert.equal(games.recommendedStyle, 'megaDuel');
+  assert.equal(games.megaDuelIcon, 'joystick');
+  assert.equal(games.megaDuelHeadlineWord, 'MOST');
   assert.equal(games.headline, 'BIGGEST PC GAMES');
   assert.equal(games.highlightWord, 'GAMES');
   assert.equal(games.featuredIndices.length, 5);
@@ -101,7 +111,9 @@ test('analyzeVideoForThumbnail defaults to Ladder layout with 5 pillars, 2-4 wor
   );
 
   const mobileGames = analyzeVideoForThumbnail(PRESETS.topMobileGames2026);
-  assert.equal(mobileGames.recommendedStyle, 'ladder');
+  assert.equal(mobileGames.recommendedStyle, 'megaDuel');
+  assert.equal(mobileGames.megaDuelIcon, 'joystick');
+  assert.equal(mobileGames.megaDuelHeadlineWord, 'MOST');
   assert.equal(mobileGames.headline, 'BIGGEST MOBILE GAMES');
   assert.equal(mobileGames.highlightWord, 'MOBILE');
   assert.equal(mobileGames.featuredIndices.length, 5);
@@ -111,11 +123,17 @@ test('analyzeVideoForThumbnail defaults to Ladder layout with 5 pillars, 2-4 wor
   );
 });
 
-test('buildDefaultThumbnailOptions populates 1280x720 defaults and Ladder controls', () => {
+test('buildDefaultThumbnailOptions populates 1280x720 defaults and Mega Duel controls', () => {
   const opts = buildDefaultThumbnailOptions(PRESETS.richestFootballers, 1280, 720);
   assert.equal(opts.width, 1280);
   assert.equal(opts.height, 720);
-  assert.equal(opts.style, 'ladder');
+  assert.equal(opts.style, 'megaDuel');
+  assert.equal(opts.megaDuelIcon, 'dollar');
+  assert.equal(opts.megaDuelHeadlineWord, 'RICHEST');
+  assert.equal(opts.megaDuelTiltEnabled, true);
+  assert.equal(opts.megaDuelTiltDeg, 8);
+  assert.equal(opts.pillarColors[0], '#dc2626');
+  assert.equal(opts.pillarColors[1], '#22c55e');
   assert.equal(opts.ladderCount, 5);
   assert.equal(opts.ladderMystery, false);
   assert.equal(opts.headline, 'RICHEST FOOTBALLERS EVER');
