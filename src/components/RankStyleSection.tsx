@@ -219,7 +219,7 @@ export const RankStyleSection: React.FC<RankStyleSectionProps> = ({
         />
         <div className="flex justify-between text-[9px] text-zinc-500 tabular-nums mt-0.5">
           <span>0.15× W</span>
-          <span>0.50× W (max 1.4u)</span>
+          <span>0.50× W</span>
         </div>
       </div>
 

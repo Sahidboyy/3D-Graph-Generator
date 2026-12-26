@@ -105,7 +105,8 @@ export function computeVideoCoverContainRect(
   dstY: number,
   dstW: number,
   dstH: number,
-  fit: VideoFitMode = 'cover'
+  fit: VideoFitMode = 'cover',
+  yBias = 0.5
 ): VideoCropRect {
   const sW = Math.max(1, srcW);
   const sH = Math.max(1, srcH);
@@ -131,7 +132,8 @@ export function computeVideoCoverContainRect(
     };
   }
 
-  // Cover: center-crop cleanly without distortion
+  // Cover: crop cleanly without distortion (yBias allows top-biased framing for portraits)
+  const clampedYBias = Math.max(0, Math.min(1, yBias));
   let sx = 0;
   let sy = 0;
   let sw = sW;
@@ -141,7 +143,7 @@ export function computeVideoCoverContainRect(
     sx = (sW - sw) * 0.5;
   } else {
     sh = sW / dstRatio;
-    sy = (sH - sh) * 0.5;
+    sy = Math.max(0, (sH - sh) * clampedYBias);
   }
   return {
     sx,

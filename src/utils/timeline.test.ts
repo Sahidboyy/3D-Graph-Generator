@@ -279,6 +279,26 @@ test('flag cloth physics pins hoist edge, waves realistically, and evaluates det
   for (let i = 0; i < snapA.length; i++) {
     assert.ok(Math.abs(snapA[i] - snapB[i]) < 1e-5);
   }
+
+  // Scale-invariant wave amplitude & hoist pinning for both small and large flags
+  const smallSim = createFlagClothSim(0.9, 0.6, 15, 9, 0.2);
+  const largeSim = createFlagClothSim(6.0, 4.0, 15, 9, 0.2);
+  updateClothSimAtTime(smallSim, 1.2);
+  updateClothSimAtTime(largeSim, 1.2);
+  const sTipZ = Math.abs(smallSim.pos[tipIdx + 2]);
+  const lTipZ = Math.abs(largeSim.pos[tipIdx + 2]);
+  assert.equal(smallSim.pos[0], 0);
+  assert.equal(largeSim.pos[0], 0);
+  assert.ok(sTipZ > 0.01, 'small flag must wave visibly');
+  assert.ok(lTipZ > sTipZ * 3, 'large flag wave amplitude must scale with flag width');
+  // Wave changes over time (not frozen)
+  const lSnapT1 = new Float32Array(largeSim.pos);
+  updateClothSimAtTime(largeSim, 1.7);
+  let maxDelta = 0;
+  for (let i = 0; i < lSnapT1.length; i++) {
+    maxDelta = Math.max(maxDelta, Math.abs(largeSim.pos[i] - lSnapT1[i]));
+  }
+  assert.ok(maxDelta > 0.1, 'large flag must continue animating over time');
 });
 
 test('smoothstep, formatMetricValue, and glitch-free +1 counter step logic behave deterministically', () => {
@@ -970,18 +990,19 @@ test('splitDisplayUnitSuffix places compact magnitude letter beside number and k
   });
 });
 
-test('rooftop flag (50% width baseline capped at 3.2u, 3:2 landscape ratio, 0.5x-3.0x slider) scales cleanly', () => {
+test('rooftop flag (45% width baseline uncapped, 3:2 landscape ratio, 0.5x-3.0x slider) scales proportionally with pillar width', () => {
   for (const aspect of [16 / 9, 9 / 16]) {
     const baseBold = getBoldTilesPanelLayout(14.5, 1.0, aspect, true, true, 1.0);
     assert.ok(
-      Math.abs(baseBold.poleFlagW - Math.min(3.2, baseBold.shaftW * 0.5)) < 1e-6,
-      `Bold Tiles baseline rooftop flag (${baseBold.poleFlagW}) should be 50% of pillar width capped at 3.2`
+      Math.abs(baseBold.poleFlagW - baseBold.shaftW * 0.45) < 1e-6,
+      `Bold Tiles baseline rooftop flag (${baseBold.poleFlagW}) should be 45% of pillar width uncapped`
     );
     assert.ok(Math.abs(baseBold.poleFlagW / baseBold.poleFlagH - 1.5) < 1e-5, 'Default rooftop flag ratio should be 3:2');
-    assert.ok(baseBold.poleH >= baseBold.poleFlagH + 0.4, 'Pole clears flag height proportionally');
+    assert.ok(baseBold.poleH >= baseBold.poleFlagH + 0.08 * baseBold.shaftW - 1e-5, 'Pole clears flag height proportionally');
 
     const scaledBold = getBoldTilesPanelLayout(14.5, 1.0, aspect, true, true, 2.2);
-    assert.ok(Math.abs(scaledBold.poleFlagW - Math.min(3.2, baseBold.shaftW * 0.5 * 2.2)) < 1e-6);
+    assert.ok(Math.abs(scaledBold.poleFlagW - baseBold.shaftW * 0.45 * 2.2) < 1e-6);
+    assert.ok(scaledBold.poleFlagW > 3.2, 'Scaled rooftop flag must not be capped at 3.2u');
     assert.ok(scaledBold.poleH >= baseBold.poleH);
     assert.ok(scaledBold.rankBottomOffset > scaledBold.poleH + 0.2);
 

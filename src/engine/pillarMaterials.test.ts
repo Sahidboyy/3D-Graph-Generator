@@ -43,7 +43,7 @@ test('All 13 Pillar Materials are registered with Granite Speckle as default and
   assert.equal(defaultLook.pillarMetalnessOffset, 0);
 });
 
-test('Micro detail seed produces deterministic per-pillar UV, brightness/hue (±3%), and roughness (±0.05) jitter', () => {
+test('Micro detail seed produces deterministic per-pillar UV, zero hue drift, subtle brightness (±1.5%), and roughness (±0.03) jitter', () => {
   const s0a = computePillarMicroSeed(0);
   const s0b = computePillarMicroSeed(0);
   const s1 = computePillarMicroSeed(1);
@@ -51,10 +51,40 @@ test('Micro detail seed produces deterministic per-pillar UV, brightness/hue (±
   assert.notEqual(s0a.uvOffset[0], s1.uvOffset[0]);
   for (let i = 0; i < 30; i++) {
     const s = computePillarMicroSeed(i);
-    assert.ok(Math.abs(s.brightnessJitter) <= 0.03 + 1e-6);
-    assert.ok(Math.abs(s.hueJitter) <= 0.03 + 1e-6);
-    assert.ok(Math.abs(s.roughnessJitter) <= 0.05 + 1e-6);
+    assert.equal(s.hueJitter, 0, 'hueJitter must stay 0 to avoid artificial hue shifts');
+    assert.ok(Math.abs(s.brightnessJitter) <= 0.015 + 1e-6);
+    assert.ok(Math.abs(s.roughnessJitter) <= 0.03 + 1e-6);
   }
+});
+
+test('Architectural grayTiles and moneyStack restrain saturated accent tinting for natural realism', () => {
+  const hexToSpread = (hex: string) => {
+    const n = parseInt(hex.slice(1), 16);
+    const r = (n >> 16) & 255;
+    const g = (n >> 8) & 255;
+    const b = n & 255;
+    return Math.max(r, g, b) - Math.min(r, g, b);
+  };
+  const gray = resolvePillarMaterialSpec({
+    styleId: 'grayTiles',
+    primaryHex: '#ff0000',
+    bottomHex: '#ff0000',
+    colorMode: 'perItem',
+  });
+  const money = resolvePillarMaterialSpec({
+    styleId: 'moneyStack',
+    primaryHex: '#ff0000',
+    bottomHex: '#ff0000',
+    colorMode: 'perItem',
+  });
+  assert.ok(
+    hexToSpread(gray.baseHex) < 48,
+    `grayTiles should remain predominantly architectural grey even with #ff0000 accent, got ${gray.baseHex}`
+  );
+  assert.ok(
+    hexToSpread(money.baseHex) < 48,
+    `moneyStack should remain believable cotton-paper tone even with #ff0000 accent, got ${money.baseHex}`
+  );
 });
 
 test('Polished Metal exposes metalness=1, roughness=0.12 and all 5 variants', () => {

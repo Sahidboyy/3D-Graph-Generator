@@ -308,7 +308,7 @@ export function computePillarLabelLayout(
   const flagAspect = clampLandscapeFlagAspect(input.flagAspectRatio);
 
   let rawPortraitVisualW = rawPortraitW;
-  let rawPortraitVisualH = isTopStack ? 1.25 * shaftW : rawPortraitW; // 4:5 portrait aspect for people photos only
+  let rawPortraitVisualH = 1.25 * rawPortraitW; // Consistent 4:5 portrait ratio for human portraits across all layouts
   if (input.isFlag) {
     // Keep country flags landscape (~3:2) uncropped at full pillar width, centred
     rawPortraitVisualW = rawPortraitW;
@@ -509,11 +509,10 @@ export function computePillarLabelLayout(
 
   const numberMaxW = shaftW * 0.9;
 
-  // Rooftop flag: landscape width = 0.50 W (capped at 3.2 u in legacy modes, uncapped in Real Data Look)
-  const rawPoleFlagW = shaftW * 0.5 * fScale;
-  const poleFlagW = input.uncappedRoofFlag ? rawPoleFlagW : Math.min(3.2, rawPoleFlagW);
+  // Rooftop flag: landscape width = 0.45 W scaled proportionally with zero world-unit cap
+  const poleFlagW = shaftW * 0.45 * fScale;
   const poleFlagH = poleFlagW / flagAspect;
-  const poleH = Math.max(shaftW * 0.45 * fScale, poleFlagH + 0.44 * fScale);
+  const poleH = Math.max(shaftW * 0.35 * fScale, poleFlagH + 0.08 * shaftW * fScale);
 
   const rankHeight = 0.5 * shaftW * rScale;
   const rankBottomOffset = poleH + Math.max(0.28, 0.08 * shaftW);

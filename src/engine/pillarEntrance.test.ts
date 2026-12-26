@@ -261,6 +261,67 @@ test('every mode except dropFromAbove is strictly monotonic across all 3 easings
     }
   }
   assert.ok(maxBounceY > 0.2 && maxBounceY <= targetHeight * 0.045, `Unexpected drop bounce: ${maxBounceY}`);
+
+  // Scale Pop uses strictly uniform XYZ expansion (scaleXZ === curHeight / targetHeight) — zero distortion
+  const popSettings = resolvePillarEntranceSettings({
+    pillarEntranceMode: 'scalePop',
+    pillarEntranceDuration: 1.0,
+  });
+  for (let f = 0; f <= 60; f++) {
+    const t = 1.0 + f / 60;
+    const ev = evaluatePillarEntranceAtTime({
+      time: t,
+      triggerTime: 1.0,
+      targetHeight,
+      width: 4.5,
+      depth: 4.5,
+      isTargeted: true,
+      settings: popSettings,
+    });
+    const heightRatio = ev.curHeight / targetHeight;
+    assert.ok(
+      Math.abs(ev.scaleXZ - heightRatio) < 1e-9,
+      `scalePop non-uniform scaling at f=${f}: scaleXZ=${ev.scaleXZ}, heightRatio=${heightRatio}`
+    );
+    assert.equal(ev.counterProgressOverride, ev.easedProgress);
+  }
+
+  // Deterministic seek parity: evaluating backwards/arbitrarily gives identical output
+  const growSettingsDet = resolvePillarEntranceSettings({
+    pillarEntranceMode: 'growFromGround',
+    pillarEntranceDuration: 1.2,
+  });
+  const first = evaluatePillarEntranceAtTime({
+    time: 1.55,
+    triggerTime: 1.0,
+    targetHeight: 24,
+    width: 4,
+    depth: 4,
+    isTargeted: true,
+    settings: growSettingsDet,
+    labelStackHeight: 5,
+  });
+  evaluatePillarEntranceAtTime({
+    time: 9.0,
+    triggerTime: 1.0,
+    targetHeight: 24,
+    width: 4,
+    depth: 4,
+    isTargeted: true,
+    settings: growSettingsDet,
+    labelStackHeight: 5,
+  });
+  const sought = evaluatePillarEntranceAtTime({
+    time: 1.55,
+    triggerTime: 1.0,
+    targetHeight: 24,
+    width: 4,
+    depth: 4,
+    isTargeted: true,
+    settings: growSettingsDet,
+    labelStackHeight: 5,
+  });
+  assert.deepEqual(sought, first);
 });
 
 test('applyTo targeting respects all / top5 / range and trigger times stagger monotonically', () => {

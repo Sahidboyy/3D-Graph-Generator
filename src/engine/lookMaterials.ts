@@ -542,14 +542,14 @@ export interface PillarPoolOptions {
 export interface PillarMicroVariation {
   uvOffset: [number, number];
   uvAngle: number;
-  brightnessJitter: number; // -0.03..+0.03
-  hueJitter: number; // -0.03..+0.03
-  roughnessJitter: number; // -0.05..+0.05
+  brightnessJitter: number; // -0.015..+0.015
+  hueJitter: number; // always 0 to prevent artificial hue shifts across pillars
+  roughnessJitter: number; // -0.03..+0.03
 }
 
 /**
  * Deterministic per-pillar micro-variation derived strictly from pillar index so
- * no two pillars ever look identical while staying identical across renders/exports.
+ * no two pillars share identical texture coordinates while preserving exact chosen hue.
  */
 export function computePillarMicroSeed(pillarIndex: number): PillarMicroVariation {
   const s = Math.max(0, Math.floor(pillarIndex)) + 1;
@@ -557,13 +557,12 @@ export function computePillarMicroSeed(pillarIndex: number): PillarMicroVariatio
   const r2 = hash2D(s * 2.91, 47.19);
   const r3 = hash2D(s * 4.13, 83.41);
   const r4 = hash2D(s * 5.77, 19.83);
-  const r5 = hash2D(s * 7.29, 61.57);
   return {
     uvOffset: [r1, r2],
     uvAngle: r3 * Math.PI * 2,
-    brightnessJitter: (r4 - 0.5) * 0.06, // ±3%
-    hueJitter: (r5 - 0.5) * 0.06, // ±3%
-    roughnessJitter: (hash2D(s * 8.41, 29.13) - 0.5) * 0.1, // ±0.05
+    brightnessJitter: (r4 - 0.5) * 0.03, // ±1.5% subtle tonal variance
+    hueJitter: 0, // Zero hue drift: preserve exact chosen or per-item pillar hue
+    roughnessJitter: (hash2D(s * 8.41, 29.13) - 0.5) * 0.06, // ±0.03 subtle sheen variance
   };
 }
 
@@ -666,7 +665,7 @@ export function resolvePillarMaterialSpec(params: {
   let botCol = bottomCol.clone();
 
   if (styleId === 'graniteSpeckle') {
-    // Strongly tinted mineral granite carrying each pillar's accent hue
+    // Architectural mineral granite preserving chosen pillar color without cartoon oversaturation
     topCol = accentCol.clone();
     botCol = bottomCol.clone();
   } else if (styleId === 'glossyPlain') {
@@ -675,55 +674,57 @@ export function resolvePillarMaterialSpec(params: {
   } else if (styleId === 'brushedSteel') {
     const isPerItem = colorMode === 'perItem';
     topCol = brushedTopBand
-      ? new THREE.Color('#e6edf5').lerp(accentCol, isPerItem ? 0.48 : 0.22)
-      : new THREE.Color('#d2dce8').lerp(accentCol, isPerItem ? 0.58 : 0.36);
+      ? new THREE.Color('#dce2ea').lerp(accentCol, isPerItem ? 0.28 : 0.16)
+      : new THREE.Color('#ccd5e0').lerp(accentCol, isPerItem ? 0.36 : 0.22);
     botCol = brushedTopBand
-      ? new THREE.Color('#dce4ee').lerp(bottomCol, isPerItem ? 0.48 : 0.22)
-      : new THREE.Color('#c8d3e0').lerp(bottomCol, isPerItem ? 0.58 : 0.36);
+      ? new THREE.Color('#d2dae4').lerp(bottomCol, isPerItem ? 0.28 : 0.16)
+      : new THREE.Color('#c2ccd8').lerp(bottomCol, isPerItem ? 0.36 : 0.22);
   } else if (styleId === 'moneyStack') {
-    const tint = colorMode === 'perItem' ? 0.58 : 0.24;
-    topCol = new THREE.Color('#ffffff').lerp(accentCol, tint);
-    botCol = new THREE.Color('#ffffff').lerp(bottomCol, tint);
+    // Keep cotton banknote stacks believable ivory/sage paper while preserving subtle per-item identity
+    const tint = colorMode === 'perItem' ? 0.27 : 0.1;
+    topCol = new THREE.Color('#f7f4ea').lerp(accentCol, tint);
+    botCol = new THREE.Color('#f7f4ea').lerp(bottomCol, tint);
   } else if (styleId === 'grayTiles') {
-    const tint = colorMode === 'perItem' ? 0.6 : 0.28;
-    topCol = new THREE.Color('#f4f6f9').lerp(accentCol, tint);
-    botCol = new THREE.Color('#f4f6f9').lerp(bottomCol, tint);
+    // Keep architectural grey tiles consistently grey with restrained subtle per-item accent wash
+    const tint = colorMode === 'perItem' ? 0.27 : 0.12;
+    topCol = new THREE.Color('#dde2e8').lerp(accentCol, tint);
+    botCol = new THREE.Color('#dde2e8').lerp(bottomCol, tint);
   } else if (styleId === 'polishedMetal') {
     const mDef =
       METAL_VARIANT_OPTIONS.find((m) => m.id === metalVariant) ?? METAL_VARIANT_OPTIONS[0];
-    const tint = colorMode === 'perItem' ? 0.55 : 0.2;
+    const tint = colorMode === 'perItem' ? 0.35 : 0.16;
     topCol = new THREE.Color(mDef.hex).lerp(accentCol, tint);
     botCol = new THREE.Color(mDef.hex).lerp(bottomCol, tint);
   } else if (styleId === 'marble') {
-    const tint = colorMode === 'perItem' ? 0.58 : 0.22;
-    topCol = new THREE.Color('#ffffff').lerp(accentCol, tint);
-    botCol = new THREE.Color('#ffffff').lerp(bottomCol, tint);
+    const tint = colorMode === 'perItem' ? 0.32 : 0.14;
+    topCol = new THREE.Color('#f8f9fb').lerp(accentCol, tint);
+    botCol = new THREE.Color('#f8f9fb').lerp(bottomCol, tint);
   } else if (styleId === 'carbonFibre') {
-    const tint = colorMode === 'perItem' ? 0.55 : colorMode === 'singleAccent' ? 0.36 : 0.26;
-    topCol = new THREE.Color('#dce3ec').lerp(accentCol, tint);
-    botCol = new THREE.Color('#dce3ec').lerp(bottomCol, tint);
+    const tint = colorMode === 'perItem' ? 0.36 : colorMode === 'singleAccent' ? 0.24 : 0.18;
+    topCol = new THREE.Color('#d6dde6').lerp(accentCol, tint);
+    botCol = new THREE.Color('#d6dde6').lerp(bottomCol, tint);
   } else if (styleId === 'concrete') {
-    const tint = colorMode === 'perItem' ? 0.62 : 0.26;
-    topCol = new THREE.Color('#f1f5f9').lerp(accentCol, tint);
-    botCol = new THREE.Color('#f1f5f9').lerp(bottomCol, tint);
+    const tint = colorMode === 'perItem' ? 0.28 : 0.14;
+    topCol = new THREE.Color('#e6eaef').lerp(accentCol, tint);
+    botCol = new THREE.Color('#e6eaef').lerp(bottomCol, tint);
   } else if (styleId === 'frostedGlass') {
     const glassBase = new THREE.Color('#8cd1f6');
     topCol =
       colorMode === 'perItem'
-        ? glassBase.clone().lerp(accentCol, 0.62)
-        : glassBase.clone().lerp(accentCol, 0.45);
+        ? glassBase.clone().lerp(accentCol, 0.56)
+        : glassBase.clone().lerp(accentCol, 0.42);
     botCol =
       colorMode === 'twoToneGradient'
-        ? glassBase.clone().lerp(bottomCol, 0.48)
-        : topCol.clone().lerp(new THREE.Color('#3b82c4'), 0.32);
+        ? glassBase.clone().lerp(bottomCol, 0.45)
+        : topCol.clone().lerp(new THREE.Color('#3b82c4'), 0.3);
   } else if (styleId === 'neonGrid') {
-    const tint = colorMode === 'perItem' ? 0.6 : 0.28;
-    topCol = new THREE.Color('#e2e8f0').lerp(accentCol, tint);
-    botCol = new THREE.Color('#e2e8f0').lerp(bottomCol, tint);
+    const tint = colorMode === 'perItem' ? 0.48 : 0.24;
+    topCol = new THREE.Color('#dce3ec').lerp(accentCol, tint);
+    botCol = new THREE.Color('#dce3ec').lerp(bottomCol, tint);
   }
 
   if (boostHighlight && styleId !== 'moneyStack' && styleId !== 'marble') {
-    topCol.offsetHSL(0, 0.04, 0.05);
+    topCol.offsetHSL(0, 0, 0.03);
   }
 
   const baseSpan =
@@ -758,26 +759,26 @@ export function resolvePillarMaterialSpec(params: {
 
   const normalScale =
     styleId === 'graniteSpeckle'
-      ? 0.55
+      ? 0.38
       : styleId === 'glossyPlain'
-        ? 0.08
+        ? 0.06
         : styleId === 'moneyStack'
-          ? 0.85
+          ? 0.68
           : styleId === 'carbonFibre'
-            ? 0.9
+            ? 0.82
             : styleId === 'grayTiles'
-              ? 0.78
+              ? 0.62
               : styleId === 'concrete'
-                ? 0.7
+                ? 0.56
                 : styleId === 'brushedSteel'
-                  ? 0.45
+                  ? 0.34
                   : styleId === 'polishedMetal'
-                    ? 0.14
+                    ? 0.1
                     : styleId === 'solidColor'
                       ? solidFinish === 'gloss'
-                        ? 0.06
-                        : 0.16
-                      : 0.68;
+                        ? 0.04
+                        : 0.1
+                      : 0.58;
 
   let emissiveHex: string | null = null;
   let emissiveIntensity = 0;
@@ -1050,157 +1051,185 @@ function createPillarStyleSurfaceSet(
 
   if (styleId === 'graniteSpeckle') {
     const isCoarse = options.graniteVariant === 'coarse';
-    ctx.fillStyle = '#dde3ea';
+    ctx.fillStyle = '#e5e9ee';
     ctx.fillRect(0, 0, size, size);
     bCtx.fillStyle = '#808080';
     bCtx.fillRect(0, 0, size, size);
-    rCtx.fillStyle = '#909090';
+    rCtx.fillStyle = '#929292';
     rCtx.fillRect(0, 0, 512, 512);
 
-    // Soft mineral mottling clouds
-    const cloudCount = isCoarse ? 140 : 90;
+    // Subtle feathered natural mineral tonal variation (no hard circular polka-dots)
+    const cloudCount = isCoarse ? 80 : 60;
     for (let i = 0; i < cloudCount; i++) {
       const cx = hash2D(i, 3) * size;
       const cy = hash2D(i, 11) * size;
-      const rad = (isCoarse ? 16 + hash2D(i, 17) * 44 : 10 + hash2D(i, 17) * 28) * s;
-      ctx.fillStyle = i % 2 === 0 ? 'rgba(255,255,255,0.10)' : 'rgba(22,30,42,0.09)';
+      const rad = (isCoarse ? 26 + hash2D(i, 17) * 58 : 20 + hash2D(i, 17) * 44) * s;
+      const cg = ctx.createRadialGradient(cx, cy, 0, cx, cy, rad);
+      if (i % 2 === 0) {
+        cg.addColorStop(0, 'rgba(255,255,255,0.055)');
+        cg.addColorStop(1, 'rgba(255,255,255,0)');
+      } else {
+        cg.addColorStop(0, 'rgba(28,36,46,0.05)');
+        cg.addColorStop(1, 'rgba(28,36,46,0)');
+      }
+      ctx.fillStyle = cg;
       ctx.beginPath();
       ctx.arc(cx, cy, rad, 0, Math.PI * 2);
       ctx.fill();
-      rCtx.fillStyle = i % 2 === 0 ? 'rgba(130,130,130,0.16)' : 'rgba(168,168,168,0.16)';
+
+      const rRad = (rad / size) * 512;
+      const rg = rCtx.createRadialGradient((cx / size) * 512, (cy / size) * 512, 0, (cx / size) * 512, (cy / size) * 512, rRad);
+      rg.addColorStop(0, i % 2 === 0 ? 'rgba(132,132,132,0.14)' : 'rgba(164,164,164,0.14)');
+      rg.addColorStop(1, 'rgba(146,146,146,0)');
+      rCtx.fillStyle = rg;
       rCtx.beginPath();
-      rCtx.arc((cx / size) * 512, (cy / size) * 512, (rad / size) * 512, 0, Math.PI * 2);
+      rCtx.arc((cx / size) * 512, (cy / size) * 512, rRad, 0, Math.PI * 2);
       rCtx.fill();
     }
 
-    // Crisp granite crystal speckles (fine vs coarse)
-    const count = isCoarse ? 4200 : 7500;
+    // Fine interlocking natural stone micro-grain (restrained contrast, realistic roughness)
+    const count = isCoarse ? 6800 : 11000;
     for (let i = 0; i < count; i++) {
       const px = hash2D(i * 1.13, 29) * size;
       const py = hash2D(i * 1.71, 41) * size;
-      const grain = (isCoarse ? 2.4 + hash2D(i, 53) * 6.5 : 1.0 + hash2D(i, 53) * 2.6) * s;
-      const kind = i % 5;
+      const gw = (isCoarse ? 1.6 + hash2D(i, 53) * 3.8 : 0.9 + hash2D(i, 53) * 1.9) * s;
+      const gh = gw * (0.72 + hash2D(i, 67) * 0.56);
+      const kind = i % 6;
       if (kind === 0) {
-        ctx.fillStyle = 'rgba(28, 34, 42, 0.34)'; // dark mica fleck
-        bCtx.fillStyle = '#5c5c5c';
+        ctx.fillStyle = 'rgba(34, 41, 50, 0.19)'; // subtle dark biotite mica
+        bCtx.fillStyle = '#6c6c6c';
       } else if (kind === 1) {
-        ctx.fillStyle = 'rgba(255, 255, 255, 0.36)'; // quartz glint
-        bCtx.fillStyle = '#b4b4b4';
-      } else if (kind === 2) {
-        ctx.fillStyle = 'rgba(110, 120, 134, 0.24)'; // feldspar mid-grain
-        bCtx.fillStyle = '#727272';
+        ctx.fillStyle = 'rgba(255, 253, 248, 0.20)'; // fine quartz crystal
+        bCtx.fillStyle = '#9a9a9a';
+      } else if (kind === 2 || kind === 3) {
+        ctx.fillStyle = 'rgba(128, 136, 146, 0.14)'; // feldspar mid-grain
+        bCtx.fillStyle = '#787878';
       } else {
-        ctx.fillStyle = 'rgba(220, 226, 234, 0.20)';
-        bCtx.fillStyle = '#969696';
+        ctx.fillStyle = 'rgba(216, 222, 228, 0.12)';
+        bCtx.fillStyle = '#8c8c8c';
       }
-      ctx.fillRect(px, py, grain, grain * (0.75 + hash2D(i, 67) * 0.5));
-      bCtx.fillRect(px, py, grain, grain);
+      ctx.fillRect(px, py, gw, gh);
+      bCtx.fillRect(px, py, gw, gh);
     }
-    normalStrength = isCoarse ? 1.85 : 1.15;
+    normalStrength = isCoarse ? 1.35 : 0.85;
   } else if (styleId === 'glossyPlain') {
     // Ultra-clean glossy base with soft vertical sheen variation
     const g = ctx.createLinearGradient(0, 0, 0, size);
-    g.addColorStop(0, '#ffffff');
-    g.addColorStop(0.55, '#f2f5f9');
-    g.addColorStop(1, '#dde3ec');
+    g.addColorStop(0, '#fcfdfe');
+    g.addColorStop(0.55, '#f4f6f9');
+    g.addColorStop(1, '#e6ebf1');
     ctx.fillStyle = g;
     ctx.fillRect(0, 0, size, size);
     bCtx.fillStyle = '#808080';
     bCtx.fillRect(0, 0, size, size);
     rCtx.fillStyle = '#d8d8d8';
     rCtx.fillRect(0, 0, 512, 512);
-    normalStrength = 0.25;
+    normalStrength = 0.2;
   } else if (styleId === 'brushedSteel') {
-    // Horizontal brushed anodized steel lines + subtle satin metallic micro-relief
+    // Fine directional satin brushed metal with seamless edge wrapping & realistic sheen
     const g = ctx.createLinearGradient(0, 0, 0, size);
-    g.addColorStop(0, '#cfd7e2');
-    g.addColorStop(0.5, '#b8c3d0');
-    g.addColorStop(1, '#c4ceda');
+    g.addColorStop(0, '#d2d9e1');
+    g.addColorStop(0.32, '#c5cdd7');
+    g.addColorStop(0.68, '#cfd6de');
+    g.addColorStop(1, '#c2cad4');
     ctx.fillStyle = g;
     ctx.fillRect(0, 0, size, size);
 
     bCtx.fillStyle = '#808080';
     bCtx.fillRect(0, 0, size, size);
-    rCtx.fillStyle = '#5a5a5a'; // ~0.35 roughness baseline
+    rCtx.fillStyle = '#5c5c5c'; // controlled satin roughness baseline
     rCtx.fillRect(0, 0, 512, 512);
 
-    // Fine horizontal brushed grain streaks across entire width
-    for (let i = 0; i < 1600; i++) {
+    // Dense fine directional horizontal brushed grain streaks with seamless wrapping
+    for (let i = 0; i < 2600; i++) {
       const y = hash2D(i, 3) * size;
-      const x = hash2D(i, 7) * size * 0.7;
-      const len = (180 + hash2D(i, 11) * 650) * s;
-      const thick = (0.8 + hash2D(i, 13) * 1.4) * s;
+      const x = hash2D(i, 7) * size;
+      const len = (140 + hash2D(i, 11) * 520) * s;
+      const thick = (0.55 + hash2D(i, 13) * 0.95) * s;
       const light = i % 2 === 0;
-      ctx.fillStyle = light ? 'rgba(255,255,255,0.12)' : 'rgba(25,35,52,0.10)';
+      const alpha = 0.045 + hash2D(i, 19) * 0.045;
+      ctx.fillStyle = light ? `rgba(255,255,255,${alpha.toFixed(3)})` : `rgba(28,36,48,${(alpha * 0.9).toFixed(3)})`;
       ctx.fillRect(x, y, len, thick);
       if (x + len > size) {
         ctx.fillRect(0, y, x + len - size, thick);
       }
 
-      bCtx.fillStyle = light ? '#9a9a9a' : '#686868';
+      bCtx.fillStyle = light ? '#909090' : '#707070';
       bCtx.fillRect(x, y, len, thick);
+      if (x + len > size) {
+        bCtx.fillRect(0, y, x + len - size, thick);
+      }
 
-      rCtx.fillStyle = light ? '#505050' : '#666666';
-      rCtx.fillRect((x / size) * 512, (y / size) * 512, (len / size) * 512, Math.max(1, (thick / size) * 512));
+      rCtx.fillStyle = light ? '#525252' : '#656565';
+      const rx = (x / size) * 512;
+      const rw = (len / size) * 512;
+      const ry = (y / size) * 512;
+      const rh = Math.max(0.75, (thick / size) * 512);
+      rCtx.fillRect(rx, ry, rw, rh);
+      if (rx + rw > 512) {
+        rCtx.fillRect(0, ry, rx + rw - 512, rh);
+      }
     }
-    // Subtle crisp machined plate horizontal seam lines
-    ctx.fillStyle = 'rgba(20, 30, 46, 0.14)';
-    ctx.fillRect(0, size * 0.5 - 1.5 * s, size, 3 * s);
-    bCtx.fillStyle = '#383838';
-    bCtx.fillRect(0, size * 0.5 - 2 * s, size, 4 * s);
-    normalStrength = 1.65;
+    // Restrained machined plate horizontal seam line
+    ctx.fillStyle = 'rgba(22, 30, 42, 0.11)';
+    ctx.fillRect(0, size * 0.5 - 1 * s, size, 2 * s);
+    ctx.fillStyle = 'rgba(255, 255, 255, 0.08)';
+    ctx.fillRect(0, size * 0.5 + 1 * s, size, 1 * s);
+    bCtx.fillStyle = '#505050';
+    bCtx.fillRect(0, size * 0.5 - 1.5 * s, size, 3 * s);
+    normalStrength = 1.25;
   } else if (styleId === 'moneyStack') {
-    // Crisp stacked banknote paper-edge strata (faces show fine horizontal bill edges every few mm)
-    ctx.fillStyle = '#d3dac7';
+    // Realistic stacked cotton-paper banknote edges with restrained cream/sage strata & clean micro depth
+    ctx.fillStyle = '#d5d8ca';
     ctx.fillRect(0, 0, size, size);
-    bCtx.fillStyle = '#707070';
+    bCtx.fillStyle = '#787878';
     bCtx.fillRect(0, 0, size, size);
-    rCtx.fillStyle = '#b8b8b8';
+    rCtx.fillStyle = '#c8c8c8'; // believable matte paper roughness
     rCtx.fillRect(0, 0, 512, 512);
 
-    const sheetRows = 72;
+    const sheetRows = 96;
     const rowH = size / sheetRows;
     for (let r = 0; r < sheetRows; r++) {
       const y = r * rowH;
       const seed = hash2D(r + 1, 7);
-      const tone = Math.round((seed - 0.5) * 20);
-      const greenEdge = r % 6 === 0;
-      const rr = (greenEdge ? 196 : 226) + tone;
-      const gg = (greenEdge ? 212 : 228) + tone;
-      const bb = (greenEdge ? 182 : 206) + tone;
+      const tone = Math.round((seed - 0.5) * 10);
+      const sageEdge = r % 8 === 0;
+      const rr = (sageEdge ? 202 : 224) + tone;
+      const gg = (sageEdge ? 212 : 224) + tone;
+      const bb = (sageEdge ? 192 : 208) + tone;
       ctx.fillStyle = `rgb(${rr}, ${gg}, ${bb})`;
-      ctx.fillRect(0, y, size, rowH * 0.72);
+      ctx.fillRect(0, y, size, rowH * 0.74);
 
-      // Subtle paper gap line every bill
-      ctx.fillStyle = r % 12 === 0 ? 'rgba(28, 52, 34, 0.55)' : 'rgba(65, 82, 66, 0.34)';
-      ctx.fillRect(0, y + rowH * 0.72, size, Math.max(1, rowH * 0.28));
+      // Restrained bill shadow crevice (stronger every 16 sheets to read like stacked packs)
+      ctx.fillStyle = r % 16 === 0 ? 'rgba(38, 52, 42, 0.36)' : 'rgba(66, 74, 62, 0.20)';
+      ctx.fillRect(0, y + rowH * 0.74, size, Math.max(1, rowH * 0.26));
 
-      // Micro vertical ink notch variations along paper edges
-      for (let k = 0; k < 6; k++) {
+      // Subtle paper fiber / ink edge variations
+      for (let k = 0; k < 5; k++) {
         const nx = hash2D(r * 13 + k, 17) * size;
-        const nw = (24 + hash2D(r + k, 23) * 65) * s;
-        ctx.fillStyle = k % 2 === 0 ? 'rgba(42, 84, 52, 0.12)' : 'rgba(255, 252, 240, 0.18)';
-        ctx.fillRect(nx, y, nw, rowH * 0.7);
+        const nw = (22 + hash2D(r + k, 23) * 58) * s;
+        ctx.fillStyle = k % 2 === 0 ? 'rgba(46, 68, 50, 0.08)' : 'rgba(255, 253, 245, 0.14)';
+        ctx.fillRect(nx, y, nw, rowH * 0.72);
       }
 
-      bCtx.fillStyle = r % 12 === 0 ? '#323232' : '#d6d6d6';
-      bCtx.fillRect(0, y, size, rowH * 0.72);
-      bCtx.fillStyle = '#505050';
-      bCtx.fillRect(0, y + rowH * 0.72, size, Math.max(1, rowH * 0.28));
+      bCtx.fillStyle = r % 16 === 0 ? '#444444' : '#c4c4c4';
+      bCtx.fillRect(0, y, size, rowH * 0.74);
+      bCtx.fillStyle = '#5c5c5c';
+      bCtx.fillRect(0, y + rowH * 0.74, size, Math.max(1, rowH * 0.26));
     }
-    normalStrength = 2.6;
+    normalStrength = 2.05;
   } else if (styleId === 'grayTiles') {
-    // Clean matte-ceramic grey tiles with thin darker grout and subtle per-tile variation
-    ctx.fillStyle = '#47505b'; // Thin darker grout
+    // Consistent architectural porcelain-grey tiles with believable grout & subtle imperfections
+    ctx.fillStyle = '#4f565f'; // Natural recessed cement grout
     ctx.fillRect(0, 0, size, size);
-    bCtx.fillStyle = '#222222';
+    bCtx.fillStyle = '#2c2c2c';
     bCtx.fillRect(0, 0, size, size);
-    rCtx.fillStyle = '#d4d4d4';
+    rCtx.fillStyle = '#dcdcdc'; // Matte grout seams
     rCtx.fillRect(0, 0, 512, 512);
 
     const gridN = 4;
     const cell = size / gridN;
-    const grout = Math.max(2, Math.round(6 * s));
+    const grout = Math.max(2, Math.round(5 * s));
     for (let r = 0; r < gridN; r++) {
       for (let c = 0; c < gridN; c++) {
         const x = c * cell + grout * 0.5;
@@ -1208,43 +1237,62 @@ function createPillarStyleSurfaceSet(
         const tw = cell - grout;
         const th = cell - grout;
 
-        const delta = Math.round((hash2D(c + 5, r + 13) - 0.5) * 18);
-        const hi = Math.min(240, 166 + delta);
-        const lo = Math.max(96, 144 + delta);
+        // Tight realistic batch variation across architectural tiles (±7 luminance)
+        const delta = Math.round((hash2D(c + 5, r + 13) - 0.5) * 14);
+        const hi = Math.min(220, 168 + delta);
+        const lo = Math.max(115, 154 + delta);
         const tg = ctx.createLinearGradient(x, y, x + tw, y + th);
-        tg.addColorStop(0, `rgb(${hi}, ${hi + 3}, ${hi + 6})`);
-        tg.addColorStop(1, `rgb(${lo}, ${lo + 3}, ${lo + 7})`);
+        tg.addColorStop(0, `rgb(${hi}, ${hi + 2}, ${hi + 4})`);
+        tg.addColorStop(1, `rgb(${lo}, ${lo + 2}, ${lo + 5})`);
         ctx.fillStyle = tg;
         ctx.fillRect(x, y, tw, th);
 
-        // Subtle ceramic bevel catch
-        ctx.fillStyle = 'rgba(255,255,255,0.18)';
-        ctx.fillRect(x, y, tw, 2 * s);
-        ctx.fillRect(x, y, 2 * s, th);
+        // Subtle ceramic micro-imperfections inside each tile
+        for (let k = 0; k < 28; k++) {
+          const sx = x + hash2D(r * 31 + c * 17 + k, 7) * tw;
+          const sy = y + hash2D(r * 19 + c * 29 + k, 13) * th;
+          const sr = (1.5 + hash2D(k, c + r) * 3.5) * s;
+          ctx.fillStyle = k % 2 === 0 ? 'rgba(255,255,255,0.04)' : 'rgba(30,36,44,0.04)';
+          ctx.fillRect(sx, sy, sr, sr);
+        }
 
-        bCtx.fillStyle = '#d0d0d0';
+        // Restrained chamfer catch along top/left and hairline shadow on bottom/right
+        ctx.fillStyle = 'rgba(255,255,255,0.12)';
+        ctx.fillRect(x, y, tw, 1.5 * s);
+        ctx.fillRect(x, y, 1.5 * s, th);
+        ctx.fillStyle = 'rgba(20,26,34,0.10)';
+        ctx.fillRect(x, y + th - 1.5 * s, tw, 1.5 * s);
+        ctx.fillRect(x + tw - 1.5 * s, y, 1.5 * s, th);
+
+        bCtx.fillStyle = '#c8c8c8';
         bCtx.fillRect(x, y, tw, th);
-        bCtx.fillStyle = '#ebebeb';
-        bCtx.fillRect(x + 4 * s, y + 4 * s, tw - 8 * s, th - 8 * s);
+        bCtx.fillStyle = '#dfdfdf';
+        bCtx.fillRect(x + 3 * s, y + 3 * s, tw - 6 * s, th - 6 * s);
 
-        rCtx.fillStyle = '#aeaeae';
+        const roughTone = Math.round(168 + (hash2D(c + 23, r + 41) - 0.5) * 18);
+        rCtx.fillStyle = `rgb(${roughTone},${roughTone},${roughTone})`;
         rCtx.fillRect((x / size) * 512, (y / size) * 512, (tw / size) * 512, (th / size) * 512);
       }
     }
-    normalStrength = 2.2;
+    normalStrength = 1.75;
   } else if (styleId === 'solidColor') {
-    // Ultra-clean smooth pigment base (roughness/clearcoat controlled by Matte/Satin/Gloss)
+    // Clean, rich manufactured pigment surface with ultra-fine matte/satin micro-texture
     ctx.fillStyle = '#ffffff';
     ctx.fillRect(0, 0, size, size);
     bCtx.fillStyle = '#808080';
     bCtx.fillRect(0, 0, size, size);
-    rCtx.fillStyle = '#ffffff';
+    rCtx.fillStyle = '#f8f8f8';
     rCtx.fillRect(0, 0, 512, 512);
-    for (let i = 0; i < 450; i++) {
-      ctx.fillStyle = i % 2 === 0 ? 'rgba(255,255,255,0.025)' : 'rgba(0,0,0,0.02)';
-      ctx.fillRect(hash2D(i, 1) * size, hash2D(i, 2) * size, 6 * s, 6 * s);
+    for (let i = 0; i < 3200; i++) {
+      const px = hash2D(i * 1.17, 1) * size;
+      const py = hash2D(i * 1.43, 2) * size;
+      const sz = (1.0 + hash2D(i, 3) * 1.8) * s;
+      ctx.fillStyle = i % 2 === 0 ? 'rgba(255,255,255,0.012)' : 'rgba(0,0,0,0.012)';
+      ctx.fillRect(px, py, sz, sz);
+      bCtx.fillStyle = i % 2 === 0 ? '#868686' : '#7a7a7a';
+      bCtx.fillRect(px, py, sz, sz);
     }
-    normalStrength = 0.6;
+    normalStrength = 0.25;
   } else if (styleId === 'polishedMetal') {
     // Mirror-grade smooth metal with faint precision anisotropy
     ctx.fillStyle = '#f8fafc';
@@ -1783,9 +1831,9 @@ function configureWorldScalePillarMaterial(params: {
       ) + uMicroOffset;
       vec3 mSample = texture2D(uMicroTex, mUv).rgb;
       if (uMicroStrength > 0.001) {
-        // Fine speckle noise albedo variation (±6% luminance) + subtle micro bump shading (0.15)
-        float lumVar = (mSample.r * 0.65 + mSample.b * 0.35 - 0.5) * 0.12 * uMicroStrength;
-        float bumpGrad = (texture2D(uMicroTex, mUv + vec2(0.015, 0.0)).r - mSample.r) * 0.15 * uMicroStrength;
+        // Restrained fine micro-grain albedo variation (±2.5%) + gentle micro bump shading (0.06)
+        float lumVar = (mSample.r * 0.65 + mSample.b * 0.35 - 0.5) * 0.05 * uMicroStrength;
+        float bumpGrad = (texture2D(uMicroTex, mUv + vec2(0.015, 0.0)).r - mSample.r) * 0.06 * uMicroStrength;
         diffuseColor.rgb *= (1.0 + lumVar + bumpGrad);
       }
       if (uApplyAO > 0.5 && uMicroStrength > 0.001) {
@@ -1848,12 +1896,12 @@ function configureWorldScalePillarMaterial(params: {
       `#include <color_fragment>\n${colorInjection}`
     );
 
-    // Soft blotchy roughness variation (±0.12 around base value)
+    // Subtle roughness breakup (±0.055 around base value)
     shader.fragmentShader = shader.fragmentShader.replace(
       '#include <roughnessmap_fragment>',
       `#include <roughnessmap_fragment>
       if (uMicroStrength > 0.001) {
-        roughnessFactor = clamp(roughnessFactor + (mSample.g - 0.5) * 0.24 * uMicroStrength, 0.04, 0.98);
+        roughnessFactor = clamp(roughnessFactor + (mSample.g - 0.5) * 0.11 * uMicroStrength, 0.04, 0.98);
       }`
     );
 
@@ -1964,15 +2012,15 @@ export function createStyledPillarMaterials(params: {
   const effectiveTopColor = new THREE.Color(spec.baseHex);
   const effectiveBottomColor = new THREE.Color(spec.bottomHex);
 
-  // Per-pillar deterministic hue/brightness jitter (±3%) when micro detail is active
+  // Deterministic luminance-only micro-variation (±1.5%), zero hue drift
   if (microStrength > 0) {
     effectiveTopColor.offsetHSL(
-      microSeed.hueJitter * microStrength,
+      0,
       0,
       microSeed.brightnessJitter * microStrength
     );
     effectiveBottomColor.offsetHSL(
-      microSeed.hueJitter * microStrength,
+      0,
       0,
       microSeed.brightnessJitter * microStrength
     );

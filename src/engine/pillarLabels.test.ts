@@ -37,16 +37,21 @@ test('Top stack is the default label layout with full-width flush 4:5 portrait, 
   assert.ok(Math.abs(top.nameFontH - 0.115 * W) < 1e-6);
   assert.ok(Math.abs(top.numberScale - 0.26 * W) < 1e-6);
   assert.ok(Math.abs(top.unitFontH - 0.075 * W) < 1e-6);
-  assert.ok(top.poleFlagW <= 3.2 + 1e-6);
+  assert.ok(Math.abs(top.poleFlagW - 0.45 * W) < 1e-6);
+  assert.ok(Math.abs(top.poleFlagW / top.poleFlagH - 1.5) < 1e-6);
+  assert.ok(top.poleH >= Math.max(0.35 * W, top.poleFlagH + 0.08 * W) - 1e-6);
 
   const heroFlag = computePillarLabelLayout({
     pillarWidth: 13.0,
     pillarDepth: 13.0,
     pillarHeight: 58.5,
     isLogo: true,
-    uncappedRoofFlag: true,
   });
-  assert.ok(Math.abs(heroFlag.poleFlagW - 6.5) < 1e-6, 'uncappedRoofFlag should scale at 0.5*W');
+  assert.ok(Math.abs(heroFlag.poleFlagW - 0.45 * 13.0) < 1e-6, 'rooftop flag should scale uncapped at 0.45*W in every mode');
+  assert.ok(heroFlag.poleFlagW > 3.2, 'large pillar flag must not be capped at 3.2u');
+  assert.ok(
+    Math.abs(heroFlag.poleFlagW / heroFlag.shaftW - top.poleFlagW / top.shaftW) < 1e-6
+  );
   assert.ok(Math.abs(heroFlag.rankHeight - 6.5) < 1e-6, 'rankHeight should scale at 0.5*W');
 
   // Uniform scale-to-fit on a short pillar keeps entire stack above floor (y = 0)
@@ -153,6 +158,30 @@ test('Label layout options produce distinct Spread, Top stack, Lower third, and 
 
   // Spread spans noticeably deeper than compact topStack
   assert.ok(Math.abs(spread.panelBottomOffset) > Math.abs(topStack.panelBottomOffset) * 0.85);
+  // Every layout keeps human portraits at exact 4:5 (width / height = 0.8)
+  for (const l of [spread, topStack, lowerThird, billboard]) {
+    assert.ok(
+      Math.abs(l.flagW / l.flagH - 0.8) < 1e-5,
+      `${l.labelLayout} human portrait must keep 4:5 aspect ratio, got ${l.flagW / l.flagH}`
+    );
+  }
+  // Flags and logos are never forced into 4:5 portrait crop
+  const flagLayout = computePillarLabelLayout({
+    pillarWidth: 5.0,
+    pillarDepth: 5.0,
+    pillarHeight: 20.0,
+    isFlag: true,
+    flagAspectRatio: 1.5,
+  });
+  assert.ok(Math.abs(flagLayout.flagW / flagLayout.flagH - 1.5) < 1e-5);
+  const logoLayout = computePillarLabelLayout({
+    pillarWidth: 5.0,
+    pillarDepth: 5.0,
+    pillarHeight: 20.0,
+    isLogo: true,
+    flagAspectRatio: 1.8,
+  });
+  assert.ok(Math.abs(logoLayout.flagW / logoLayout.flagH - 1.8) < 1e-5);
   // Lower third places gold Value around y ≈ 0.33 * H (offset ≈ -0.67 * H)
   const valCenterFromTop = lowerThird.numberBaselineOffsetY + lowerThird.numberScale * 0.5;
   assert.ok(

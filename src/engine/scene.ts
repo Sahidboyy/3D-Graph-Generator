@@ -104,7 +104,6 @@ import {
 import { resolveEffectiveSky, SKY_MODE_MAP } from './skyModes';
 import {
   computeTopRankNumberPlacement,
-  MAX_TOP_RANK_NUMBER_HEIGHT,
   resolvePillarRankPalette,
   resolveRankStyleSettings,
   TOP_RANK_NUMBER_MAX_WIDTH_FRAC,
@@ -2931,11 +2930,11 @@ export function createVideoStudioEngine(
       let lastAppliedLiveScale = -1;
       const applyLabelVerticalLayout = (curH: number) => {
         const safeAvail = Math.max(0.05, curH - 0.08);
-        const fitS = clamp(safeAvail / labelStaticBottomAbs, 0.001, 1.0);
+        const fitS = clamp(safeAvail / labelStaticBottomAbs, 0.05, 1.0);
         if (Math.abs(fitS - lastAppliedLiveScale) > 0.005) {
           lastAppliedLiveScale = fitS;
           labelMountGroup.scale.set(fitS, fitS, 1);
-          labelMountGroup.visible = curH > 0.35;
+          labelMountGroup.visible = true;
         }
       };
 
@@ -3218,14 +3217,16 @@ export function createVideoStudioEngine(
       : poleSide * (shaftW * 0.5 - 0.12);
     const poleZ = isBoldTiles ? -shaftD * 0.36 : shaftD * 0.08;
     const poleScale = isBoldTiles ? 1.0 : clamp(headScale / maxHeaderScaleByWidth, 0.72, 1.0);
-    const clothW = boldPanel ? boldPanel.poleFlagW : shaftW * 0.6 * flagSizeScale;
-    const clothH = boldPanel ? boldPanel.poleFlagH : clothW * 0.56;
+    const poleRadiusScale = clamp(shaftW / 4.8, 0.7, 2.2);
+    const clothW = boldPanel ? boldPanel.poleFlagW : shaftW * 0.45 * flagSizeScale;
+    const clothH = boldPanel ? boldPanel.poleFlagH : clothW / DEFAULT_FLAG_ASPECT_RATIO;
     const actualPoleH = boldPanel
       ? boldPanel.poleH
-      : Math.max(shaftW * 0.46 * flagSizeScale, clothH + 0.56 * flagSizeScale);
+      : Math.max(shaftW * 0.35 * flagSizeScale, clothH + 0.08 * shaftW * flagSizeScale);
 
     const poleFlange = new THREE.Mesh(poleFlangeGeo, poleMat);
-    poleFlange.scale.setScalar(poleScale * (isBoldTiles ? 0.92 : 1.08));
+    const flangeBase = poleScale * poleRadiusScale * (isBoldTiles ? 0.92 : 1.08);
+    poleFlange.scale.set(flangeBase, poleScale * Math.min(1.6, poleRadiusScale), flangeBase);
     poleFlange.position.set(poleX, isBoldTiles ? 0.02 : 0.105, poleZ);
     displayHeadGroup.add(poleFlange);
 
@@ -3236,14 +3237,15 @@ export function createVideoStudioEngine(
     displayHeadGroup.add(poleGroup);
 
     const poleSocket = new THREE.Mesh(poleSocketGeo, bezelMat);
-    poleSocket.scale.set(1.22, 1.0, 1.22);
-    poleSocket.position.y = 0.06;
+    poleSocket.scale.set(1.22 * poleRadiusScale, Math.min(1.6, poleRadiusScale), 1.22 * poleRadiusScale);
+    poleSocket.position.y = 0.06 * Math.min(1.6, poleRadiusScale);
     const poleMesh = new THREE.Mesh(poleGeo, poleMat);
-    poleMesh.scale.set(1, actualPoleH, 1);
+    poleMesh.scale.set(poleRadiusScale, actualPoleH, poleRadiusScale);
     poleMesh.position.y = actualPoleH * 0.5;
     poleMesh.castShadow = true;
     const finialMesh = new THREE.Mesh(finialGeo, finialMat);
-    finialMesh.position.y = actualPoleH + 0.02;
+    finialMesh.scale.setScalar(poleRadiusScale);
+    finialMesh.position.y = actualPoleH + 0.02 * poleRadiusScale;
     poleGroup.add(poleSocket, poleMesh, finialMesh);
 
     const flagUrl = getFlagAssetUrl(entry.country);
@@ -3251,10 +3253,15 @@ export function createVideoStudioEngine(
     let flagGeo: THREE.BufferGeometry;
     let flagMesh: THREE.Mesh;
     let flagMat: THREE.MeshStandardMaterial | THREE.MeshPhysicalMaterial;
-    const maxRoofFlagH = Math.max(clothH, clothW / 1.2, actualPoleH * 0.78);
+    const maxRoofFlagH = Math.max(clothH, actualPoleH * 0.82);
 
     const applyRoofFlagLayout = (meta: { aspectRatio: number; hasTransparentCutout: boolean }) => {
-      const fitted = computeFlagPanelDimensions(clothW, maxRoofFlagH, meta.aspectRatio, true);
+      const fitted = computeFlagPanelDimensions(
+        clothW,
+        maxRoofFlagH,
+        meta.aspectRatio,
+        !meta.hasTransparentCutout
+      );
       if (clothSim) {
         resizeFlagClothSim(clothSim, fitted.width, fitted.height);
       } else if (flagMesh) {
@@ -3268,7 +3275,11 @@ export function createVideoStudioEngine(
         );
       }
       if (flagMesh) {
-        flagMesh.position.set(0.02, actualPoleH - fitted.height * 0.52, 0);
+        flagMesh.position.set(
+          0,
+          Math.max(fitted.height * 0.52, actualPoleH - fitted.height * 0.52),
+          0
+        );
       }
       if (flagMat) {
         const wantAlpha = meta.hasTransparentCutout ? 0.45 : 0;
@@ -3296,7 +3307,7 @@ export function createVideoStudioEngine(
       clothW,
       maxRoofFlagH,
       flagPoolEntry.aspectRatio,
-      true
+      !flagPoolEntry.hasTransparentCutout
     );
 
     clothSim =
@@ -3357,7 +3368,11 @@ export function createVideoStudioEngine(
         });
     const baseFlagEmissive = flagMat.emissiveIntensity;
     flagMesh = new THREE.Mesh(flagGeo, flagMat);
-    flagMesh.position.set(0.02, actualPoleH - initialRoofFitted.height * 0.52, 0);
+    flagMesh.position.set(
+      0,
+      Math.max(initialRoofFitted.height * 0.52, actualPoleH - initialRoofFitted.height * 0.52),
+      0
+    );
     // Point flag inward over its own pillar roof on Bold Tiles so adjacent flags never overlap
     if (isBoldTiles) {
       flagMesh.scale.x = poleSide > 0 ? -1 : 1;
@@ -3414,7 +3429,7 @@ export function createVideoStudioEngine(
     disposables.push(rankFaceMat, rankSideMat);
 
     const rankText = `#${rankNum}`;
-    const rankTargetH = Math.min(rankStyleCfg.sizeFrac * shaftW, MAX_TOP_RANK_NUMBER_HEIGHT);
+    const rankTargetH = rankStyleCfg.sizeFrac * shaftW;
     const rankMaxW = TOP_RANK_NUMBER_MAX_WIDTH_FRAC * shaftW;
     const trendLayout = computeRankTrendLayout(rankText, rankTargetH, rankMaxW, entry.rankTrend, 0.055);
     const actualRankScale = trendLayout.actualRankScale;
@@ -4593,6 +4608,7 @@ export function createVideoStudioEngine(
           ),
           settings: entranceSettings,
           layoutMaxSpan: layoutBounds.maxSpan,
+          labelStackHeight: rec.labelStackHeight,
         });
         const boost = rec.placement.scaleBoost ?? 1;
         const boxRec = cameraOnlyBoxes[i];
@@ -4755,10 +4771,11 @@ export function createVideoStudioEngine(
         continue;
       }
 
+      const isUniformScalePop = ev.effectiveMode === 'scalePop';
       rec.root.visible = true;
       rec.root.position.set(rec.placement.x + ev.offsetX, 0, rec.placement.z + ev.offsetZ);
       rec.bodyGroup.position.set(0, ev.offsetY, 0);
-      rec.bodyGroup.scale.set(ev.scaleXZ, 1, ev.scaleXZ);
+      rec.bodyGroup.scale.set(ev.scaleXZ, isUniformScalePop ? ev.scaleXZ : 1, ev.scaleXZ);
       rec.pShadow.scale.set(
         rec.pShadowBaseScaleX * ev.shadowScale,
         rec.pShadowBaseScaleZ * ev.shadowScale,
@@ -4833,9 +4850,6 @@ export function createVideoStudioEngine(
       );
       const inFrustum = _frustum.intersectsBox(_bbox);
       const distCam = camera.position.distanceTo(rec.root.position);
-      const lodFull =
-        inFrustum &&
-        (distCam < Math.max(105, maxShadowDist * 0.45) || isOverview || i === activeHeroIdx);
       const visibleAboveFloor = curH + ev.offsetY > 0.05;
       const shadowNeeded =
         visibleAboveFloor &&
@@ -4869,13 +4883,16 @@ export function createVideoStudioEngine(
             })()
           : 0;
 
+      const entranceComplete = ev.rawProgress >= 1 || ev.effectiveMode === 'preRendered';
       const hlW = Math.max(
-        i === activeHighlightIdx ? activeHighlightWeight : 0,
+        entranceComplete && i === activeHighlightIdx ? activeHighlightWeight : 0,
         revealGlow * 0.95
       );
       const hlScale = 1 + 0.048 * hlW;
-      // Animate real geometry height with bottom fixed at y = 0 and world-space UVs locked (never non-uniform scale.y)
-      rec.shaftData.updateHeight(curH);
+      // For scalePop, keep shaft geometry at targetHeight so bodyGroup uniform XYZ scaling stays distortion-free.
+      // For growing modes, animate real geometry height with bottom fixed at y = 0 and world-space UVs locked.
+      const shaftGeomH = isUniformScalePop ? rec.targetHeight : curH;
+      rec.shaftData.updateHeight(shaftGeomH);
       rec.bodyMesh.scale.set(hlScale, 1, hlScale);
       rec.bodyMesh.position.y = 0;
 
@@ -4883,7 +4900,7 @@ export function createVideoStudioEngine(
         rec.highlightEdgeMesh.visible = true;
         rec.highlightEdgeMesh.scale.set(
           hlScale * 1.008,
-          curH / Math.max(0.05, rec.targetHeight),
+          shaftGeomH / Math.max(0.05, rec.targetHeight),
           hlScale * 1.008
         );
         rec.highlightEdgeMesh.position.y = 0;
@@ -4908,16 +4925,16 @@ export function createVideoStudioEngine(
         (heightPlan.showRatioLabels ? 0.62 : 0) +
         (heightPlan.showCubeCountBadge ? 0.72 : 0);
       if (rec.styleMatSet) {
-        rec.styleMatSet.updateRepeat(rec.dims.width, rec.dims.depth, curH, rec.chamferSize);
-        rec.syncStyleHeight?.(curH);
+        rec.styleMatSet.updateRepeat(rec.dims.width, rec.dims.depth, shaftGeomH, rec.chamferSize);
+        rec.syncStyleHeight?.(shaftGeomH);
         if (isBoldTiles) {
-          rec.topAssembly.position.y = curH;
+          rec.topAssembly.position.y = shaftGeomH;
           rec.displayHeadGroup.position.y = 0;
         } else {
-          rec.topAssembly.position.y = curH - (isCashTheme ? 0.04 : 0.12);
+          rec.topAssembly.position.y = shaftGeomH - (isCashTheme ? 0.04 : 0.12);
           const headLift = Math.max(
             0,
-            rec.headerH * rec.headScale + (isCashTheme ? 0.18 : 0.56) + ratioPad - curH
+            rec.headerH * rec.headScale + (isCashTheme ? 0.18 : 0.56) + ratioPad - shaftGeomH
           );
           rec.displayHeadGroup.position.y = headLift;
           rec.stanchionGroup.visible = headLift > 1.45;
@@ -4926,7 +4943,7 @@ export function createVideoStudioEngine(
           }
         }
       } else if (isBoldTiles) {
-        // World-space UVs keep uv.y in world units [0..curH], so repeat.y stays 1 / TILE_WORLD_SPAN
+        // World-space UVs keep uv.y in world units [0..shaftGeomH], so repeat.y stays 1 / TILE_WORLD_SPAN
         const frontW = Math.max(0.5, rec.dims.width - 0.13);
         const sideD = Math.max(0.5, rec.dims.depth - 0.13);
         const repFrontX = frontW / TILE_WORLD_SPAN;
@@ -4940,7 +4957,7 @@ export function createVideoStudioEngine(
           rec.clonedSideNormal.repeat.set(repSideX, repY);
           rec.clonedSideRough.repeat.set(repSideX, repY);
         }
-        rec.topAssembly.position.y = curH;
+        rec.topAssembly.position.y = shaftGeomH;
         rec.displayHeadGroup.position.y = 0;
       } else {
         const repX = rec.dims.widthScale;
@@ -4962,17 +4979,21 @@ export function createVideoStudioEngine(
           rec.clonedSideRough.repeat.set(repZ, repY);
           rec.clonedSideEmissive?.repeat.set(repZ, repY);
         }
-        rec.topAssembly.position.y = curH - (isCashTheme ? 0.04 : 0.12);
+        rec.topAssembly.position.y = shaftGeomH - (isCashTheme ? 0.04 : 0.12);
 
         const headLift = Math.max(
           0,
-          rec.headerH * rec.headScale + (isCashTheme ? 0.18 : 0.56) - curH
+          rec.headerH * rec.headScale + (isCashTheme ? 0.18 : 0.56) - shaftGeomH
         );
         rec.displayHeadGroup.position.y = headLift;
         rec.stanchionGroup.visible = headLift > 1.45;
         if (rec.stanchionGroup.visible) {
           rec.stanchionGroup.scale.y = headLift - 1.15;
         }
+      }
+
+      if (isBoldTiles && rec.boldPanelData) {
+        rec.boldPanelData.applyLabelVerticalLayout(shaftGeomH);
       }
 
       rec.displayHeadGroup.scale.set(1, 1, 1);
@@ -4982,8 +5003,8 @@ export function createVideoStudioEngine(
         rec.stepLineGroup.visible = curH >= (rec.prevTargetHeight ?? 0) - 0.04;
       }
 
-      // Real cloth physics step (only for nearby visible flags — distant/offscreen flags skip vertex math)
-      if (rec.clothSim && lodFull) {
+      // Real cloth physics step for every visible flag at any LOD distance (deterministic for preview, seek & MP4 export)
+      if (rec.clothSim && visibleAboveFloor && (inFrustum || isOverview || i === activeHeroIdx)) {
         updateClothSimAtTime(rec.clothSim, t);
       }
       const distBoost = 1 + clamp((distCam - 22) / 95, 0, 0.36);

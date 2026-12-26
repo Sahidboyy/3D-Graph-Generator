@@ -590,15 +590,17 @@ export function evaluatePillarEntranceAtTime(
     };
   }
 
-  // 6. Scale Pop — strictly monotonic expansion (never above final height), locked count-up
-  const startHeight =
+  // 6. Scale Pop — strictly uniform monotonic expansion (X/Y/Z share one scale, zero overshoot), locked count-up
+  const startScale =
     settings.startHeightPct !== undefined
-      ? Math.min(safeTarget, Math.max(0.04, safeTarget * (settings.startHeightPct / 100)))
-      : Math.min(safeTarget, Math.max(0.25, safeTarget * 0.2));
-  const curHeight = complete
-    ? safeTarget
-    : Math.min(safeTarget, startHeight + (safeTarget - startHeight) * eased);
-  const scaleXZ = complete ? 1 : clamp(0.22 + 0.78 * eased, 0.22, 1);
+      ? clamp(settings.startHeightPct / 100, 0.15, 1)
+      : 0.22;
+  const uniformScale = complete
+    ? 1
+    : clamp(startScale + (1 - startScale) * eased, startScale, 1);
+  const startHeight = Math.min(safeTarget, safeTarget * startScale);
+  const curHeight = complete ? safeTarget : Math.min(safeTarget, safeTarget * uniformScale);
+  const scaleXZ = uniformScale;
 
   return {
     visible: true,

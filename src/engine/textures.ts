@@ -719,13 +719,13 @@ export function createThemePillarTextures(
         ctx.fillStyle = grad;
         ctx.fillRect(x, y, tw, th);
 
-        // Crisp 2px inner chamfer highlight & subtle bottom-right bevel shadow
-        ctx.fillStyle = 'rgba(255,255,255,0.45)';
-        ctx.fillRect(x, y, tw, 3);
-        ctx.fillRect(x, y, 3, th);
-        ctx.fillStyle = 'rgba(0,0,0,0.08)';
-        ctx.fillRect(x, y + th - 3, tw, 3);
-        ctx.fillRect(x + tw - 3, y, 3, th);
+        // Subtle ceramic inner chamfer highlight & bottom-right bevel shadow
+        ctx.fillStyle = 'rgba(255,255,255,0.22)';
+        ctx.fillRect(x, y, tw, 2);
+        ctx.fillRect(x, y, 2, th);
+        ctx.fillStyle = 'rgba(0,0,0,0.09)';
+        ctx.fillRect(x, y + th - 2, tw, 2);
+        ctx.fillRect(x + tw - 2, y, 2, th);
 
         // Smooth normal-map heightfield: sunken dark groove -> bevel shoulder -> crisp flat tile face
         bCtx.fillStyle = '#c8c8c8';
@@ -2991,6 +2991,41 @@ export interface FlagPanelRenderResult {
   hasTransparentCutout: boolean;
 }
 
+export const PORTRAIT_PANEL_WIDTH = 640;
+export const PORTRAIT_PANEL_HEIGHT = 800; // Exact 4:5 ratio
+
+/**
+ * Draws a clean, thin, sharp-cornered rectangular frame flush inside a 4:5 portrait panel
+ * so thickness stays strictly proportional to pillar width W with zero z-fighting.
+ */
+function drawPortraitPanelFrame(ctx: CanvasRenderingContext2D, w: number, h: number) {
+  const outerPx = Math.max(4, Math.round(w * 0.015)); // ~10px on 640px wide panel
+  ctx.save();
+  ctx.strokeStyle = 'rgba(15, 20, 28, 0.92)';
+  ctx.lineWidth = outerPx * 2;
+  ctx.strokeRect(0, 0, w, h);
+
+  // Crisp subtle inner hairline edge for architectural finish
+  const inset = outerPx + 1;
+  ctx.strokeStyle = 'rgba(255, 255, 255, 0.24)';
+  ctx.lineWidth = Math.max(1, Math.round(w * 0.003));
+  ctx.strokeRect(inset, inset, w - inset * 2, h - inset * 2);
+  ctx.restore();
+}
+
+/**
+ * Draws a restrained hairline edge around non-transparent rectangular logo cards
+ * so they visually belong with portrait frames without cropping or distorting artwork.
+ */
+function drawLogoPanelHairline(ctx: CanvasRenderingContext2D, w: number, h: number, lightBg: boolean) {
+  const bw = Math.max(2, Math.round(w * 0.005));
+  ctx.save();
+  ctx.strokeStyle = lightBg ? 'rgba(15, 23, 42, 0.28)' : 'rgba(255, 255, 255, 0.2)';
+  ctx.lineWidth = bw * 2;
+  ctx.strokeRect(0, 0, w, h);
+  ctx.restore();
+}
+
 export function updateBoldTilesFlagPanelCanvas(
   canvas: HTMLCanvasElement,
   entry: RankingItem,
@@ -2998,7 +3033,6 @@ export function updateBoldTilesFlagPanelCanvas(
   imageCache: Map<string, HTMLImageElement>,
   videoFrame?: HTMLVideoElement | null
 ): FlagPanelRenderResult {
-  const ctx = canvas.getContext('2d')!;
   const isFlagPanel = isFlagImageUrl(entry.imageUrl);
   const isClubLogoPanel = Boolean(
     entry.imageUrl?.includes('/assets/clubs/') || entry.imageUrl?.includes('/assets/tech/')
@@ -3012,11 +3046,16 @@ export function updateBoldTilesFlagPanelCanvas(
       (cfg.unitPrefix ?? '').trim().length === 0);
 
   if (videoFrame && videoFrame.readyState >= 2 && videoFrame.videoWidth > 0 && videoFrame.videoHeight > 0) {
+    if (isPortraitPanel) {
+      if (canvas.width !== PORTRAIT_PANEL_WIDTH) canvas.width = PORTRAIT_PANEL_WIDTH;
+      if (canvas.height !== PORTRAIT_PANEL_HEIGHT) canvas.height = PORTRAIT_PANEL_HEIGHT;
+    }
+    const vctx = canvas.getContext('2d')!;
     const W = canvas.width;
     const H = canvas.height;
-    ctx.clearRect(0, 0, W, H);
-    ctx.fillStyle = isPortraitPanel ? '#eef4fb' : isClubLogoPanel ? '#f8fafc' : '#0f172a';
-    ctx.fillRect(0, 0, W, H);
+    vctx.clearRect(0, 0, W, H);
+    vctx.fillStyle = isPortraitPanel ? '#141922' : isClubLogoPanel ? '#f8fafc' : '#0f172a';
+    vctx.fillRect(0, 0, W, H);
     const r = computeVideoCoverContainRect(
       videoFrame.videoWidth,
       videoFrame.videoHeight,
@@ -3024,9 +3063,15 @@ export function updateBoldTilesFlagPanelCanvas(
       0,
       W,
       H,
-      entry.videoFit ?? 'cover'
+      entry.videoFit ?? 'cover',
+      isPortraitPanel ? 0.08 : 0.5
     );
-    ctx.drawImage(videoFrame, r.sx, r.sy, r.sw, r.sh, r.dx, r.dy, r.dw, r.dh);
+    vctx.drawImage(videoFrame, r.sx, r.sy, r.sw, r.sh, r.dx, r.dy, r.dw, r.dh);
+    if (isPortraitPanel) {
+      drawPortraitPanelFrame(vctx, W, H);
+    } else if (isLogoBadgePanel) {
+      drawLogoPanelHairline(vctx, W, H, isClubLogoPanel);
+    }
     return { aspectRatio: W / Math.max(1, H), hasTransparentCutout: false };
   }
 
@@ -3075,18 +3120,24 @@ export function updateBoldTilesFlagPanelCanvas(
     };
   }
 
+  // Enforce exact 4:5 (640x800) canvas dimensions for all human portrait panels
+  if (isPortraitPanel) {
+    if (canvas.width !== PORTRAIT_PANEL_WIDTH) canvas.width = PORTRAIT_PANEL_WIDTH;
+    if (canvas.height !== PORTRAIT_PANEL_HEIGHT) canvas.height = PORTRAIT_PANEL_HEIGHT;
+  }
+
+  const ctx = canvas.getContext('2d')!;
   const W = canvas.width;
   const H = canvas.height;
   ctx.clearRect(0, 0, W, H);
 
-  // Full-width flush picture: zero side margin, zero rounded corners, zero extra border
   const innerX = 0;
   const innerY = 0;
   const innerW = W;
   const innerH = H;
 
   ctx.save();
-  ctx.fillStyle = isPortraitPanel ? '#eef4fb' : isClubLogoPanel ? '#f8fafc' : '#0f172a';
+  ctx.fillStyle = isPortraitPanel ? '#1b222e' : isClubLogoPanel ? '#f8fafc' : '#0f172a';
   ctx.fillRect(innerX, innerY, innerW, innerH);
 
   if (img && img.complete && img.naturalWidth > 0) {
@@ -3101,7 +3152,7 @@ export function updateBoldTilesFlagPanelCanvas(
     const isLogoBadge = isLogoBadgePanel;
     if (isLogoBadge) {
       // Resize logo canvas to match the logo's natural aspect (clamped landscape/square 0.8..2.5)
-      // flush edge-to-edge with zero border or rounded corners.
+      // flush edge-to-edge without stretching or forcing 4:5 portrait crop.
       const clampedRatio = Math.max(0.8, Math.min(2.5, imgRatio));
       const targetW = 768;
       const targetH = Math.max(307, Math.round(targetW / clampedRatio));
@@ -3124,11 +3175,12 @@ export function updateBoldTilesFlagPanelCanvas(
       const dx = (targetW - dw) * 0.5;
       const dy = (targetH - dh) * 0.5;
       lctx.drawImage(src, dx, dy, dw, dh);
+      drawLogoPanelHairline(lctx, targetW, targetH, isClubLogo);
       ctx.restore();
       return { aspectRatio: targetW / Math.max(1, targetH), hasTransparentCutout: false };
     }
 
-    // For portraits/people, use a clean top-biased cover crop so the face fills the rounded 4:5 frame with zero sidebars
+    // For human portraits, use a clean top-biased cover crop so head/face stay centered inside 4:5 frame
     let sx = 0;
     let sy = 0;
     let sw = srcW;
@@ -3138,11 +3190,12 @@ export function updateBoldTilesFlagPanelCanvas(
       sx = (srcW - sw) * 0.5;
     } else {
       sh = srcW / boxRatio;
-      sy = Math.max(0, (srcH - sh) * 0.1);
+      sy = Math.max(0, (srcH - sh) * 0.08);
     }
     ctx.drawImage(src, sx, sy, sw, sh, innerX, innerY, innerW, innerH);
+    drawPortraitPanelFrame(ctx, innerW, innerH);
     ctx.restore();
-    return { aspectRatio: W / Math.max(1, H), hasTransparentCutout: false };
+    return { aspectRatio: PORTRAIT_PANEL_WIDTH / PORTRAIT_PANEL_HEIGHT, hasTransparentCutout: false };
   }
 
   if (isLogoBadgePanel) {
@@ -3164,6 +3217,7 @@ export function updateBoldTilesFlagPanelCanvas(
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
     ctx.fillText(initials || 'FC', innerX + innerW * 0.5, innerY + innerH * 0.54);
+    drawLogoPanelHairline(ctx, innerW, innerH, true);
     ctx.restore();
     return { aspectRatio: W / Math.max(1, H), hasTransparentCutout: false };
   }
@@ -3179,8 +3233,9 @@ export function updateBoldTilesFlagPanelCanvas(
     imageCache,
     undefined
   );
+  drawPortraitPanelFrame(ctx, innerW, innerH);
   ctx.restore();
-  return { aspectRatio: W / Math.max(1, H), hasTransparentCutout: false };
+  return { aspectRatio: PORTRAIT_PANEL_WIDTH / PORTRAIT_PANEL_HEIGHT, hasTransparentCutout: false };
 }
 
 export function updateBoldTilesTextStripCanvas(

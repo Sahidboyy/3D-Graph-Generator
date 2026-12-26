@@ -19,7 +19,6 @@ export interface ResolvedRankStyleSettings {
 
 export const DEFAULT_RANK_NUMBER_STYLE: RankNumberStyleId = 'top3d';
 export const DEFAULT_RANK_NUMBER_SIZE_FRAC = 0.22;
-export const MAX_TOP_RANK_NUMBER_HEIGHT = 1.4;
 export const TOP_RANK_NUMBER_DEPTH_FRAC = 0.05;
 export const TOP_RANK_NUMBER_LEFT_INSET_FRAC = 0.08;
 export const TOP_RANK_NUMBER_FRONT_INSET_FRAC = 0.10;
@@ -124,7 +123,7 @@ export function computeTopRankNumberPlacement(params: {
   const W = Math.max(0.5, params.pillarWidth);
   const D = Math.max(0.4, params.pillarDepth);
   const sizeFrac = clamp(params.sizeFrac, 0.15, 0.5);
-  const targetHeight = Math.min(sizeFrac * W, MAX_TOP_RANK_NUMBER_HEIGHT);
+  const targetHeight = sizeFrac * W;
   const maxWidth = TOP_RANK_NUMBER_MAX_WIDTH_FRAC * W;
   const rawW = Math.max(0.01, params.rawTextWidth);
   const actualScale = Math.min(targetHeight, maxWidth / rawW);

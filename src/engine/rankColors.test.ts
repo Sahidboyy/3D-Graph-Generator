@@ -5,7 +5,6 @@ import {
   DEFAULT_RANK_NUMBER_SIZE_FRAC,
   DEFAULT_RANK_NUMBER_STYLE,
   DEFAULT_RANK_STYLE,
-  MAX_TOP_RANK_NUMBER_HEIGHT,
   resolvePillarRankPalette,
   resolveRankStyleSettings,
 } from './rankColors';
@@ -141,7 +140,7 @@ test('Top-mounted 3D rank numbers resolve defaults, clamp controls, sit exact on
   const clampedLow = resolveRankStyleSettings({ rankNumberSizeFrac: 0.02 });
   assert.equal(clampedLow.sizeFrac, 0.15);
 
-  // Placement math: max height 1.4, max width 0.38 W, depth 0.05 W, exact bottom contact
+  // Placement math: uncapped proportional height (sizeFrac * W), max width 0.38 W, depth 0.05 W, exact bottom contact
   const rawW = measureText3DWidth('#50', 0.055);
   const p = computeTopRankNumberPlacement({
     pillarWidth: 10,
@@ -154,8 +153,8 @@ test('Top-mounted 3D rank numbers resolve defaults, clamp controls, sit exact on
     poleX: 4.76,
     poleZ: -3.6,
   });
-  assert.equal(p.targetHeight, MAX_TOP_RANK_NUMBER_HEIGHT);
-  assert.ok(p.actualScale <= MAX_TOP_RANK_NUMBER_HEIGHT + 1e-6);
+  assert.ok(Math.abs(p.targetHeight - 0.22 * 10) < 1e-6);
+  assert.ok(p.actualScale > 1.4, 'large pillar rank number must not be capped at 1.4u');
   assert.ok(p.renderedWidth <= 0.38 * 10 + 1e-6);
   assert.ok(Math.abs(p.extrusionDepth - 0.5) < 1e-6);
   assert.ok(Math.abs(p.posY - 0.0532 * p.actualScale) < 1e-6);
@@ -187,11 +186,11 @@ test('Top-mounted 3D rank numbers resolve defaults, clamp controls, sit exact on
     assert.equal(valRes.data.rankNumberSizeFrac, 0.5);
   }
 
-  // Print actual rank number height for first 3 pillars in play order (#50, #49, #48 on techGiants2026)
+  // Verify proportional rank number scaling on smallest, middle, and largest pillars
   const tech = PRESETS.techGiants2026;
   const plan = computeAllPillarHeightPlan(tech);
-  console.log('\n[Top 3D rank number height — first 3 pillars in play order]');
-  for (let i = 0; i < 3; i++) {
+  const sampleIndices = [0, Math.floor(tech.items.length / 2), tech.items.length - 1];
+  const samples = sampleIndices.map((i) => {
     const rankNum = tech.items.length - i;
     const rankText = `#${rankNum}`;
     const d = plan.dims[i];
@@ -206,8 +205,19 @@ test('Top-mounted 3D rank numbers resolve defaults, clamp controls, sit exact on
       poleX: d.width * 0.5 - 0.24,
       poleZ: -d.depth * 0.36,
     });
+    return { rankText, name: tech.items[i].name, width: d.width, tp };
+  });
+  assert.ok(samples[0].tp.targetHeight < samples[1].tp.targetHeight);
+  assert.ok(samples[1].tp.targetHeight < samples[2].tp.targetHeight);
+  assert.ok(
+    Math.abs(samples[2].tp.targetHeight / samples[2].width - samples[0].tp.targetHeight / samples[0].width) < 1e-6,
+    'Rank targetHeight / W ratio must stay identical across smallest and largest pillars'
+  );
+  assert.ok(samples[2].tp.actualScale > samples[0].tp.actualScale);
+  console.log('\n[Top 3D rank number height — smallest, middle, largest pillars]');
+  for (const s of samples) {
     console.log(
-      `  ${rankText} ${tech.items[i].name}: W=${d.width.toFixed(2)} targetH=${tp.targetHeight.toFixed(2)} actualH=${tp.actualScale.toFixed(2)} depth=${tp.extrusionDepth.toFixed(2)}`
+      `  ${s.rankText} ${s.name}: W=${s.width.toFixed(2)} targetH=${s.tp.targetHeight.toFixed(2)} actualH=${s.tp.actualScale.toFixed(2)} depth=${s.tp.extrusionDepth.toFixed(2)}`
     );
   }
 });

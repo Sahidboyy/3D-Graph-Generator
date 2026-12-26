@@ -638,9 +638,9 @@ export function getCalloutCardLayout(
   const rScale = clamp(rankSizeScale, 0.6, 1.6);
   const poleScale = clamp(headScale / Math.max(0.01, maxHeaderScaleByWidth), 0.72, 1.0);
   const shaftW = 4.8 * widthScale;
-  const poleFlagW = Math.min(3.2, shaftW * 0.5 * fScale);
+  const poleFlagW = shaftW * 0.45 * fScale;
   const poleFlagH = poleFlagW / (3 / 2);
-  const basePoleTop = Math.max(shaftW * 0.46 * fScale, poleFlagH + 0.56 * fScale);
+  const basePoleTop = Math.max(shaftW * 0.35 * fScale, poleFlagH + 0.08 * shaftW * fScale);
   const flagClearTopY = Math.max(basePoleTop * poleScale, 2.3 * fScale);
   const rankHeight = clamp(shaftW * 0.28 * rScale, 0.85, 2.35) * clamp(poleScale, 0.78, 1.0);
   const rankBottomY = flagClearTopY + 0.34;

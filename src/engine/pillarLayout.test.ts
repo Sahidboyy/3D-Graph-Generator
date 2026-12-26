@@ -242,3 +242,69 @@ test('layout footprint bounds and camera spline handle Single Row, Two Rows, and
     }
   }
 });
+
+test('10, 20, 30, and 50 pillars in Two Rows & Three Rows stay start-aligned, staggered, depth-spaced, and overlap-free', () => {
+  const datasets = [
+    { name: '10', cfg: { ...PRESETS.populousCountries, items: PRESETS.populousCountries.items.slice(0, 10) } },
+    { name: '20', cfg: PRESETS.populousCountries },
+    { name: '30', cfg: PRESETS.highestPaidFootballers2026 },
+    { name: '50-tech', cfg: PRESETS.techGiants2026 },
+  ];
+
+  for (const ds of datasets) {
+    const singlePlan = computeAllPillarHeightPlan({ ...ds.cfg, cameraLayout: 'singleRow' });
+
+    for (const cameraLayout of ['twoRows', 'threeRows'] as const) {
+      const cfgPlan = computeAllPillarHeightPlan({ ...ds.cfg, cameraLayout });
+      // Never normalize pillar sizes independently per row
+      assert.deepEqual(cfgPlan.dims, singlePlan.dims, `${ds.name} ${cameraLayout} altered dims vs singleRow`);
+
+      for (const rowSplitMode of ['split', 'alternate'] as const) {
+        const cfg = {
+          ...ds.cfg,
+          cameraLayout,
+          rowSplitMode,
+          rowGapFactor: DEFAULT_ROW_GAP_FACTOR,
+          rowStagger: 0.5,
+          rowsFollowRankDirection: true,
+          backRowScaleBoost: 1.0,
+        };
+        const placements = computeAllPillarPlacements(
+          cfgPlan.dims,
+          cameraLayout,
+          buildPlacementOptionsFromConfig(cfg)
+        );
+
+        const numRows = cameraLayout === 'twoRows' ? 2 : 3;
+        const rows = Array.from({ length: numRows }, (_, r) => placements.filter((p) => p.row === r));
+        assert.ok(rows.every((r) => r.length > 0), `${ds.name} ${cameraLayout}/${rowSplitMode} missing row`);
+
+        // Compute Row 0 first pitch
+        const r0 = rows[0];
+        const firstPitch0 = r0.length > 1 ? Math.abs(r0[1].x - r0[0].x) : cfgPlan.dims[0].width * 1.35;
+
+        // Every back row starts aligned relative to Row 0's start edge with progressive stagger
+        // (never jumping +75u off to the opposite side on Real Comparison datasets)
+        for (let r = 1; r < numRows; r++) {
+          const expectedStagger =
+            numRows === 3 ? (r * 0.5 * 2) / 3 : 0.5;
+          const expectedStartX = r0[0].x - expectedStagger * firstPitch0;
+          assert.ok(
+            Math.abs(rows[r][0].x - expectedStartX) < 1e-6,
+            `${ds.name} ${cameraLayout}/${rowSplitMode} R${r} startX=${rows[r][0].x.toFixed(2)} !== expected ${expectedStartX.toFixed(2)}`
+          );
+          assert.ok(rows[r][0].z < rows[r - 1][0].z, `R${r} must sit behind R${r - 1}`);
+          assert.ok(rows[r].every((p) => p.dir === -1), `R${r} must preserve R->L rank direction`);
+        }
+
+        const report = computeMinimumPillarClearGap(cfgPlan.dims, placements);
+        assert.equal(
+          report.allClear,
+          true,
+          `${ds.name} ${cameraLayout}/${rowSplitMode} overlap: minClearGap=${report.minClearGap}`
+        );
+        assert.ok(report.minInterRowZGap >= MIN_PILLAR_CLEAR_GAP);
+      }
+    }
+  }
+});

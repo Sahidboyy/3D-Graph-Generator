@@ -20,8 +20,10 @@ export interface ClothSim {
   geometry: THREE.BufferGeometry;
 }
 
+const REFERENCE_CLOTH_WIDTH = 1.85;
+
 export function createFlagClothSim(
-  width = 1.85,
+  width = REFERENCE_CLOTH_WIDTH,
   height = 1.15,
   cols = 20,
   rows = 12,
@@ -32,6 +34,7 @@ export function createFlagClothSim(
   const prev = new Float32Array(numVerts * 3);
   const pinned = new Uint8Array(numVerts);
   const uvs = new Float32Array(numVerts * 2);
+  const sizeScale = Math.max(0.2, width / REFERENCE_CLOTH_WIDTH);
 
   for (let r = 0; r <= rows; r++) {
     const vNorm = r / rows; // 0 = bottom, 1 = top
@@ -39,7 +42,7 @@ export function createFlagClothSim(
     for (let c = 0; c <= cols; c++) {
       const uNorm = c / cols; // 0 = hoist (pinned), 1 = fly edge
       const x = uNorm * width;
-      const z = Math.sin(uNorm * 3.1) * 0.04 * uNorm;
+      const z = Math.sin(uNorm * 3.1) * 0.04 * sizeScale * uNorm;
       const idx = r * (cols + 1) + c;
       pos[idx * 3] = x;
       pos[idx * 3 + 1] = y;
@@ -112,8 +115,10 @@ export function createFlagClothSim(
 }
 
 function stepClothSingle(sim: ClothSim, dt: number, tNow: number): void {
-  const { cols, rows, pos, prev, pinned, constraints, phase, width } = sim;
+  const { cols, rows, pos, prev, pinned, constraints, phase, width, height } = sim;
   const numVerts = (cols + 1) * (rows + 1);
+  const sizeScale = Math.max(0.2, width / REFERENCE_CLOTH_WIDTH);
+  const safeH = Math.max(0.05, height);
   const damping = 0.968;
   const gravity = -7.6;
 
@@ -142,14 +147,15 @@ function stepClothSingle(sim: ClothSim, dt: number, tNow: number): void {
     prev[ix + 2] = z;
 
     const uNorm = Math.max(0, Math.min(1, x / width));
-    // Aerodynamic traveling wave along fabric + gravity + wind tension
-    const wave = Math.sin(uNorm * 7.2 - tNow * 6.4 + y * 1.6 + phase);
+    const vNorm = Math.max(-0.5, Math.min(0.5, y / safeH));
+    // Aerodynamic traveling wave along fabric + gravity + wind tension (scale-invariant)
+    const wave = Math.sin(uNorm * 7.2 - tNow * 6.4 + vNorm * 1.84 + phase);
     const flutter = Math.sin(uNorm * 14.0 - tNow * 11.2 + phase * 2.1) * (0.4 + uNorm * 1.2);
     const lift = Math.cos(uNorm * 5.0 - tNow * 4.1 + phase) * 1.5;
 
-    const ax = gust * (0.85 + 0.25 * uNorm);
-    const ay = gravity + lift + wave * 1.1;
-    const az = crossWindBase + wave * (4.6 + uNorm * 3.8) + flutter * 2.4;
+    const ax = gust * (0.85 + 0.25 * uNorm) * sizeScale;
+    const ay = (gravity + lift + wave * 1.1) * sizeScale;
+    const az = (crossWindBase + wave * (4.6 + uNorm * 3.8) + flutter * 2.4) * sizeScale;
 
     const dt2 = dt * dt;
     pos[ix] = x + vx + ax * dt2;
@@ -206,6 +212,7 @@ export function updateClothSimAtTime(sim: ClothSim, t: number): void {
   if (sim.simTime < 0 || Math.abs(t - sim.simTime) > 0.6 || t < sim.simTime) {
     // Reset to relaxed rest drape and settle deterministically to target t (handles seeks & MP4 export cleanly)
     const { cols, rows, pos, prev, width, height } = sim;
+    const sizeScale = Math.max(0.2, width / REFERENCE_CLOTH_WIDTH);
     for (let r = 0; r <= rows; r++) {
       const vNorm = r / rows;
       const y = (vNorm - 0.5) * height;
@@ -214,8 +221,8 @@ export function updateClothSimAtTime(sim: ClothSim, t: number): void {
         const x = uNorm * width;
         const idx = (r * (cols + 1) + c) * 3;
         pos[idx] = x;
-        pos[idx + 1] = y - uNorm * 0.12;
-        pos[idx + 2] = Math.sin(uNorm * 3.0 + sim.phase) * 0.08 * uNorm;
+        pos[idx + 1] = y - uNorm * 0.12 * sizeScale;
+        pos[idx + 2] = Math.sin(uNorm * 3.0 + sim.phase) * 0.08 * sizeScale * uNorm;
         prev[idx] = pos[idx];
         prev[idx + 1] = pos[idx + 1];
         prev[idx + 2] = pos[idx + 2];
@@ -245,6 +252,7 @@ export function resizeFlagClothSim(sim: ClothSim, width: number, height: number)
     return;
   }
   const { cols, rows, pos, prev } = sim;
+  const sizeScale = Math.max(0.2, width / REFERENCE_CLOTH_WIDTH);
   sim.width = width;
   sim.height = height;
 
@@ -254,7 +262,7 @@ export function resizeFlagClothSim(sim: ClothSim, width: number, height: number)
     for (let c = 0; c <= cols; c++) {
       const uNorm = c / cols;
       const x = uNorm * width;
-      const z = Math.sin(uNorm * 3.1) * 0.04 * uNorm;
+      const z = Math.sin(uNorm * 3.1) * 0.04 * sizeScale * uNorm;
       const idx = (r * (cols + 1) + c) * 3;
       pos[idx] = x;
       pos[idx + 1] = y;

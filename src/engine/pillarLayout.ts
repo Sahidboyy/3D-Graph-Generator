@@ -360,7 +360,6 @@ export function computeAllPillarPlacements(
     const effD = dims.map((d, i) => d.depth * scaleBoostByItem[i]);
 
     const localX = new Array<number>(n).fill(0);
-    const rowCenters = new Array<number>(numRows).fill(0);
     const rowDirections = new Array<number>(numRows).fill(baseDir);
 
     // Position each row cleanly along +baseDir axis in visual order so adjacent gaps = gapFactor * avgWidth
@@ -372,8 +371,6 @@ export function computeAllPillarPlacements(
       const visualOrder = rowDir === baseDir ? bucket : [...bucket].reverse();
 
       let cursorX = 0;
-      let minEdge = Infinity;
-      let maxEdge = -Infinity;
       for (let k = 0; k < visualOrder.length; k++) {
         const idx = visualOrder[k];
         if (k > 0) {
@@ -382,10 +379,7 @@ export function computeAllPillarPlacements(
           cursorX += baseDir * (0.5 * (effW[prevIdx] + effW[idx]) + gap);
         }
         localX[idx] = cursorX;
-        minEdge = Math.min(minEdge, cursorX - 0.5 * effW[idx]);
-        maxEdge = Math.max(maxEdge, cursorX + 0.5 * effW[idx]);
       }
-      rowCenters[r] = 0.5 * (minEdge + maxEdge);
     }
 
     // Anchor Row 0 so item 0 sits at x = 0
@@ -395,38 +389,29 @@ export function computeAllPillarPlacements(
     for (const idx of row0) {
       worldX[idx] = localX[idx] + row0AnchorShift;
     }
-    const worldCenter0 = rowCenters[0] + row0AnchorShift;
 
-    const avgPitch0 =
+    const firstPitch0 =
       row0.length > 1
-        ? Math.abs(worldX[row0[row0.length - 1]] - worldX[row0[0]]) / (row0.length - 1)
+        ? Math.abs(worldX[row0[1]] - worldX[row0[0]])
         : row0.length === 1
           ? effW[row0[0]] * (1 + gapFactor)
           : 4.8 * (1 + gapFactor);
-    const firstPitch0 =
-      row0.length > 1 ? Math.abs(worldX[row0[1]] - worldX[row0[0]]) : avgPitch0;
 
-    // Position back rows relative to Row 0 using Sideways Stagger (0..1 pitch)
+    // Position every back row relative to Row 0's start edge using Sideways Stagger (0..1 pitch)
+    // in BOTH split and alternate modes so heterogeneous/Real Comparison rows stay aligned as one
+    // coherent comparison layout (never jumping far off to the opposite side).
+    // For three rows, progress stagger across 0, 2/3*stagger, 4/3*stagger (0, 1/3, 2/3 pitch at 0.5)
+    // so Row 2 is always visible between Row 0 and Row 1.
     for (let r = 1; r < numRows; r++) {
       const bucket = rowBuckets[r];
       if (bucket.length === 0) continue;
-      let shift = 0;
-
-      if (resolved.rowSplitMode === 'alternate') {
-        const visualStartIdx = rowDirections[r] === baseDir ? bucket[0] : bucket[bucket.length - 1];
-        const staggerSteps =
-          numRows === 3
-            ? (r * resolved.rowStagger * 2) / 3
-            : resolved.rowStagger;
-        const desiredAnchorX = worldX[row0[0]] + baseDir * staggerSteps * firstPitch0;
-        shift = desiredAnchorX - localX[visualStartIdx];
-      } else {
-        const parityDiff = (bucket.length % 2) !== (row0.length % 2);
-        const effStagger = r % 2 === 1 ? resolved.rowStagger : 0;
-        const relativePitchShift = parityDiff ? effStagger - 0.5 : effStagger;
-        const desiredCenter = worldCenter0 + baseDir * relativePitchShift * avgPitch0;
-        shift = desiredCenter - rowCenters[r];
-      }
+      const visualStartIdx = rowDirections[r] === baseDir ? bucket[0] : bucket[bucket.length - 1];
+      const staggerSteps =
+        numRows === 3
+          ? (r * resolved.rowStagger * 2) / 3
+          : resolved.rowStagger;
+      const desiredAnchorX = worldX[row0[0]] + baseDir * staggerSteps * firstPitch0;
+      const shift = desiredAnchorX - localX[visualStartIdx];
 
       for (const idx of bucket) {
         worldX[idx] = localX[idx] + shift;

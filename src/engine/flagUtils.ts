@@ -2,7 +2,7 @@ export const DEFAULT_FLAG_ASPECT_RATIO = 3 / 2;
 
 const FLAG_URL_RE = /\/assets\/flags\/|flagcdn\.com|flagsapi\.com|(?:^|[/_\-.])flags?(?:[/_\-.]|$)/i;
 const LOGO_URL_RE = /\/assets\/clubs\/|\/assets\/games\/|\/assets\/tech\/|(?:^|[/_\-.])(logo|crest|badge|emblem)(?:[/_\-.]|$)/i;
-const PORTRAIT_URL_RE = /\/assets\/(?:portraits|people|players|youtubers|billionaires|avatars)\//i;
+const PORTRAIT_URL_RE = /\/assets\/(?:portraits|people|players|footballers|youtubers|billionaires|avatars)\//i;
 
 export function isFlagImageUrl(url?: string | null): boolean {
   if (!url || typeof url !== 'string') return false;
