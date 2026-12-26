@@ -232,3 +232,64 @@ export function updateClothSimAtTime(sim: ClothSim, t: number): void {
   (sim.geometry.attributes.position as THREE.BufferAttribute).needsUpdate = true;
   sim.geometry.computeVertexNormals();
 }
+
+/**
+ * Resizes an existing waving flag cloth mesh & constraint rest lengths to match the loaded flag's native aspect ratio
+ * without changing cloth physics, damping, or wind simulation behavior.
+ */
+export function resizeFlagClothSim(sim: ClothSim, width: number, height: number): void {
+  if (
+    Math.abs(sim.width - width) <= 1e-4 &&
+    Math.abs(sim.height - height) <= 1e-4
+  ) {
+    return;
+  }
+  const { cols, rows, pos, prev } = sim;
+  sim.width = width;
+  sim.height = height;
+
+  for (let r = 0; r <= rows; r++) {
+    const vNorm = r / rows;
+    const y = (vNorm - 0.5) * height;
+    for (let c = 0; c <= cols; c++) {
+      const uNorm = c / cols;
+      const x = uNorm * width;
+      const z = Math.sin(uNorm * 3.1) * 0.04 * uNorm;
+      const idx = (r * (cols + 1) + c) * 3;
+      pos[idx] = x;
+      pos[idx + 1] = y;
+      pos[idx + 2] = z;
+      prev[idx] = x;
+      prev[idx + 1] = y;
+      prev[idx + 2] = z;
+    }
+  }
+
+  let ci = 0;
+  const setRestLen = (i1: number, i2: number) => {
+    const dx = pos[i1 * 3] - pos[i2 * 3];
+    const dy = pos[i1 * 3 + 1] - pos[i2 * 3 + 1];
+    const dz = pos[i1 * 3 + 2] - pos[i2 * 3 + 2];
+    if (ci < sim.constraints.length) {
+      sim.constraints[ci++].restLen = Math.hypot(dx, dy, dz);
+    }
+  };
+
+  for (let r = 0; r <= rows; r++) {
+    for (let c = 0; c <= cols; c++) {
+      const idx = r * (cols + 1) + c;
+      if (c < cols) setRestLen(idx, idx + 1);
+      if (r < rows) setRestLen(idx, idx + cols + 1);
+      if (c < cols && r < rows) {
+        setRestLen(idx, idx + cols + 2);
+        setRestLen(idx + 1, idx + cols + 1);
+      }
+      if (c < cols - 1) setRestLen(idx, idx + 2);
+      if (r < rows - 1) setRestLen(idx, idx + (cols + 1) * 2);
+    }
+  }
+
+  sim.simTime = -1;
+  (sim.geometry.attributes.position as THREE.BufferAttribute).needsUpdate = true;
+  sim.geometry.computeVertexNormals();
+}

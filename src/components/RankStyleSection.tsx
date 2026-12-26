@@ -1,7 +1,12 @@
 import React, { useId } from 'react';
 import { Hash } from 'lucide-react';
-import type { RankColorModeId, VideoTemplateConfig } from '../types/template';
-import { DEFAULT_RANK_STYLE, resolveRankStyleSettings } from '../engine/rankColors';
+import type { RankColorModeId, RankNumberStyleId, VideoTemplateConfig } from '../types/template';
+import {
+  DEFAULT_RANK_NUMBER_SIZE_FRAC,
+  DEFAULT_RANK_NUMBER_STYLE,
+  DEFAULT_RANK_STYLE,
+  resolveRankStyleSettings,
+} from '../engine/rankColors';
 
 interface RankStyleSectionProps {
   config: VideoTemplateConfig;
@@ -13,12 +18,15 @@ export const RankStyleSection: React.FC<RankStyleSectionProps> = ({
   onPatchConfig,
 }) => {
   const settings = resolveRankStyleSettings(config);
+  const styleId = useId();
   const modeId = useId();
   const outThickId = useId();
-  const sizeId = useId();
+  const sizeFracId = useId();
   const glowId = useId();
 
   const isDirty =
+    settings.style !== DEFAULT_RANK_NUMBER_STYLE ||
+    Math.abs(settings.sizeFrac - DEFAULT_RANK_NUMBER_SIZE_FRAC) > 0.004 ||
     settings.colorMode !== DEFAULT_RANK_STYLE.colorMode ||
     settings.singleColor.toLowerCase() !== DEFAULT_RANK_STYLE.singleColor ||
     settings.firstColor.toLowerCase() !== DEFAULT_RANK_STYLE.firstColor ||
@@ -27,7 +35,6 @@ export const RankStyleSection: React.FC<RankStyleSectionProps> = ({
     settings.othersColor.toLowerCase() !== DEFAULT_RANK_STYLE.othersColor ||
     settings.outlineColor.toLowerCase() !== DEFAULT_RANK_STYLE.outlineColor ||
     Math.abs(settings.outlineThickness - DEFAULT_RANK_STYLE.outlineThickness) > 0.005 ||
-    Math.abs(settings.sizeScale - DEFAULT_RANK_STYLE.sizeScale) > 0.04 ||
     settings.glowStrength !== DEFAULT_RANK_STYLE.glowStrength;
 
   return (
@@ -46,6 +53,8 @@ export const RankStyleSection: React.FC<RankStyleSectionProps> = ({
             data-testid="reset-rank-style-btn"
             onClick={() =>
               onPatchConfig({
+                rankNumberStyle: DEFAULT_RANK_NUMBER_STYLE,
+                rankNumberSizeFrac: DEFAULT_RANK_NUMBER_SIZE_FRAC,
                 rankColorMode: DEFAULT_RANK_STYLE.colorMode,
                 rankSingleColor: DEFAULT_RANK_STYLE.singleColor,
                 rankCustomColors: {
@@ -65,6 +74,22 @@ export const RankStyleSection: React.FC<RankStyleSectionProps> = ({
             Reset
           </button>
         )}
+      </div>
+
+      <div>
+        <label htmlFor={styleId} className="text-zinc-400 font-medium block mb-1">
+          Rank number style
+        </label>
+        <select
+          id={styleId}
+          data-testid="rank-number-style-select"
+          value={settings.style}
+          onChange={(e) => onPatchConfig({ rankNumberStyle: e.target.value as RankNumberStyleId })}
+          className="w-full bg-[#09090b] border border-zinc-800 rounded-lg px-2.5 py-1.5 text-zinc-100 focus:outline-none focus:border-zinc-500"
+        >
+          <option value="top3d">3D on top</option>
+          <option value="off">Off</option>
+        </select>
       </div>
 
       <div>
@@ -174,24 +199,28 @@ export const RankStyleSection: React.FC<RankStyleSectionProps> = ({
 
       <div>
         <div className="flex items-center justify-between text-[11px] mb-1">
-          <label htmlFor={sizeId} className="text-zinc-300 font-medium">
-            Rank Size
+          <label htmlFor={sizeFracId} className="text-zinc-300 font-medium">
+            Rank number size
           </label>
           <span className="text-zinc-200 font-semibold tabular-nums" data-testid="rank-size-val">
-            {Math.round(settings.sizeScale * 100)}%
+            {settings.sizeFrac.toFixed(2)}× W
           </span>
         </div>
         <input
-          id={sizeId}
-          data-testid="rank-size-slider"
+          id={sizeFracId}
+          data-testid="rank-number-size-slider"
           type="range"
-          min={60}
-          max={160}
-          step={5}
-          value={Math.round(settings.sizeScale * 100)}
-          onChange={(e) => onPatchConfig({ rankSizeScale: parseInt(e.target.value, 10) / 100 })}
+          min={0.15}
+          max={0.5}
+          step={0.01}
+          value={settings.sizeFrac}
+          onChange={(e) => onPatchConfig({ rankNumberSizeFrac: parseFloat(e.target.value) })}
           className="w-full accent-[#dc2626] cursor-pointer"
         />
+        <div className="flex justify-between text-[9px] text-zinc-500 tabular-nums mt-0.5">
+          <span>0.15× W</span>
+          <span>0.50× W (max 1.4u)</span>
+        </div>
       </div>
 
       <div>

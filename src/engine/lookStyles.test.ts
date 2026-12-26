@@ -23,19 +23,20 @@ import {
   saveProjectsState,
 } from '../utils/projects';
 
-test('FLOOR_STYLES and PILLAR_STYLES expose all 10+10 styles with Glossy Tiles + Bold Tiles default', () => {
+test('FLOOR_STYLES and PILLAR_STYLES expose 10 floor + 13 material styles with Glossy Tiles + Granite Speckle default', () => {
   assert.equal(FLOOR_STYLES.length, 10);
-  assert.equal(PILLAR_STYLES.length, 10);
+  assert.equal(PILLAR_STYLES.length, 13);
   assert.equal(FLOOR_STYLES[0].id, 'glossyTiles');
-  assert.equal(PILLAR_STYLES[0].id, 'boldTiles');
+  assert.equal(PILLAR_STYLES[0].id, 'graniteSpeckle');
 
   const baseLook = resolveEffectiveLook(PRESETS.populousCountries);
   assert.equal(baseLook.usesCustomLook, true);
   assert.equal(baseLook.isDefaultBoldTiles, true);
   assert.equal(baseLook.floorStyle, 'glossyTiles');
-  assert.equal(baseLook.pillarStyle, 'boldTiles');
+  assert.equal(baseLook.pillarStyle, 'graniteSpeckle');
   assert.equal(baseLook.floorReflection, 30);
   assert.equal(baseLook.pillarColorMode, 'perItem');
+  assert.equal(baseLook.pillarBrushedTopBand, true);
 });
 
 test('Legacy themes remain unchanged unless floorStyle or pillarStyle is customized', () => {
@@ -45,12 +46,12 @@ test('Legacy themes remain unchanged unless floorStyle or pillarStyle is customi
   const customizedLegacy = resolveEffectiveLook({
     ...PRESETS.richestWorld,
     floorStyle: 'darkMirror',
-    pillarStyle: 'goldBars',
+    pillarStyle: 'polishedMetal',
     floorReflection: 48,
   });
   assert.equal(customizedLegacy.usesCustomLook, true);
   assert.equal(customizedLegacy.floorStyle, 'darkMirror');
-  assert.equal(customizedLegacy.pillarStyle, 'goldBars');
+  assert.equal(customizedLegacy.pillarStyle, 'polishedMetal');
   assert.equal(customizedLegacy.floorReflection, 48);
 });
 
@@ -59,18 +60,18 @@ test('All 3 Look Presets match the required combinations and have clean readabil
 
   const classic = LOOK_PRESETS.find((p) => p.label === 'Classic Compare');
   assert.ok(classic);
-  assert.equal(classic.floorStyle, 'checkerboard');
-  assert.equal(classic.pillarStyle, 'boldTiles');
+  assert.equal(classic.floorStyle, 'glossyTiles');
+  assert.equal(classic.pillarStyle, 'brushedSteel');
 
   const luxury = LOOK_PRESETS.find((p) => p.label === 'Luxury');
   assert.ok(luxury);
   assert.equal(luxury.floorStyle, 'darkMirror');
-  assert.equal(luxury.pillarStyle, 'goldBars');
+  assert.equal(luxury.pillarStyle, 'polishedMetal');
 
   const sports = LOOK_PRESETS.find((p) => p.label === 'Sports');
   assert.ok(sports);
   assert.equal(sports.floorStyle, 'grassField');
-  assert.equal(sports.pillarStyle, 'candyBlocks');
+  assert.equal(sports.pillarStyle, 'solidColor');
 
   for (const preset of LOOK_PRESETS) {
     const assess = evaluateLookReadability(
@@ -78,7 +79,8 @@ test('All 3 Look Presets match the required combinations and have clean readabil
       preset.pillarStyle,
       preset.pillarColorMode,
       preset.pillarAccentColor ?? '#2563eb',
-      preset.floorReflection
+      preset.floorReflection,
+      preset.pillarMarbleVariant
     );
     assert.equal(assess.level, 'ok', `Preset ${preset.label} must be readable`);
   }
@@ -118,10 +120,10 @@ test('Readability warnings detect low-contrast combinations and autoFix resolves
     accent: string;
     refl: number;
   }> = [
-    { floor: 'darkMirror', pillar: 'stoneMonolith', mode: 'perItem', accent: '#2563eb', refl: 55 },
-    { floor: 'darkMirror', pillar: 'neonWireframe', mode: 'perItem', accent: '#2563eb', refl: 55 },
-    { floor: 'glossyTiles', pillar: 'concreteBrutalist', mode: 'perItem', accent: '#2563eb', refl: 30 },
-    { floor: 'checkerboard', pillar: 'holographic', mode: 'perItem', accent: '#2563eb', refl: 26 },
+    { floor: 'darkMirror', pillar: 'carbonFibre', mode: 'perItem', accent: '#2563eb', refl: 55 },
+    { floor: 'darkMirror', pillar: 'neonGrid', mode: 'perItem', accent: '#2563eb', refl: 55 },
+    { floor: 'glossyTiles', pillar: 'concrete', mode: 'perItem', accent: '#2563eb', refl: 30 },
+    { floor: 'checkerboard', pillar: 'frostedGlass', mode: 'perItem', accent: '#2563eb', refl: 26 },
     { floor: 'snowIce', pillar: 'boldTiles', mode: 'perItem', accent: '#2563eb', refl: 58 },
   ];
 
@@ -145,7 +147,8 @@ test('Readability warnings detect low-contrast combinations and autoFix resolves
       nextLook.pillarStyle,
       nextLook.pillarColorMode,
       nextLook.pillarAccentColor,
-      nextLook.floorReflection
+      nextLook.floorReflection,
+      nextLook.pillarMarbleVariant
     );
     assert.equal(
       recheck.level,
@@ -155,24 +158,38 @@ test('Readability warnings detect low-contrast combinations and autoFix resolves
   }
 });
 
-test('validateTemplateConfig sanitizes look fields and clamps floorReflection to 0..60', () => {
+test('validateTemplateConfig sanitizes look fields and clamps material offsets/reflection cleanly', () => {
   const checked = validateTemplateConfig({
     ...PRESETS.populousCountries,
     floorStyle: 'sandDunes',
-    pillarStyle: 'candyBlocks',
+    pillarStyle: 'solidColor',
     floorReflection: 95,
     pillarColorMode: 'twoToneGradient',
     pillarAccentColor: '#ef4444',
     pillarSecondaryColor: '#312e81',
+    pillarRoughnessOffset: 0.9,
+    pillarMetalnessOffset: -0.9,
+    pillarTextureScale: 5.0,
+    pillarSolidFinish: 'gloss',
+    pillarMetalVariant: 'copper',
+    pillarMarbleVariant: 'black',
+    pillarBrushedTopBand: false,
   });
   assert.equal(checked.ok, true);
   if (checked.ok) {
     assert.equal(checked.data.floorStyle, 'sandDunes');
-    assert.equal(checked.data.pillarStyle, 'candyBlocks');
+    assert.equal(checked.data.pillarStyle, 'solidColor');
     assert.equal(checked.data.floorReflection, 60);
     assert.equal(checked.data.pillarColorMode, 'twoToneGradient');
     assert.equal(checked.data.pillarAccentColor, '#ef4444');
     assert.equal(checked.data.pillarSecondaryColor, '#312e81');
+    assert.equal(checked.data.pillarRoughnessOffset, 0.4);
+    assert.equal(checked.data.pillarMetalnessOffset, -0.5);
+    assert.equal(checked.data.pillarTextureScale, 2.5);
+    assert.equal(checked.data.pillarSolidFinish, 'gloss');
+    assert.equal(checked.data.pillarMetalVariant, 'copper');
+    assert.equal(checked.data.pillarMarbleVariant, 'black');
+    assert.equal(checked.data.pillarBrushedTopBand, false);
   }
 
   const invalidFields = validateTemplateConfig({
@@ -240,7 +257,8 @@ test('Per-project storage persists independent Floor and Pillar styles cleanly a
   initial[0].config = {
     ...initial[0].config,
     floorStyle: 'darkMirror',
-    pillarStyle: 'goldBars',
+    pillarStyle: 'polishedMetal',
+    pillarMetalVariant: 'gold',
     floorReflection: 55,
     pillarColorMode: 'singleAccent',
     pillarAccentColor: '#f59e0b',
@@ -248,7 +266,7 @@ test('Per-project storage persists independent Floor and Pillar styles cleanly a
   initial[1].config = {
     ...initial[1].config,
     floorStyle: 'grassField',
-    pillarStyle: 'candyBlocks',
+    pillarStyle: 'moneyStack',
     floorReflection: 0,
     pillarColorMode: 'twoToneGradient',
     pillarAccentColor: '#22c55e',
@@ -269,19 +287,20 @@ test('Per-project storage persists independent Floor and Pillar styles cleanly a
   );
   const loaded = loadProjectsState(mockStorage);
   assert.equal(loaded.projects[0].config.floorStyle, 'darkMirror');
-  assert.equal(loaded.projects[0].config.pillarStyle, 'goldBars');
+  assert.equal(loaded.projects[0].config.pillarStyle, 'polishedMetal');
+  assert.equal(loaded.projects[0].config.pillarMetalVariant, 'gold');
   assert.equal(loaded.projects[0].config.floorReflection, 55);
   assert.equal(loaded.projects[0].config.pillarColorMode, 'singleAccent');
   assert.equal(loaded.projects[1].config.floorStyle, 'grassField');
-  assert.equal(loaded.projects[1].config.pillarStyle, 'candyBlocks');
+  assert.equal(loaded.projects[1].config.pillarStyle, 'moneyStack');
   assert.equal(loaded.projects[1].config.floorReflection, 0);
   assert.equal(loaded.projects[1].config.pillarColorMode, 'twoToneGradient');
 
   const reset = buildResetLookPatch();
   assert.equal(reset.floorStyle, 'glossyTiles');
-  assert.equal(reset.pillarStyle, 'boldTiles');
+  assert.equal(reset.pillarStyle, 'graniteSpeckle');
 
-  const rand = buildRandomLookPatch('glossyTiles', 'boldTiles');
+  const rand = buildRandomLookPatch('glossyTiles', 'brushedSteel');
   assert.ok(rand.floorStyle);
   assert.ok(rand.pillarStyle);
   // Sanity-check THREE Color normalization in node test runtime

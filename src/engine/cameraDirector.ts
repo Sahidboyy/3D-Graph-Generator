@@ -792,7 +792,35 @@ export function buildDirectorCompiledSpline(
   // 4. Slow closing pull-back (>= 5.0s) settling onto clean wide overview
   const pullDur = Math.max(5.5, Math.min(tl.spotlightDur, plan.pullbackDurationSec));
   const pullEnd = Math.min(tl.outroStart, tl.spotlightStart + Math.max(5.0, pullDur * 0.85));
-  if (pullEnd > knots[knots.length - 1].time + 0.5) {
+  const prevPullKnot = knots[knots.length - 1];
+  if (pullEnd > prevPullKnot.time + 1.2) {
+    const midPullT = (prevPullKnot.time + pullEnd) * 0.5;
+    const pLast = placements[n - 1];
+    const rPrev = Math.hypot(prevPullKnot.pos[0] - pLast.x, prevPullKnot.pos[2] - pLast.z);
+    const rOver = Math.hypot(overviewPose.pos[0] - pLast.x, overviewPose.pos[2] - pLast.z);
+    const minMidR = lerp(rPrev, rOver, 0.5);
+    let midPx = (prevPullKnot.pos[0] + overviewPose.pos[0]) * 0.5;
+    const midPy = (prevPullKnot.pos[1] + overviewPose.pos[1]) * 0.5;
+    let midPz = (prevPullKnot.pos[2] + overviewPose.pos[2]) * 0.5;
+    const curMidR = Math.hypot(midPx - pLast.x, midPz - pLast.z);
+    if (curMidR > 1e-3 && curMidR < minMidR) {
+      const push = minMidR / curMidR;
+      midPx = pLast.x + (midPx - pLast.x) * push;
+      midPz = pLast.z + (midPz - pLast.z) * push;
+    }
+    knots.push({
+      time: midPullT,
+      pos: [midPx, midPy, midPz],
+      look: [
+        (prevPullKnot.look[0] + overviewPose.look[0]) * 0.5,
+        (prevPullKnot.look[1] + overviewPose.look[1]) * 0.5,
+        (prevPullKnot.look[2] + overviewPose.look[2]) * 0.5,
+      ],
+      activeIdx: n - 1,
+      move: plan.pillars[n - 1].move,
+    });
+  }
+  if (pullEnd > prevPullKnot.time + 0.5) {
     knots.push({
       time: pullEnd,
       pos: [...overviewPose.pos],

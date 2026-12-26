@@ -10,14 +10,17 @@ export const DEFAULT_PILLAR_ENTRANCE_MODE: PillarEntranceMode = 'growFromGround'
 export const DEFAULT_PILLAR_ENTRANCE_APPLY_TO: PillarEntranceApplyTo = 'all';
 export const DEFAULT_PILLAR_ENTRANCE_RANK_MIN = 1;
 export const DEFAULT_PILLAR_ENTRANCE_RANK_MAX = 10;
+export const DEFAULT_PILLAR_ENTRANCE_DURATION_SEC = 1.2;
+export const DEFAULT_PILLAR_ENTRANCE_EASING: 'easeOut' | 'easeInOut' | 'linear' = 'easeOut';
 export const DEFAULT_PILLAR_ENTRANCE_TRIGGER_LEAD_SEC = 1.4;
 export const DEFAULT_PILLAR_ENTRANCE_STAGGER_SEC = 0.15;
-export const DEFAULT_PILLAR_ENTRANCE_START_HEIGHT_PCT = 35;
+/** Undefined means auto: max(labelStackHeight + 0.1 * W, 0.40 * finalHeight) */
+export const DEFAULT_PILLAR_ENTRANCE_START_HEIGHT_PCT: number | undefined = undefined;
 export const DEFAULT_PILLAR_ENTRANCE_SLIDE_DIR: PillarEntranceSlideDir = 'left';
 export const DEFAULT_PILLAR_ENTRANCE_SHAKE_ENABLED = false;
-export const DEFAULT_PILLAR_ENTRANCE_SHAKE_AMOUNT_DEG = 0.2;
+export const DEFAULT_PILLAR_ENTRANCE_SHAKE_AMOUNT_DEG = 0;
 
-export const DROP_IMPACT_PHASE = 0.52;
+export const DROP_IMPACT_PHASE = 0.56;
 export const DROP_BOUNCE_RATIO = 0.04;
 export const ENTRANCE_DUST_DURATION_SEC = 0.65;
 
@@ -34,74 +37,78 @@ export const PILLAR_ENTRANCE_MODES: readonly PillarEntranceModeDef[] = [
   {
     id: 'growFromGround',
     label: 'Grow from Ground',
-    subtitle: 'Grows smoothly from floor 0 to full height with gentle overshoot',
-    defaultDuration: 1.1,
-    defaultEasing: 'easeOutBack',
+    subtitle: 'Simple monotonic rise with labels attached and value counting in exact lockstep',
+    defaultDuration: 1.2,
+    defaultEasing: 'easeOut',
     isDefault: true,
   },
   {
     id: 'preRendered',
     label: 'Pre-Rendered',
-    subtitle: 'All pillars already stand in place; labels and counters animate in',
-    defaultDuration: 0.8,
+    subtitle: 'All pillars stand at full height immediately with zero rise animation',
+    defaultDuration: 1.2,
     defaultEasing: 'easeOut',
   },
   {
     id: 'growFromSetHeight',
     label: 'Grow from Set Height',
-    subtitle: 'Starts at a chosen % of final height and grows to full',
-    defaultDuration: 1.1,
+    subtitle: 'Starts at the chosen percentage height and grows smoothly to full height',
+    defaultDuration: 1.2,
     defaultEasing: 'easeOut',
   },
   {
     id: 'riseFromUnderground',
     label: 'Rise from Underground',
-    subtitle: 'Floor parts cleanly as the pillar rises from below with a closing dust puff',
+    subtitle: 'Rises straight up through a dark floor opening with a soft dust puff on arrival',
     defaultDuration: 1.2,
     defaultEasing: 'easeOut',
   },
   {
     id: 'slideIn',
     label: 'Slide In from Off-Screen',
-    subtitle: 'Glides smoothly into position from outside the frame',
+    subtitle: 'Slides smoothly into place from left, right, or back with no overshoot',
     defaultDuration: 0.9,
     defaultEasing: 'easeOut',
   },
   {
     id: 'dropFromAbove',
     label: 'Drop from Above (Bomb)',
-    subtitle: 'Falls under gravity, hits with a dust ring, shadow flare & 4% bounce',
-    defaultDuration: 1.15,
-    defaultEasing: 'easeOut',
-  },
-  {
-    id: 'tileBuild',
-    label: 'Tile Build',
-    subtitle: 'Rows assemble upward like a cascading brick & tile stack',
-    defaultDuration: 1.4,
+    subtitle: 'Falls under gravity with a dust ring and a tiny 4% impact bounce',
+    defaultDuration: 1.1,
     defaultEasing: 'easeOut',
   },
   {
     id: 'scalePop',
     label: 'Scale Pop',
-    subtitle: 'Pops upward from the base with snappy spring overshoot',
+    subtitle: 'Expands cleanly from compact base to full size with zero overshoot',
     defaultDuration: 1.0,
-    defaultEasing: 'spring',
-  },
-  {
-    id: 'countUpSync',
-    label: 'Count-Up Sync',
-    subtitle: 'Height grows in exact lockstep as the number counter rolls up',
-    defaultDuration: 1.1,
     defaultEasing: 'easeOut',
   },
 ];
 
-export const PILLAR_ENTRANCE_MODE_MAP: Record<PillarEntranceMode, PillarEntranceModeDef> =
-  Object.fromEntries(PILLAR_ENTRANCE_MODES.map((m) => [m.id, m])) as Record<
-    PillarEntranceMode,
-    PillarEntranceModeDef
-  >;
+export const PILLAR_ENTRANCE_MODE_MAP: Record<PillarEntranceMode, PillarEntranceModeDef> = {
+  growFromGround: PILLAR_ENTRANCE_MODES[0],
+  preRendered: PILLAR_ENTRANCE_MODES[1],
+  growFromSetHeight: PILLAR_ENTRANCE_MODES[2],
+  riseFromUnderground: PILLAR_ENTRANCE_MODES[3],
+  slideIn: PILLAR_ENTRANCE_MODES[4],
+  dropFromAbove: PILLAR_ENTRANCE_MODES[5],
+  scalePop: PILLAR_ENTRANCE_MODES[6],
+  // Legacy aliases map cleanly to default Grow from Ground
+  tileBuild: PILLAR_ENTRANCE_MODES[0],
+  countUpSync: PILLAR_ENTRANCE_MODES[0],
+};
+
+export interface PillarEntranceEasingDef {
+  id: 'easeOut' | 'easeInOut' | 'linear';
+  label: string;
+}
+
+export const PILLAR_ENTRANCE_EASINGS: readonly PillarEntranceEasingDef[] = [
+  { id: 'easeOut', label: 'Ease-out' },
+  { id: 'easeInOut', label: 'Ease-in-out' },
+  { id: 'linear', label: 'Linear' },
+];
 
 export interface ResolvedPillarEntranceSettings {
   mode: PillarEntranceMode;
@@ -109,10 +116,11 @@ export interface ResolvedPillarEntranceSettings {
   rankMin: number;
   rankMax: number;
   duration: number;
-  easing: PillarEntranceEasing;
+  easing: 'easeOut' | 'easeInOut' | 'linear';
   triggerLeadSec: number;
   staggerSec: number;
-  startHeightPct: number;
+  /** undefined = Auto formula: max(labelStackHeight + 0.1 * W, 0.40 * finalHeight) */
+  startHeightPct: number | undefined;
   slideDir: PillarEntranceSlideDir;
   shakeEnabled: boolean;
   shakeAmountDeg: number;
@@ -122,19 +130,29 @@ function clamp(v: number, lo: number, hi: number): number {
   return Math.max(lo, Math.min(hi, v));
 }
 
-const VALID_MODES = new Set<PillarEntranceMode>(PILLAR_ENTRANCE_MODES.map((m) => m.id));
+const VALID_MODES = new Set<PillarEntranceMode>([
+  'growFromGround',
+  'preRendered',
+  'growFromSetHeight',
+  'riseFromUnderground',
+  'slideIn',
+  'dropFromAbove',
+  'scalePop',
+]);
 const VALID_APPLY_TO = new Set<PillarEntranceApplyTo>(['all', 'top5', 'range']);
-const VALID_EASINGS = new Set<PillarEntranceEasing>(['easeOut', 'easeOutBack', 'spring', 'linear']);
+const VALID_EASINGS = new Set<'easeOut' | 'easeInOut' | 'linear'>([
+  'easeOut',
+  'easeInOut',
+  'linear',
+]);
 const VALID_SLIDE_DIRS = new Set<PillarEntranceSlideDir>(['left', 'right', 'back']);
 
 export function resolvePillarEntranceSettings(
   cfg: Partial<VideoTemplateConfig>
 ): ResolvedPillarEntranceSettings {
+  const rawMode = cfg.pillarEntranceMode;
   const mode: PillarEntranceMode =
-    cfg.pillarEntranceMode && VALID_MODES.has(cfg.pillarEntranceMode)
-      ? cfg.pillarEntranceMode
-      : DEFAULT_PILLAR_ENTRANCE_MODE;
-  const def = PILLAR_ENTRANCE_MODE_MAP[mode];
+    rawMode && VALID_MODES.has(rawMode) ? rawMode : DEFAULT_PILLAR_ENTRANCE_MODE;
 
   const applyTo: PillarEntranceApplyTo =
     cfg.pillarEntranceApplyTo && VALID_APPLY_TO.has(cfg.pillarEntranceApplyTo)
@@ -155,12 +173,13 @@ export function resolvePillarEntranceSettings(
   const duration =
     typeof cfg.pillarEntranceDuration === 'number' && Number.isFinite(cfg.pillarEntranceDuration)
       ? clamp(cfg.pillarEntranceDuration, 0.4, 3.0)
-      : def.defaultDuration;
+      : DEFAULT_PILLAR_ENTRANCE_DURATION_SEC;
 
-  const easing: PillarEntranceEasing =
-    cfg.pillarEntranceEasing && VALID_EASINGS.has(cfg.pillarEntranceEasing)
-      ? cfg.pillarEntranceEasing
-      : def.defaultEasing;
+  const rawEasing = cfg.pillarEntranceEasing;
+  const easing: 'easeOut' | 'easeInOut' | 'linear' =
+    rawEasing && VALID_EASINGS.has(rawEasing as 'easeOut' | 'easeInOut' | 'linear')
+      ? (rawEasing as 'easeOut' | 'easeInOut' | 'linear')
+      : DEFAULT_PILLAR_ENTRANCE_EASING;
 
   const triggerLeadSec =
     typeof cfg.pillarEntranceTriggerLeadSec === 'number' &&
@@ -176,8 +195,8 @@ export function resolvePillarEntranceSettings(
   const startHeightPct =
     typeof cfg.pillarEntranceStartHeightPct === 'number' &&
     Number.isFinite(cfg.pillarEntranceStartHeightPct)
-      ? clamp(cfg.pillarEntranceStartHeightPct, 10, 90)
-      : DEFAULT_PILLAR_ENTRANCE_START_HEIGHT_PCT;
+      ? clamp(cfg.pillarEntranceStartHeightPct, 0, 90)
+      : undefined;
 
   const slideDir: PillarEntranceSlideDir =
     cfg.pillarEntranceSlideDir && VALID_SLIDE_DIRS.has(cfg.pillarEntranceSlideDir)
@@ -229,8 +248,7 @@ export function isPillarTargetedForEntrance(
 /**
  * Computes fixed-timestep trigger times for each pillar.
  * A pillar starts animating `triggerLeadSec` before its camera slot begins.
- * If multiple pillars trigger together or within `staggerSec`, subsequent pillars
- * stagger sequentially by `staggerSec`.
+ * Subsequent pillars stagger sequentially by at least `staggerSec`.
  */
 export function computeAllPillarTriggerTimes(
   slotStarts: number[],
@@ -249,30 +267,50 @@ export function computeAllPillarTriggerTimes(
   return out;
 }
 
+/**
+ * Single cubic ease-out curve: strictly monotonic on [0, 1] with zero overshoot.
+ */
+export function evaluateCubicEaseOut(u: number): number {
+  if (u <= 0) return 0;
+  if (u >= 1) return 1;
+  const inv = 1 - u;
+  return 1 - inv * inv * inv;
+}
+
+/**
+ * Cubic ease-in-out curve: strictly monotonic on [0, 1] with zero overshoot.
+ */
+export function evaluateCubicEaseInOut(u: number): number {
+  if (u <= 0) return 0;
+  if (u >= 1) return 1;
+  return u < 0.5 ? 4 * u * u * u : 1 - Math.pow(-2 * u + 2, 3) / 2;
+}
+
+/**
+ * Evaluates a strictly monotonic entrance easing curve on [0, 1].
+ * Legacy non-monotonic names ('easeOutBack', 'spring') resolve to cubic ease-out.
+ */
 export function evaluateEntranceEasing(u: number, easing: PillarEntranceEasing): number {
   if (u <= 0) return 0;
   if (u >= 1) return 1;
-  switch (easing) {
-    case 'linear':
-      return u;
-    case 'easeOut': {
-      const inv = 1 - u;
-      return 1 - inv * inv * inv;
-    }
-    case 'easeOutBack': {
-      const c1 = 1.42;
-      const c3 = c1 + 1;
-      const tm = u - 1;
-      return 1 + c3 * tm * tm * tm + c1 * tm * tm;
-    }
-    case 'spring': {
-      // Smoothly settled underdamped spring arriving cleanly at exact 1.0 at u = 1
-      const decay = Math.exp(-6.6 * u);
-      const raw = 1 - decay * Math.cos(11.4 * u);
-      const settle = Math.exp(-6.6) * Math.cos(11.4);
-      return raw + u * u * settle;
-    }
-  }
+  if (easing === 'linear') return u;
+  if (easing === 'easeInOut') return evaluateCubicEaseInOut(u);
+  return evaluateCubicEaseOut(u);
+}
+
+/**
+ * Default start height formula:
+ * max(labelStackHeight + 0.1 * W, 0.40 * finalHeight), clamped <= finalHeight.
+ */
+export function computeDefaultEntranceStartHeight(
+  targetHeight: number,
+  width: number,
+  labelStackHeight = 0
+): number {
+  const safeTarget = Math.max(0.05, Number.isFinite(targetHeight) ? targetHeight : 0.05);
+  const safeWidth = Math.max(0.1, Number.isFinite(width) ? width : 1);
+  const safeStack = Math.max(0, Number.isFinite(labelStackHeight) ? labelStackHeight : 0);
+  return Math.min(safeTarget, Math.max(safeStack + 0.1 * safeWidth, 0.4 * safeTarget));
 }
 
 export interface PillarEntranceEvalParams {
@@ -284,6 +322,8 @@ export interface PillarEntranceEvalParams {
   isTargeted: boolean;
   settings: ResolvedPillarEntranceSettings;
   layoutMaxSpan?: number;
+  /** Real height of the pillar's label stack (from top padding to bottom of unit line) */
+  labelStackHeight?: number;
 }
 
 export interface PillarEntranceEval {
@@ -291,6 +331,7 @@ export interface PillarEntranceEval {
   effectiveMode: PillarEntranceMode;
   rawProgress: number;
   easedProgress: number;
+  startHeight: number;
   curHeight: number;
   scaleXZ: number;
   offsetX: number;
@@ -299,7 +340,7 @@ export interface PillarEntranceEval {
   shadowScale: number;
   shadowOpacity: number;
   labelScale: number;
-  counterProgressOverride: number | null;
+  counterProgressOverride: number;
   openingRingProgress: number;
   tileBuildProgress: number;
   tileBuildRows: number;
@@ -307,6 +348,35 @@ export interface PillarEntranceEval {
   undergroundDustAge: number;
 }
 
+function makeStaticEval(mode: PillarEntranceMode, targetHeight: number): PillarEntranceEval {
+  return {
+    visible: true,
+    effectiveMode: mode,
+    rawProgress: 1,
+    easedProgress: 1,
+    startHeight: targetHeight,
+    curHeight: targetHeight,
+    scaleXZ: 1,
+    offsetX: 0,
+    offsetY: 0,
+    offsetZ: 0,
+    shadowScale: 1,
+    shadowOpacity: 1,
+    labelScale: 1,
+    counterProgressOverride: 1,
+    openingRingProgress: 0,
+    tileBuildProgress: -1,
+    tileBuildRows: 0,
+    impactDustAge: -1,
+    undergroundDustAge: -1,
+  };
+}
+
+/**
+ * Evaluates the pillar entrance motion at time `t`.
+ * Every mode EXCEPT `dropFromAbove` is strictly monotonic (never exceeds `targetHeight`).
+ * Every growing mode counts the number up from 0 in exact lockstep with height progress.
+ */
 export function evaluatePillarEntranceAtTime(
   params: PillarEntranceEvalParams
 ): PillarEntranceEval {
@@ -319,29 +389,46 @@ export function evaluatePillarEntranceAtTime(
     isTargeted,
     settings,
     layoutMaxSpan = 60,
+    labelStackHeight = 0,
   } = params;
 
-  const effectiveMode: PillarEntranceMode = isTargeted ? settings.mode : 'preRendered';
-  const duration = Math.max(0.4, settings.duration);
+  const safeTarget = Math.max(0.05, Number.isFinite(targetHeight) ? targetHeight : 0.05);
+  const mode = settings.mode;
+
+  if (!isTargeted || mode === 'preRendered') {
+    return makeStaticEval(mode, safeTarget);
+  }
+
+  const duration = clamp(settings.duration, 0.4, 3.0);
   const dt = time - triggerTime;
   const rawProgress = clamp(dt / duration, 0, 1);
+  const complete = rawProgress >= 1;
+  const eased = complete ? 1 : evaluateEntranceEasing(rawProgress, settings.easing);
 
-  if (effectiveMode === 'preRendered') {
-    const labelE = dt <= 0 ? 0 : evaluateEntranceEasing(clamp(dt / Math.min(0.6, duration), 0, 1), 'easeOut');
+  // 1. Grow from Ground (default — clean monotonic rise, labels attached, locked count-up)
+  if (mode === 'growFromGround') {
+    const startHeight =
+      settings.startHeightPct !== undefined
+        ? Math.min(safeTarget, Math.max(0.04, safeTarget * (settings.startHeightPct / 100)))
+        : computeDefaultEntranceStartHeight(safeTarget, width, labelStackHeight);
+    const curHeight = complete
+      ? safeTarget
+      : Math.min(safeTarget, startHeight + (safeTarget - startHeight) * eased);
     return {
       visible: true,
-      effectiveMode,
-      rawProgress: dt <= 0 ? 0 : rawProgress,
-      easedProgress: dt <= 0 ? 0 : labelE,
-      curHeight: targetHeight,
+      effectiveMode: mode,
+      rawProgress,
+      easedProgress: eased,
+      startHeight,
+      curHeight,
       scaleXZ: 1,
       offsetX: 0,
       offsetY: 0,
       offsetZ: 0,
       shadowScale: 1,
       shadowOpacity: 1,
-      labelScale: clamp(labelE, 0.001, 1),
-      counterProgressOverride: null,
+      labelScale: 1,
+      counterProgressOverride: eased,
       openingRingProgress: 0,
       tileBuildProgress: -1,
       tileBuildRows: 0,
@@ -350,81 +437,28 @@ export function evaluatePillarEntranceAtTime(
     };
   }
 
-  // Invariant: Pillars that haven't triggered yet are NOT drawn
-  if (dt < 0) {
-    return {
-      visible: false,
-      effectiveMode,
-      rawProgress: 0,
-      easedProgress: 0,
-      curHeight: 0.04,
-      scaleXZ: 1,
-      offsetX: 0,
-      offsetY: 0,
-      offsetZ: 0,
-      shadowScale: 0,
-      shadowOpacity: 0,
-      labelScale: 0.001,
-      counterProgressOverride: null,
-      openingRingProgress: 0,
-      tileBuildProgress: -1,
-      tileBuildRows: 0,
-      impactDustAge: -1,
-      undergroundDustAge: -1,
-    };
-  }
-
-  const complete = rawProgress >= 1;
-  const eased = complete ? 1 : evaluateEntranceEasing(rawProgress, settings.easing);
-  const dustStartOffset = dt - duration;
-
-  if (effectiveMode === 'growFromGround') {
-    const curHeight = complete ? targetHeight : Math.max(0.05, targetHeight * Math.max(0.001, eased));
-    const lp = clamp(rawProgress / 0.72, 0, 1);
-    const labelScale = complete ? 1 : clamp(evaluateEntranceEasing(lp, 'easeOut'), 0.001, 1);
-    return {
-      visible: true,
-      effectiveMode,
-      rawProgress,
-      easedProgress: eased,
-      curHeight,
-      scaleXZ: 1,
-      offsetX: 0,
-      offsetY: 0,
-      offsetZ: 0,
-      shadowScale: complete ? 1 : clamp(0.45 + 0.55 * clamp(rawProgress * 2.2, 0, 1), 0.1, 1),
-      shadowOpacity: complete ? 1 : clamp(rawProgress * 2.4, 0, 1),
-      labelScale,
-      counterProgressOverride: null,
-      openingRingProgress: 0,
-      tileBuildProgress: -1,
-      tileBuildRows: 0,
-      impactDustAge: -1,
-      undergroundDustAge: -1,
-    };
-  }
-
-  if (effectiveMode === 'growFromSetHeight') {
-    const startH = Math.max(0.08, targetHeight * (settings.startHeightPct / 100));
+  // 2. Grow from Set Height (explicit % of final height, monotonic, locked count-up)
+  if (mode === 'growFromSetHeight') {
+    const pct = settings.startHeightPct !== undefined ? settings.startHeightPct : 40;
+    const startHeight = Math.min(safeTarget, Math.max(0.04, safeTarget * (pct / 100)));
     const curHeight = complete
-      ? targetHeight
-      : Math.max(0.05, startH + (targetHeight - startH) * eased);
-    const appearFrac = clamp(rawProgress / 0.22, 0, 1);
-    const labelScale = complete ? 1 : clamp(evaluateEntranceEasing(clamp(rawProgress / 0.55, 0, 1), 'easeOut'), 0.001, 1);
+      ? safeTarget
+      : Math.min(safeTarget, startHeight + (safeTarget - startHeight) * eased);
     return {
       visible: true,
-      effectiveMode,
+      effectiveMode: mode,
       rawProgress,
       easedProgress: eased,
+      startHeight,
       curHeight,
       scaleXZ: 1,
       offsetX: 0,
       offsetY: 0,
       offsetZ: 0,
-      shadowScale: complete ? 1 : 0.7 + 0.3 * appearFrac,
-      shadowOpacity: complete ? 1 : appearFrac,
-      labelScale,
-      counterProgressOverride: null,
+      shadowScale: 1,
+      shadowOpacity: 1,
+      labelScale: 1,
+      counterProgressOverride: eased,
       openingRingProgress: 0,
       tileBuildProgress: -1,
       tileBuildRows: 0,
@@ -433,32 +467,31 @@ export function evaluatePillarEntranceAtTime(
     };
   }
 
-  if (effectiveMode === 'riseFromUnderground') {
-    // Starts completely buried below floor y = 0; rises through parted floor ring
-    const buryDepth = targetHeight + Math.max(4.5, width * 1.15);
-    const offsetY = complete ? 0 : -buryDepth * (1 - eased);
-    const ringOpen = clamp(rawProgress / 0.18, 0, 1);
-    const ringClose = clamp((rawProgress - 0.82) / 0.18, 0, 1);
-    const openingRingProgress = complete ? 0 : clamp(ringOpen * (1 - ringClose), 0, 1);
-    const dustTriggerDt = dt - duration * 0.78;
+  // 3. Rise from Underground (monotonic offsetY from -safeTarget to 0, dark opening ring & end dust puff)
+  if (mode === 'riseFromUnderground') {
+    const offsetY = complete ? 0 : -safeTarget * (1 - eased);
+    const openingRingProgress =
+      rawProgress <= 0.01 ? 0 : rawProgress >= 1 ? 0 : Math.sin(rawProgress * Math.PI);
+    const postDur = Math.max(0, dt - duration);
     const undergroundDustAge =
-      dustTriggerDt >= 0 && dustTriggerDt <= ENTRANCE_DUST_DURATION_SEC ? dustTriggerDt : -1;
-    const emergFrac = clamp((targetHeight + offsetY) / Math.max(0.5, targetHeight), 0, 1);
-    const labelScale = complete ? 1 : clamp(emergFrac * 1.15, 0.001, 1);
+      dt >= duration && postDur <= ENTRANCE_DUST_DURATION_SEC
+        ? postDur / ENTRANCE_DUST_DURATION_SEC
+        : -1;
     return {
       visible: true,
-      effectiveMode,
+      effectiveMode: mode,
       rawProgress,
       easedProgress: eased,
-      curHeight: targetHeight,
+      startHeight: safeTarget,
+      curHeight: safeTarget,
       scaleXZ: 1,
       offsetX: 0,
       offsetY,
       offsetZ: 0,
-      shadowScale: complete ? 1 : 0.65 + 0.35 * ringOpen,
-      shadowOpacity: complete ? 1 : clamp(emergFrac * 1.2, 0.15, 1),
-      labelScale,
-      counterProgressOverride: null,
+      shadowScale: clamp(0.45 + 0.55 * eased, 0.45, 1),
+      shadowOpacity: eased,
+      labelScale: 1,
+      counterProgressOverride: eased,
       openingRingProgress,
       tileBuildProgress: -1,
       tileBuildRows: 0,
@@ -467,28 +500,28 @@ export function evaluatePillarEntranceAtTime(
     };
   }
 
-  if (effectiveMode === 'slideIn') {
-    // Slide distance clears standard camera framing off-screen cleanly
-    const slideDist = Math.max(42, Math.min(72, layoutMaxSpan * 0.55 + Math.max(width, depth) * 2.2));
-    const rem = complete ? 0 : slideDist * (1 - eased);
+  // 4. Slide In from Off-Screen (monotonic horizontal slide from left/right/back, locked count-up)
+  if (mode === 'slideIn') {
+    const slideDist = Math.max(36, width * 5.5, depth * 5.5, layoutMaxSpan * 0.42);
+    const remain = complete ? 0 : slideDist * (1 - eased);
     const offsetX =
-      rem === 0 ? 0 : settings.slideDir === 'left' ? -rem : settings.slideDir === 'right' ? rem : 0;
-    const offsetZ = rem === 0 ? 0 : settings.slideDir === 'back' ? -rem : 0;
-    const labelScale = complete ? 1 : clamp(evaluateEntranceEasing(clamp(rawProgress / 0.6, 0, 1), 'easeOut'), 0.001, 1);
+      settings.slideDir === 'left' ? -remain : settings.slideDir === 'right' ? remain : 0;
+    const offsetZ = settings.slideDir === 'back' ? -remain : 0;
     return {
-      visible: true,
-      effectiveMode,
+      visible: rawProgress > 0 || dt >= 0,
+      effectiveMode: mode,
       rawProgress,
       easedProgress: eased,
-      curHeight: targetHeight,
+      startHeight: safeTarget,
+      curHeight: safeTarget,
       scaleXZ: 1,
       offsetX,
       offsetY: 0,
       offsetZ,
       shadowScale: 1,
-      shadowOpacity: complete ? 1 : clamp(rawProgress * 3.5, 0.15, 1),
-      labelScale,
-      counterProgressOverride: null,
+      shadowOpacity: complete ? 1 : clamp(0.25 + 0.75 * eased, 0.25, 1),
+      labelScale: 1,
+      counterProgressOverride: eased,
       openingRingProgress: 0,
       tileBuildProgress: -1,
       tileBuildRows: 0,
@@ -497,54 +530,58 @@ export function evaluatePillarEntranceAtTime(
     };
   }
 
-  if (effectiveMode === 'dropFromAbove') {
-    const dropHeight = Math.max(38, targetHeight * 1.25 + 24);
-    const impactTime = triggerTime + duration * DROP_IMPACT_PHASE;
-    const impactDt = time - impactTime;
-    const bounceAmp = clamp(targetHeight * DROP_BOUNCE_RATIO, 0.24, 2.2);
-
+  // 5. Drop from Above (Bomb) — falls under gravity with tiny 4% impact bounce & dust ring
+  if (mode === 'dropFromAbove') {
+    const dropStartY = Math.max(28, safeTarget * 1.45 + 14);
+    const impactTime = duration * DROP_IMPACT_PHASE;
     let offsetY = 0;
     let shadowScale = 1;
     let shadowOpacity = 1;
-    if (complete) {
-      offsetY = 0;
-      shadowScale = 1;
-      shadowOpacity = 1;
-    } else if (rawProgress < DROP_IMPACT_PHASE) {
-      // Gravity fall: u^2 acceleration downward toward floor
-      const u = clamp(rawProgress / DROP_IMPACT_PHASE, 0, 1);
-      offsetY = dropHeight * (1 - u * u);
-      shadowScale = 0.28 + 0.72 * Math.pow(u, 1.5);
-      shadowOpacity = 0.12 + 0.88 * Math.pow(u, 2);
-    } else {
-      // Impact bounce (4% tiny damped bounce) + fast shadow expansion flare
-      const bU = clamp((rawProgress - DROP_IMPACT_PHASE) / (1 - DROP_IMPACT_PHASE), 0, 1);
-      offsetY = bounceAmp * Math.sin(bU * Math.PI) * (1 - 0.55 * bU);
-      const flare = Math.sin(clamp(bU / 0.42, 0, 1) * Math.PI) * (1 - bU);
-      shadowScale = 1 + 0.52 * Math.max(0, flare);
-      shadowOpacity = 1 + 0.42 * Math.max(0, flare);
-    }
+    let impactDustAge = -1;
+    let countP = 1;
 
-    const impactDustAge =
-      impactDt >= 0 && impactDt <= ENTRANCE_DUST_DURATION_SEC ? impactDt : -1;
-    const labelScale = complete
-      ? 1
-      : clamp(evaluateEntranceEasing(clamp((rawProgress - 0.12) / 0.48, 0, 1), 'easeOut'), 0.001, 1);
+    if (dt <= 0) {
+      offsetY = dropStartY;
+      shadowScale = 0.35;
+      shadowOpacity = 0.12;
+      countP = 0;
+    } else if (dt < impactTime) {
+      const f = clamp(dt / Math.max(1e-4, impactTime), 0, 1);
+      // Gravity fall: y = h0 * (1 - f^2)
+      offsetY = dropStartY * (1 - f * f);
+      shadowScale = 0.35 + 0.65 * f;
+      shadowOpacity = 0.12 + 0.88 * f;
+      countP = f * f;
+    } else {
+      const postT = dt - impactTime;
+      const bounceDur = Math.max(0.05, duration - impactTime);
+      const b = clamp(postT / bounceDur, 0, 1);
+      const bounceAmp = Math.max(0.25, safeTarget * DROP_BOUNCE_RATIO);
+      offsetY = b >= 1 ? 0 : Math.sin(b * Math.PI) * bounceAmp * (1 - b);
+      // Quick shadow expansion on impact
+      shadowScale = b < 0.3 ? 1 + 0.22 * (1 - b / 0.3) : 1;
+      shadowOpacity = 1;
+      if (postT <= ENTRANCE_DUST_DURATION_SEC) {
+        impactDustAge = postT / ENTRANCE_DUST_DURATION_SEC;
+      }
+      countP = 1;
+    }
 
     return {
       visible: true,
-      effectiveMode,
+      effectiveMode: mode,
       rawProgress,
-      easedProgress: eased,
-      curHeight: targetHeight,
+      easedProgress: countP,
+      startHeight: safeTarget,
+      curHeight: safeTarget,
       scaleXZ: 1,
       offsetX: 0,
       offsetY,
       offsetZ: 0,
       shadowScale,
       shadowOpacity,
-      labelScale,
-      counterProgressOverride: null,
+      labelScale: 1,
+      counterProgressOverride: countP,
       openingRingProgress: 0,
       tileBuildProgress: -1,
       tileBuildRows: 0,
@@ -553,98 +590,42 @@ export function evaluatePillarEntranceAtTime(
     };
   }
 
-  if (effectiveMode === 'tileBuild') {
-    const rowCount = clamp(Math.round(targetHeight / 1.55), 4, 18);
-    // Smooth overlapping stepped wave across rows from bottom to top
-    const rowStepFloat = eased * rowCount;
-    const rowIdx = Math.floor(rowStepFloat);
-    const rowLocal = rowStepFloat - rowIdx;
-    // Fast step ease inside each row so rows visibly cascade & lock cleanly
-    const rowEase = rowLocal < 0.72 ? clamp(rowLocal / 0.72, 0, 1) : 1;
-    const steppedFrac = complete ? 1 : clamp((rowIdx + rowEase * 0.94) / rowCount, 0.02, 1);
-    const curHeight = complete ? targetHeight : Math.max(0.08, targetHeight * steppedFrac);
-    const labelScale = complete
-      ? 1
-      : clamp(evaluateEntranceEasing(clamp(rawProgress / 0.65, 0, 1), 'easeOut'), 0.001, 1);
+  // 6. Scale Pop — strictly monotonic expansion (never above final height), locked count-up
+  const startHeight =
+    settings.startHeightPct !== undefined
+      ? Math.min(safeTarget, Math.max(0.04, safeTarget * (settings.startHeightPct / 100)))
+      : Math.min(safeTarget, Math.max(0.25, safeTarget * 0.2));
+  const curHeight = complete
+    ? safeTarget
+    : Math.min(safeTarget, startHeight + (safeTarget - startHeight) * eased);
+  const scaleXZ = complete ? 1 : clamp(0.22 + 0.78 * eased, 0.22, 1);
 
-    return {
-      visible: true,
-      effectiveMode,
-      rawProgress,
-      easedProgress: eased,
-      curHeight,
-      scaleXZ: 1,
-      offsetX: 0,
-      offsetY: 0,
-      offsetZ: 0,
-      shadowScale: complete ? 1 : 0.65 + 0.35 * clamp(rawProgress * 2.5, 0, 1),
-      shadowOpacity: complete ? 1 : clamp(rawProgress * 3.0, 0.15, 1),
-      labelScale,
-      counterProgressOverride: null,
-      openingRingProgress: 0,
-      tileBuildProgress: complete ? -1 : eased,
-      tileBuildRows: rowCount,
-      impactDustAge: -1,
-      undergroundDustAge: -1,
-    };
-  }
-
-  if (effectiveMode === 'scalePop') {
-    const springVal = complete ? 1 : evaluateEntranceEasing(rawProgress, settings.easing === 'linear' ? 'spring' : settings.easing);
-    const curHeight = complete ? targetHeight : Math.max(0.06, targetHeight * Math.max(0.01, springVal));
-    const scaleXZ = complete ? 1 : clamp(0.42 + 0.58 * springVal, 0.15, 1.18);
-    const labelScale = complete ? 1 : clamp(scaleXZ, 0.001, 1.12);
-    return {
-      visible: true,
-      effectiveMode,
-      rawProgress,
-      easedProgress: springVal,
-      curHeight,
-      scaleXZ,
-      offsetX: 0,
-      offsetY: 0,
-      offsetZ: 0,
-      shadowScale: complete ? 1 : scaleXZ,
-      shadowOpacity: complete ? 1 : clamp(rawProgress * 3, 0, 1),
-      labelScale,
-      counterProgressOverride: null,
-      openingRingProgress: 0,
-      tileBuildProgress: -1,
-      tileBuildRows: 0,
-      impactDustAge: -1,
-      undergroundDustAge: -1,
-    };
-  }
-
-  // 'countUpSync': height and displayed counter stay synchronized in exact lockstep
-  const syncP = complete ? 1 : clamp(eased, 0, 1);
-  const curHeight = complete ? targetHeight : Math.max(0.06, targetHeight * Math.max(0.002, syncP));
-  const labelScale = complete ? 1 : clamp(evaluateEntranceEasing(clamp(rawProgress / 0.25, 0, 1), 'easeOut'), 0.001, 1);
   return {
     visible: true,
-    effectiveMode,
+    effectiveMode: mode,
     rawProgress,
     easedProgress: eased,
+    startHeight,
     curHeight,
-    scaleXZ: 1,
+    scaleXZ,
     offsetX: 0,
     offsetY: 0,
     offsetZ: 0,
-    shadowScale: complete ? 1 : 0.4 + 0.6 * syncP,
-    shadowOpacity: complete ? 1 : clamp(rawProgress * 3, 0.15, 1),
-    labelScale,
-    counterProgressOverride: complete ? 1 : syncP,
+    shadowScale: scaleXZ,
+    shadowOpacity: clamp(0.35 + 0.65 * eased, 0.35, 1),
+    labelScale: 1,
+    counterProgressOverride: eased,
     openingRingProgress: 0,
     tileBuildProgress: -1,
     tileBuildRows: 0,
     impactDustAge: -1,
-    undergroundDustAge: dustStartOffset >= -999 ? -1 : -1,
+    undergroundDustAge: -1,
   };
 }
 
 /**
- * Computes optional deterministic micro camera shake angles (radians [rx, ry, rz])
- * caused by Drop from Above floor impacts. Returns [0, 0, 0] if shake is disabled or mode != dropFromAbove.
+ * Optional micro camera shake on Drop from Above (Bomb) impact only.
+ * Always returns [0, 0, 0] for all other modes or when disabled.
  */
 export function evaluateEntranceCameraMicroShake(params: {
   time: number;
@@ -654,30 +635,32 @@ export function evaluateEntranceCameraMicroShake(params: {
   settings: ResolvedPillarEntranceSettings;
 }): [number, number, number] {
   const { time, slotStarts, totalCount, entryRanks, settings } = params;
-  if (!settings.shakeEnabled || settings.shakeAmountDeg <= 0 || settings.mode !== 'dropFromAbove') {
+  if (
+    settings.mode !== 'dropFromAbove' ||
+    !settings.shakeEnabled ||
+    settings.shakeAmountDeg <= 0
+  ) {
     return [0, 0, 0];
   }
+
   const triggers = computeAllPillarTriggerTimes(slotStarts, settings);
-  const impactOffset = Math.max(0.4, settings.duration) * DROP_IMPACT_PHASE;
+  const impactOffset = clamp(settings.duration, 0.4, 3.0) * DROP_IMPACT_PHASE;
   const maxRad = (clamp(settings.shakeAmountDeg, 0, 0.4) * Math.PI) / 180;
-  let rx = 0;
-  let ry = 0;
-  let rz = 0;
+  let pitch = 0;
+  let yaw = 0;
+  let roll = 0;
 
   for (let i = 0; i < triggers.length; i++) {
     if (!isPillarTargetedForEntrance(i, totalCount, settings, entryRanks?.[i])) continue;
-    const dt = time - (triggers[i] + impactOffset);
-    if (dt < 0 || dt > 0.38) continue;
-    const env = Math.exp(-10.5 * dt) * (1 - dt / 0.38);
-    const seed = i * 1.731;
-    rx += maxRad * env * Math.sin(dt * 44 + seed);
-    ry += maxRad * 0.45 * env * Math.cos(dt * 37 + seed * 1.9);
-    rz += maxRad * 0.72 * env * Math.sin(dt * 51 + seed * 2.3);
+    const impactTime = triggers[i] + impactOffset;
+    const age = time - impactTime;
+    if (age < 0 || age > 0.32) continue;
+    const decay = Math.exp(-age * 11.5) * (1 - age / 0.32);
+    const wave = Math.sin(age * 46 + i * 1.7);
+    pitch += maxRad * decay * wave;
+    yaw += maxRad * 0.4 * decay * Math.cos(age * 38 + i);
+    roll += maxRad * 0.5 * decay * wave;
   }
 
-  return [
-    clamp(rx, -maxRad, maxRad),
-    clamp(ry, -maxRad, maxRad),
-    clamp(rz, -maxRad, maxRad),
-  ];
+  return [pitch, yaw, roll];
 }

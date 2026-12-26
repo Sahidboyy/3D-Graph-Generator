@@ -77,15 +77,6 @@ export function buildAudioCueSchedule(cfg: VideoTemplateConfig): ScheduledAudioC
         slotIndex: i,
       });
     }
-
-    if (cfg.items[i].callout || cfg.items[i].subBadge) {
-      cues.push({
-        type: 'pop',
-        when: st + Math.min(0.45, dur * 0.2) + 0.12,
-        pitch: 540,
-        slotIndex: i,
-      });
-    }
   });
 
   // Outro interaction pops (Like, Subscribe, Notification bell)

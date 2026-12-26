@@ -21,18 +21,27 @@ export type FloorStyleId =
   | 'studioCyc';
 
 export type PillarStyleId =
-  | 'boldTiles'
-  | 'glassSkyscraper'
-  | 'goldBars'
-  | 'neonWireframe'
-  | 'brick'
-  | 'stoneMonolith'
-  | 'concreteBrutalist'
-  | 'candyBlocks'
-  | 'paperCut'
-  | 'holographic';
+  | 'graniteSpeckle'
+  | 'glossyPlain'
+  | 'brushedSteel'
+  | 'moneyStack'
+  | 'grayTiles'
+  | 'solidColor'
+  | 'polishedMetal'
+  | 'marble'
+  | 'carbonFibre'
+  | 'concrete'
+  | 'frostedGlass'
+  | 'neonGrid'
+  | 'boldTiles';
+
+export type PillarSolidFinish = 'matte' | 'satin' | 'gloss';
+export type PillarMetalVariant = 'chrome' | 'steel' | 'gold' | 'copper' | 'titanium';
+export type PillarMarbleVariant = 'white' | 'black';
+export type PillarGraniteVariant = 'fine' | 'coarse';
 
 export type PillarColorMode = 'perItem' | 'singleAccent' | 'twoToneGradient';
+export type RankNumberStyleId = 'top3d' | 'off';
 
 export type SkyModeId =
   | 'clearBlueDay'
@@ -65,6 +74,8 @@ export type CameraLayout =
   | 'serpentine';
 export type RowSplitMode = 'split' | 'alternate';
 export type ScaleCurve =
+  | 'realDataLook'
+  | 'realDataStyle'
   | 'realComparison'
   | 'linear'
   | 'rangeStretch'
@@ -92,7 +103,7 @@ export type PillarEntranceMode =
   | 'countUpSync';
 
 export type PillarEntranceApplyTo = 'all' | 'top5' | 'range';
-export type PillarEntranceEasing = 'easeOut' | 'easeOutBack' | 'spring' | 'linear';
+export type PillarEntranceEasing = 'easeOut' | 'easeInOut' | 'linear' | 'easeOutBack' | 'spring';
 export type PillarEntranceSlideDir = 'left' | 'right' | 'back';
 export type AspectMode = '16:9' | '9:16';
 export type ExportResolution = '720p' | '1080p' | '4k';
@@ -212,6 +223,10 @@ export type TitlePositionId = 'topLeft' | 'topCenter' | 'topRight';
 
 export type RankColorModeId = 'autoByRank' | 'singleColor' | 'matchPillar' | 'contrastAware';
 
+export type PillarLabelLayoutId = 'spread' | 'topStack' | 'lowerThird' | 'billboard';
+
+export type InfoCardCorner = 'topLeft' | 'topRight' | 'bottomLeft' | 'bottomRight';
+
 export interface VideoTemplateConfig {
   title: string;
   watermark: string;
@@ -222,6 +237,15 @@ export interface VideoTemplateConfig {
   pillarColorMode?: PillarColorMode;
   pillarAccentColor?: string;
   pillarSecondaryColor?: string;
+  pillarRoughnessOffset?: number; // -0.4..0.4, default 0
+  pillarMetalnessOffset?: number; // -0.5..0.5, default 0
+  pillarTextureScale?: number; // 0.4..2.5, default 1.0
+  pillarSolidFinish?: PillarSolidFinish; // 'matte' | 'satin' | 'gloss'
+  pillarMetalVariant?: PillarMetalVariant; // 'chrome' | 'steel' | 'gold' | 'copper' | 'titanium'
+  pillarMarbleVariant?: PillarMarbleVariant; // 'white' | 'black'
+  pillarGraniteVariant?: PillarGraniteVariant; // 'fine' | 'coarse'
+  pillarMicroDetail?: number; // 0..100 (%), default 60
+  pillarBrushedTopBand?: boolean; // default true for brushedSteel
   shadowIntensity?: number; // 0..150 (%), legacy compat
   bloomIntensity?: number; // 0..150 (%), default 25 (strength ~0.2 on highlights)
   lightingPreset?: SceneLightingPresetId; // default 'goldenHour'
@@ -285,8 +309,28 @@ export interface VideoTemplateConfig {
   rankOutlineColor?: string;
   rankOutlineThickness?: number; // 0..0.20, default 0.08 (~8%)
   rankSizeScale?: number; // 0.6..1.6, default 1.0
+  rankNumberStyle?: RankNumberStyleId; // default 'top3d'
+  rankNumberSizeFrac?: number; // 0.15..0.50 (x W), default 0.22
   rankGlowStrength?: number; // 0..100, default 25
+  pillarLabelLayout?: PillarLabelLayoutId; // default 'topStack'
+  showVerifiedBadge?: boolean; // default false
+  infoCardEnabled?: boolean; // default false
+  infoCardCorner?: InfoCardCorner; // default 'bottomRight'
   scaleCurve: ScaleCurve;
+  realDataLookBeta?: number; // Baseline Beta 0..0.95, default 0.7
+  realDataLookWidthRange?: number; // Width range Wr 1..4, default 2.6
+  realDataLookSlendernessMin?: number; // Smin 1.5..8.0, default 2.4
+  realDataLookSlendernessMax?: number; // Smax 1.5..8.0, default 4.5
+  realDataLookFinaleBoostPct?: number; // Finale boost 0..60 (%), default 25
+  realDataLookVisibleStepFactor?: number; // Visible step * avg width, default 0.12
+  heightMultiplier?: number; // 1.0..10.0, step 0.1, default 1.0
+  widthMultiplier?: number; // 1.0..5.0, step 0.1, default 1.0
+  realDataCurveExponent?: number; // default 0.9
+  realDataWidthContrast?: number; // 1.0..2.5, default 1.5
+  realDataSlendernessMin?: number; // 1.5..8.0, default 2.4
+  realDataSlendernessMax?: number; // 1.5..8.0, default 4.2
+  realComparisonSlendernessTarget?: number; // 1.5..6.0, default 3.0
+  realComparisonFitToRange?: boolean; // default false (true scale, unclamped)
   unitMode?: UnitMode; // default 'auto'
   unitPreset?: UnitPresetId; // manual preset: thousand/million/billion/trillion/custom
   unitValue?: number; // manual absolute unit value (e.g. 1_000_000)
@@ -298,7 +342,7 @@ export interface VideoTemplateConfig {
   widthGrowthAuto?: boolean; // default true (bisection 0..0.333)
   widthGrowthExponent?: number; // a in [0..0.333]
   minPillarHeight?: number; // default 6 (at least 3*s0 in realComparison)
-  maxPillarHeight?: number; // default 40
+  maxPillarHeight?: number; // default 28
   heightExaggeration?: number; // 0.5..2.0, default 1.0
   footprintScale?: number; // 0.6..1.6, default 1.0
   blendPercent?: number; // 0..100, default 50
@@ -311,18 +355,19 @@ export interface VideoTemplateConfig {
   maxHeightCap?: number; // 8..80 world units, default 26
   brokenPillarCap?: boolean; // zigzag break mark when capped, default true
   showNotToScaleTag?: boolean; // default true
+  showTrueScaleTag?: boolean; // default false
   pillarEntranceMode?: PillarEntranceMode; // default 'growFromGround'
   pillarEntranceApplyTo?: PillarEntranceApplyTo; // default 'all'
   pillarEntranceRankMin?: number; // default 1
   pillarEntranceRankMax?: number; // default 10
-  pillarEntranceDuration?: number; // 0.4..3.0s
-  pillarEntranceEasing?: PillarEntranceEasing; // easeOut/easeOutBack/spring/linear
+  pillarEntranceDuration?: number; // 0.4..3.0s, default 1.2s
+  pillarEntranceEasing?: PillarEntranceEasing; // 'easeOut' | 'easeInOut' | 'linear'
   pillarEntranceTriggerLeadSec?: number; // default 1.4s before camera reaches pillar
   pillarEntranceStaggerSec?: number; // default 0.15s for grouped pillars
-  pillarEntranceStartHeightPct?: number; // 10..90%, default 35%
-  pillarEntranceSlideDir?: PillarEntranceSlideDir; // left/right/back, default 'left'
-  pillarEntranceShakeEnabled?: boolean; // default false
-  pillarEntranceShakeAmount?: number; // 0..0.4 degrees, default 0.2
+  pillarEntranceStartHeightPct?: number; // 0..90%, undefined = auto max(labelStack+0.1W, 0.4H)
+  pillarEntranceSlideDir?: PillarEntranceSlideDir; // 'left' | 'right' | 'back'
+  pillarEntranceShakeEnabled?: boolean; // optional micro shake for dropFromAbove, default false
+  pillarEntranceShakeAmount?: number; // 0..0.4 degrees, default 0
   secondsPerItem: number;
   introHookDuration?: number; // custom establishing intro hook duration (seconds)
   outroDuration?: number; // custom closing/outro duration (seconds)

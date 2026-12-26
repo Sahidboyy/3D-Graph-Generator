@@ -13,15 +13,23 @@ import type { ThemeId } from '../types/template';
  *   5: -Z back face
  *   6: 4 vertical 45-degree chamfer bevel strips (catch warm low-angle sun rim highlights)
  */
+export const DEFAULT_PILLAR_CHAMFER = 0;
+
 export function createBeveledPillarShaftGeometry(
   width: number,
   depth: number,
-  chamfer = 0.085
+  chamfer = DEFAULT_PILLAR_CHAMFER,
+  refHeight?: number
 ): THREE.BufferGeometry {
   const hw = width * 0.5;
   const hd = depth * 0.5;
-  const c = Math.min(chamfer, hw * 0.22, hd * 0.22);
+  const c = Math.max(0, Math.min(chamfer, hw * 0.22, hd * 0.22));
+  const hasBevel = c > 1e-6;
+  const hasTopBevel =
+    hasBevel && typeof refHeight === 'number' && Number.isFinite(refHeight) && refHeight > c * 2.5;
+  const cY = hasTopBevel ? Math.min(0.25, c / refHeight) : 0;
   const y0 = -0.5;
+  const yTopOuter = 0.5 - cY;
   const y1 = 0.5;
 
   const positions: number[] = [];
@@ -59,12 +67,38 @@ export function createBeveledPillarShaftGeometry(
     geo.addGroup(idxStart, 6, matIndex);
   };
 
+  const pushTri = (
+    p0: [number, number, number],
+    p1: [number, number, number],
+    p2: [number, number, number],
+    nx: number,
+    ny: number,
+    nz: number,
+    matIndex: number
+  ) => {
+    const start = positions.length / 3;
+    const verts = [p0, p1, p2];
+    const triUvs = [
+      [0, 0],
+      [1, 0],
+      [0.5, 1],
+    ];
+    for (let i = 0; i < 3; i++) {
+      positions.push(verts[i][0], verts[i][1], verts[i][2]);
+      normals.push(nx, ny, nz);
+      uvs.push(triUvs[i][0], triUvs[i][1]);
+    }
+    const idxStart = indices.length;
+    indices.push(start, start + 1, start + 2);
+    geo.addGroup(idxStart, 3, matIndex);
+  };
+
   // 0: +X Right face (from +Z side toward -Z side)
   pushQuad(
     [hw, y0, hd - c],
     [hw, y0, -(hd - c)],
-    [hw, y1, -(hd - c)],
-    [hw, y1, hd - c],
+    [hw, yTopOuter, -(hd - c)],
+    [hw, yTopOuter, hd - c],
     1,
     0,
     0,
@@ -75,20 +109,21 @@ export function createBeveledPillarShaftGeometry(
   pushQuad(
     [-hw, y0, -(hd - c)],
     [-hw, y0, hd - c],
-    [-hw, y1, hd - c],
-    [-hw, y1, -(hd - c)],
+    [-hw, yTopOuter, hd - c],
+    [-hw, yTopOuter, -(hd - c)],
     -1,
     0,
     0,
     1
   );
 
-  // 2: +Y Top cap (inner beveled rectangle)
+  // 2: +Y Top cap (inner beveled rectangle when bevel > 0, full sharp cap when bevel == 0)
+  const topInset = hasTopBevel ? c * 1.0 : c;
   pushQuad(
-    [-(hw - c), y1, hd - c],
-    [hw - c, y1, hd - c],
-    [hw - c, y1, -(hd - c)],
-    [-(hw - c), y1, -(hd - c)],
+    [-(hw - topInset), y1, hd - topInset],
+    [hw - topInset, y1, hd - topInset],
+    [hw - topInset, y1, -(hd - topInset)],
+    [-(hw - topInset), y1, -(hd - topInset)],
     0,
     1,
     0,
@@ -111,8 +146,8 @@ export function createBeveledPillarShaftGeometry(
   pushQuad(
     [-(hw - c), y0, hd],
     [hw - c, y0, hd],
-    [hw - c, y1, hd],
-    [-(hw - c), y1, hd],
+    [hw - c, yTopOuter, hd],
+    [-(hw - c), yTopOuter, hd],
     0,
     0,
     1,
@@ -123,66 +158,250 @@ export function createBeveledPillarShaftGeometry(
   pushQuad(
     [hw - c, y0, -hd],
     [-(hw - c), y0, -hd],
-    [-(hw - c), y1, -hd],
-    [hw - c, y1, -hd],
+    [-(hw - c), yTopOuter, -hd],
+    [hw - c, yTopOuter, -hd],
     0,
     0,
     -1,
     5
   );
 
-  // 6: 4 Vertical 45-degree corner bevel strips
-  const invSq2 = Math.SQRT1_2;
-  // Front-Right (+X, +Z)
-  pushQuad(
-    [hw - c, y0, hd],
-    [hw, y0, hd - c],
-    [hw, y1, hd - c],
-    [hw - c, y1, hd],
-    invSq2,
-    0,
-    invSq2,
-    6
-  );
-  // Back-Right (+X, -Z)
-  pushQuad(
-    [hw, y0, -(hd - c)],
-    [hw - c, y0, -hd],
-    [hw - c, y1, -hd],
-    [hw, y1, -(hd - c)],
-    invSq2,
-    0,
-    -invSq2,
-    6
-  );
-  // Back-Left (-X, -Z)
-  pushQuad(
-    [-(hw - c), y0, -hd],
-    [-hw, y0, -(hd - c)],
-    [-hw, y1, -(hd - c)],
-    [-(hw - c), y1, -hd],
-    -invSq2,
-    0,
-    -invSq2,
-    6
-  );
-  // Front-Left (-X, +Z)
-  pushQuad(
-    [-hw, y0, hd - c],
-    [-(hw - c), y0, hd],
-    [-(hw - c), y1, hd],
-    [-hw, y1, hd - c],
-    -invSq2,
-    0,
-    invSq2,
-    6
-  );
+  // 6: 4 Vertical 45-degree corner bevel strips (omitted when chamfer is 0 for crisp 90-degree corners)
+  if (hasBevel) {
+    const invSq2 = Math.SQRT1_2;
+    // Front-Right (+X, +Z)
+    pushQuad(
+      [hw - c, y0, hd],
+      [hw, y0, hd - c],
+      [hw, yTopOuter, hd - c],
+      [hw - c, yTopOuter, hd],
+      invSq2,
+      0,
+      invSq2,
+      6
+    );
+    // Back-Right (+X, -Z)
+    pushQuad(
+      [hw, y0, -(hd - c)],
+      [hw - c, y0, -hd],
+      [hw - c, yTopOuter, -hd],
+      [hw, yTopOuter, -(hd - c)],
+      invSq2,
+      0,
+      -invSq2,
+      6
+    );
+    // Back-Left (-X, -Z)
+    pushQuad(
+      [-(hw - c), y0, -hd],
+      [-hw, y0, -(hd - c)],
+      [-hw, yTopOuter, -(hd - c)],
+      [-(hw - c), yTopOuter, -hd],
+      -invSq2,
+      0,
+      -invSq2,
+      6
+    );
+    // Front-Left (-X, +Z)
+    pushQuad(
+      [-hw, y0, hd - c],
+      [-(hw - c), y0, hd],
+      [-(hw - c), yTopOuter, hd],
+      [-hw, yTopOuter, hd - c],
+      -invSq2,
+      0,
+      invSq2,
+      6
+    );
+
+    // Top edge 45-degree bevel strips & corner bevel triangles (all in material group 6)
+    if (hasTopBevel) {
+      const invSq3 = 1 / Math.sqrt(3);
+      // Front (+Z/+Y)
+      pushQuad(
+        [-(hw - c), yTopOuter, hd],
+        [hw - c, yTopOuter, hd],
+        [hw - c, y1, hd - c],
+        [-(hw - c), y1, hd - c],
+        0,
+        invSq2,
+        invSq2,
+        6
+      );
+      // Back (-Z/+Y)
+      pushQuad(
+        [hw - c, yTopOuter, -hd],
+        [-(hw - c), yTopOuter, -hd],
+        [-(hw - c), y1, -(hd - c)],
+        [hw - c, y1, -(hd - c)],
+        0,
+        invSq2,
+        -invSq2,
+        6
+      );
+      // Right (+X/+Y)
+      pushQuad(
+        [hw, yTopOuter, hd - c],
+        [hw, yTopOuter, -(hd - c)],
+        [hw - c, y1, -(hd - c)],
+        [hw - c, y1, hd - c],
+        invSq2,
+        invSq2,
+        0,
+        6
+      );
+      // Left (-X/+Y)
+      pushQuad(
+        [-hw, yTopOuter, -(hd - c)],
+        [-hw, yTopOuter, hd - c],
+        [-(hw - c), y1, hd - c],
+        [-(hw - c), y1, -(hd - c)],
+        -invSq2,
+        invSq2,
+        0,
+        6
+      );
+
+      // 4 Top corner triangles closing the top bevel ring cleanly
+      pushTri(
+        [hw - c, yTopOuter, hd],
+        [hw, yTopOuter, hd - c],
+        [hw - c, y1, hd - c],
+        invSq3,
+        invSq3,
+        invSq3,
+        6
+      );
+      pushTri(
+        [hw, yTopOuter, -(hd - c)],
+        [hw - c, yTopOuter, -hd],
+        [hw - c, y1, -(hd - c)],
+        invSq3,
+        invSq3,
+        -invSq3,
+        6
+      );
+      pushTri(
+        [-(hw - c), yTopOuter, -hd],
+        [-hw, yTopOuter, -(hd - c)],
+        [-(hw - c), y1, -(hd - c)],
+        -invSq3,
+        invSq3,
+        -invSq3,
+        6
+      );
+      pushTri(
+        [-hw, yTopOuter, hd - c],
+        [-(hw - c), yTopOuter, hd],
+        [-(hw - c), y1, hd - c],
+        -invSq3,
+        invSq3,
+        invSq3,
+        6
+      );
+    }
+  }
 
   geo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
   geo.setAttribute('normal', new THREE.Float32BufferAttribute(normals, 3));
   geo.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
   geo.setIndex(indices);
   return geo;
+}
+
+export interface DynamicPillarShaftData {
+  geometry: THREE.BufferGeometry;
+  width: number;
+  depth: number;
+  chamfer: number;
+  worldSpaceUv: boolean;
+  updateHeight: (height: number) => void;
+}
+
+/**
+ * Creates a mutable pillar shaft whose bottom stays strictly at y = 0 and top at y = height.
+ * Height changes mutate vertex Y coordinates directly (NEVER mesh.scale.y) while locking
+ * vertical UVs to world space (zero texture stretching). Defaults to chamfer = 0 (sharp 90° edges).
+ */
+export function createDynamicBeveledPillarShaftGeometry(
+  width: number,
+  depth: number,
+  chamfer = DEFAULT_PILLAR_CHAMFER,
+  initialHeight = 1.0,
+  worldSpaceUv = true
+): DynamicPillarShaftData {
+  const hw = width * 0.5;
+  const hd = depth * 0.5;
+  const c = Math.max(0, Math.min(chamfer, hw * 0.22, hd * 0.22));
+
+  // Build topology using the standard shaft builder with a positive refHeight so top bevel rings exist when c > 0
+  const baseH = Math.max(c * 4, initialHeight, 0.25);
+  const geo = createBeveledPillarShaftGeometry(width, depth, c, baseH);
+
+  const posAttr = geo.getAttribute('position') as THREE.BufferAttribute;
+  const uvAttr = geo.getAttribute('uv') as THREE.BufferAttribute;
+  const vertCount = posAttr.count;
+
+  // Classify each vertex's vertical role once from the normalized template (y0=-0.5, yTopOuter, y1=+0.5)
+  // role: 0 = bottom (y=0), 1 = topOuter (y=height - cY), 2 = topInner (y=height)
+  const vRole = new Uint8Array(vertCount);
+  const baseUvU = new Float32Array(vertCount);
+  const baseUvV = new Float32Array(vertCount);
+  for (let i = 0; i < vertCount; i++) {
+    const py = posAttr.getY(i);
+    if (py <= -0.499) {
+      vRole[i] = 0;
+    } else if (py >= 0.499) {
+      vRole[i] = 2;
+    } else {
+      vRole[i] = 1;
+    }
+    baseUvU[i] = uvAttr.getX(i);
+    baseUvV[i] = uvAttr.getY(i);
+  }
+
+  let lastAppliedH = -1;
+  const updateHeight = (rawHeight: number) => {
+    const h = Math.max(0.04, Number.isFinite(rawHeight) ? rawHeight : 0.04);
+    if (Math.abs(h - lastAppliedH) < 1e-4) return;
+    lastAppliedH = h;
+    // Keep top bevel strictly c (0.03 W), gracefully clamping only for ultra-short degenerate heights
+    const bevelY = Math.min(c, h * 0.25);
+    const yOuter = h - bevelY;
+
+    for (let i = 0; i < vertCount; i++) {
+      const role = vRole[i];
+      const y = role === 0 ? 0 : role === 1 ? yOuter : h;
+      posAttr.setY(i, y);
+
+      if (worldSpaceUv) {
+        // Group 2 (+Y top cap) and 3 (-Y bottom cap) use planar [0..1] UVs; all vertical & bevel faces lock V to world Y
+        const u = baseUvU[i];
+        const isCap =
+          (role === 2 && i >= 8 && i < 12) || (role === 0 && i >= 12 && i < 16);
+        if (!isCap) {
+          uvAttr.setXY(i, u, y);
+        }
+      }
+    }
+    posAttr.needsUpdate = true;
+    if (worldSpaceUv) {
+      uvAttr.needsUpdate = true;
+    }
+    geo.computeBoundingBox();
+    geo.computeBoundingSphere();
+  };
+
+  updateHeight(initialHeight);
+
+  return {
+    geometry: geo,
+    width,
+    depth,
+    chamfer: c,
+    worldSpaceUv,
+    updateHeight,
+  };
 }
 
 export interface RooftopSharedResources {

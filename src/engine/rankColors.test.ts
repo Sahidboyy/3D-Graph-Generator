@@ -1,10 +1,17 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
+  computeTopRankNumberPlacement,
+  DEFAULT_RANK_NUMBER_SIZE_FRAC,
+  DEFAULT_RANK_NUMBER_STYLE,
   DEFAULT_RANK_STYLE,
+  MAX_TOP_RANK_NUMBER_HEIGHT,
   resolvePillarRankPalette,
   resolveRankStyleSettings,
 } from './rankColors';
+import { PRESETS } from '../data/presets';
+import { computeAllPillarHeightPlan } from './heightModes';
+import { measureText3DWidth } from './text3d';
 import { validateTemplateConfig } from '../utils/timeline';
 
 test('Section 7: defaults keep high contrast gold/silver/bronze/white with ~8% dark outline', () => {
@@ -117,4 +124,90 @@ test('Section 7: validateTemplateConfig clamps rank style settings cleanly', () 
     assert.equal(res.data.rankGlowStrength, 0);
   }
   assert.equal(DEFAULT_RANK_STYLE.outlineThickness, 0.08);
+});
+
+test('Top-mounted 3D rank numbers resolve defaults, clamp controls, sit exact on top face, and report first 3 pillars', () => {
+  assert.equal(DEFAULT_RANK_NUMBER_STYLE, 'top3d');
+  assert.equal(DEFAULT_RANK_NUMBER_SIZE_FRAC, 0.22);
+
+  const def = resolveRankStyleSettings({});
+  assert.equal(def.style, 'top3d');
+  assert.equal(def.sizeFrac, 0.22);
+
+  const clamped = resolveRankStyleSettings({ rankNumberStyle: 'off', rankNumberSizeFrac: 0.99 });
+  assert.equal(clamped.style, 'off');
+  assert.equal(clamped.sizeFrac, 0.5);
+
+  const clampedLow = resolveRankStyleSettings({ rankNumberSizeFrac: 0.02 });
+  assert.equal(clampedLow.sizeFrac, 0.15);
+
+  // Placement math: max height 1.4, max width 0.38 W, depth 0.05 W, exact bottom contact
+  const rawW = measureText3DWidth('#50', 0.055);
+  const p = computeTopRankNumberPlacement({
+    pillarWidth: 10,
+    pillarDepth: 10,
+    rawTextWidth: rawW,
+    sizeFrac: 0.22,
+    showOutline: true,
+    faceBevelSize: 0.028,
+    outlineBevelSize: 0.0532,
+    poleX: 4.76,
+    poleZ: -3.6,
+  });
+  assert.equal(p.targetHeight, MAX_TOP_RANK_NUMBER_HEIGHT);
+  assert.ok(p.actualScale <= MAX_TOP_RANK_NUMBER_HEIGHT + 1e-6);
+  assert.ok(p.renderedWidth <= 0.38 * 10 + 1e-6);
+  assert.ok(Math.abs(p.extrusionDepth - 0.5) < 1e-6);
+  assert.ok(Math.abs(p.posY - 0.0532 * p.actualScale) < 1e-6);
+  assert.ok(Math.abs(p.posZ - (5 - 0.1 * 10)) < 1e-6);
+
+  // When pole shares similar Z depth on the right, number shifts left to avoid overlap
+  const pPoleClose = computeTopRankNumberPlacement({
+    pillarWidth: 5,
+    pillarDepth: 5,
+    rawTextWidth: measureText3DWidth('#1', 0.055),
+    sizeFrac: 0.5,
+    showOutline: false,
+    faceBevelSize: 0.028,
+    outlineBevelSize: 0.0532,
+    poleX: 0.8,
+    poleZ: 2.0,
+  });
+  assert.ok(pPoleClose.posX + pPoleClose.renderedWidth * 0.5 <= 0.8 - 0.4 + 1e-6);
+
+  // validateTemplateConfig clamps rankNumberStyle and rankNumberSizeFrac
+  const valRes = validateTemplateConfig({
+    ...PRESETS.techGiants2026,
+    rankNumberStyle: 'off',
+    rankNumberSizeFrac: 1.5,
+  });
+  assert.equal(valRes.ok, true);
+  if (valRes.ok) {
+    assert.equal(valRes.data.rankNumberStyle, 'off');
+    assert.equal(valRes.data.rankNumberSizeFrac, 0.5);
+  }
+
+  // Print actual rank number height for first 3 pillars in play order (#50, #49, #48 on techGiants2026)
+  const tech = PRESETS.techGiants2026;
+  const plan = computeAllPillarHeightPlan(tech);
+  console.log('\n[Top 3D rank number height — first 3 pillars in play order]');
+  for (let i = 0; i < 3; i++) {
+    const rankNum = tech.items.length - i;
+    const rankText = `#${rankNum}`;
+    const d = plan.dims[i];
+    const tp = computeTopRankNumberPlacement({
+      pillarWidth: d.width,
+      pillarDepth: d.depth,
+      rawTextWidth: measureText3DWidth(rankText, 0.055),
+      sizeFrac: DEFAULT_RANK_NUMBER_SIZE_FRAC,
+      showOutline: true,
+      faceBevelSize: 0.028,
+      outlineBevelSize: 0.0532,
+      poleX: d.width * 0.5 - 0.24,
+      poleZ: -d.depth * 0.36,
+    });
+    console.log(
+      `  ${rankText} ${tech.items[i].name}: W=${d.width.toFixed(2)} targetH=${tp.targetHeight.toFixed(2)} actualH=${tp.actualScale.toFixed(2)} depth=${tp.extrusionDepth.toFixed(2)}`
+    );
+  }
 });

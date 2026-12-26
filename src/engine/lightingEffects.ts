@@ -258,17 +258,18 @@ export function evaluateLightingStyleHint(
   const shadow = sanitizeShadowIntensity(rawShadowPct);
   const bloom = sanitizeBloomIntensity(rawBloomPct);
   const floor = FLOOR_STYLE_MAP[floorStyle] ?? FLOOR_STYLE_MAP.glossyTiles;
-  const pillar = PILLAR_STYLE_MAP[pillarStyle] ?? PILLAR_STYLE_MAP.boldTiles;
+  const pillar = PILLAR_STYLE_MAP[pillarStyle] ?? PILLAR_STYLE_MAP.brushedSteel;
   const accentLum = relativeLuminanceHex(accentColor);
 
   const isDarkPillar =
-    pillarStyle === 'stoneMonolith' ||
-    pillarStyle === 'neonWireframe' ||
-    (colorMode === 'singleAccent' && accentLum < 0.08 && pillarStyle !== 'goldBars');
+    pillarStyle === 'carbonFibre' ||
+    pillarStyle === 'neonGrid' ||
+    (colorMode === 'singleAccent' && accentLum < 0.08 && pillar.supportsAccent);
 
   const isLightPillar =
-    pillarStyle === 'concreteBrutalist' ||
-    pillarStyle === 'goldBars' ||
+    pillarStyle === 'concrete' ||
+    pillarStyle === 'marble' ||
+    pillarStyle === 'polishedMetal' ||
     (colorMode === 'singleAccent' && accentLum > 0.62);
 
   if ((floor.tone === 'dark' && isDarkPillar && shadow >= 120) || (floorStyle === 'darkMirror' && shadow >= 135)) {
@@ -313,11 +314,11 @@ export function evaluateLightingStyleHint(
 
   if (
     bloom === 0 &&
-    (pillarStyle === 'neonWireframe' || pillarStyle === 'holographic' || floorStyle === 'darkMirror')
+    (pillarStyle === 'neonGrid' || pillarStyle === 'frostedGlass' || floorStyle === 'darkMirror')
   ) {
     return {
       level: 'tip',
-      message: `Tip: ${pillarStyle === 'neonWireframe' || pillarStyle === 'holographic' ? pillar.label : floor.label} looks extra crisp with subtle Bloom.`,
+      message: `Tip: ${pillarStyle === 'neonGrid' || pillarStyle === 'frostedGlass' ? pillar.label : floor.label} looks extra crisp with subtle Bloom.`,
       suggestedActionLabel: 'Try 35% Bloom',
       suggestedPatch: { bloomIntensity: 35 },
     };

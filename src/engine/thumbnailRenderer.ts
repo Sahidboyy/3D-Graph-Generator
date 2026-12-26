@@ -60,7 +60,12 @@ import {
   getFlagAssetUrl,
   updateBoldTilesFlagPanelCanvas,
   updateFlagTextureFromImage,
+  type FlagPanelRenderResult,
 } from './textures';
+import {
+  computeFlagPanelDimensions,
+  DEFAULT_FLAG_ASPECT_RATIO,
+} from './flagUtils';
 import {
   createPooledText3DLine,
   createText3DGlyphCache,
@@ -177,10 +182,9 @@ function renderThumbnailItemPanelCanvas(
   config: VideoTemplateConfig,
   isFlagEntry: boolean,
   imageCache: Map<string, HTMLImageElement>
-): void {
+): FlagPanelRenderResult {
   if (isFlagEntry) {
-    updateBoldTilesFlagPanelCanvas(canvas, entry, config, imageCache);
-    return;
+    return updateBoldTilesFlagPanelCanvas(canvas, entry, config, imageCache);
   }
 
   const ctx = canvas.getContext('2d')!;
@@ -219,7 +223,7 @@ function renderThumbnailItemPanelCanvas(
       const dx = innerX + (innerW - dw) * 0.5;
       const dy = innerY + (innerH - dh) * 0.5;
       ctx.drawImage(img, dx, dy, dw, dh);
-      return;
+      return { aspectRatio: W / Math.max(1, H), hasTransparentCutout: false };
     }
     let sx = 0;
     let sy = 0;
@@ -233,7 +237,7 @@ function renderThumbnailItemPanelCanvas(
       sy = Math.max(0, (img.naturalHeight - sh) * 0.08);
     }
     ctx.drawImage(img, sx, sy, sw, sh, innerX, innerY, innerW, innerH);
-    return;
+    return { aspectRatio: W / Math.max(1, H), hasTransparentCutout: false };
   }
 
   drawPortraitOrAvatar(
@@ -247,6 +251,7 @@ function renderThumbnailItemPanelCanvas(
     imageCache,
     undefined
   );
+  return { aspectRatio: W / Math.max(1, H), hasTransparentCutout: false };
 }
 
 function drawMysteryQuestionPanel(canvas: HTMLCanvasElement): void {
@@ -2266,17 +2271,19 @@ export async function renderVideoThumbnailToCanvas(
       ? 0.92
       : isSpotlightNo1
         ? 0.36
-        : look.pillarStyle === 'goldBars'
+        : look.pillarStyle === 'polishedMetal'
           ? skyCfg.nightMode
-            ? 1.08
-            : 0.9
-          : look.pillarStyle === 'glassSkyscraper'
-            ? 0.92
-            : look.pillarStyle === 'holographic'
-              ? 0.64
-              : isLadder || isPromptStyle
-                ? 0.22
-                : 0.28
+            ? 1.15
+            : 1.05
+          : look.pillarStyle === 'brushedSteel'
+            ? 0.78
+            : look.pillarStyle === 'carbonFibre'
+              ? 0.72
+              : look.pillarStyle === 'frostedGlass'
+                ? 0.68
+                : isLadder || isPromptStyle
+                  ? 0.22
+                  : 0.28
   ) * skyCfg.def.envBoost * (0.72 + 0.28 * skyCfg.brightnessFactor);
 
   scene.environment = cinematicEnv.envMap;
@@ -2453,7 +2460,10 @@ export async function renderVideoThumbnailToCanvas(
       scene.add(shadowPlane);
       disposables.push(shadowGeo, shadowMat);
 
-      const styleBasePool = createPillarStyleBasePool(look.pillarStyle, maxAniso);
+      const styleBasePool = createPillarStyleBasePool(look.pillarStyle, maxAniso, 'high', {
+        metalVariant: look.pillarMetalVariant,
+        marbleVariant: look.pillarMarbleVariant,
+      });
       const contactAoGeo = new THREE.PlaneGeometry(1, 1);
       const contactAoMat = new THREE.MeshBasicMaterial({
         map: cinematicEnv.contactAoTex,
@@ -2785,6 +2795,14 @@ export async function renderVideoThumbnailToCanvas(
           sideScale,
           boostHighlight: isBrightNo2,
           isThumbnail: true,
+          quality: 'high',
+          roughnessOffset: look.pillarRoughnessOffset,
+          metalnessOffset: look.pillarMetalnessOffset,
+          textureScale: look.pillarTextureScale,
+          solidFinish: look.pillarSolidFinish,
+          metalVariant: look.pillarMetalVariant,
+          marbleVariant: look.pillarMarbleVariant,
+          brushedTopBand: look.pillarBrushedTopBand,
         });
         if (spec.metalFinish) {
           for (const mat of matSet.materialsArray) {
@@ -2900,7 +2918,7 @@ export async function renderVideoThumbnailToCanvas(
             rankCenterY = topVisibleY - rankH * 0.45;
             panelCenterY = topVisibleY - rankH * (isNo1Real ? 1.42 : 1.15) - panelH * 0.5;
           } else {
-            rankCenterY = effHeight + (look.pillarStyle === 'candyBlocks' ? 0.24 : 0.16);
+            rankCenterY = effHeight + 0.16;
             const maxPanelH = Math.max(0.55, effHeight - nameH - 0.45);
             if (panelH > maxPanelH) {
               panelH = maxPanelH;
@@ -2936,6 +2954,10 @@ export async function renderVideoThumbnailToCanvas(
         const panelCanvas = document.createElement('canvas');
         panelCanvas.width = isLadder || isPromptStyle ? 800 : 960;
         panelCanvas.height = Math.max(128, Math.round(panelCanvas.width * (panelH / panelW)));
+        let panelRenderRes: FlagPanelRenderResult = {
+          aspectRatio: panelW / Math.max(0.01, panelH),
+          hasTransparentCutout: false,
+        };
         if (spec.isGlowingRedMystery) {
           drawGlowingRedQuestionPanel(panelCanvas);
         } else if (spec.isMystery) {
@@ -2943,7 +2965,7 @@ export async function renderVideoThumbnailToCanvas(
         } else if (!showIcons) {
           drawBlankRoundedDarkPanelCanvas(panelCanvas);
         } else {
-          renderThumbnailItemPanelCanvas(
+          panelRenderRes = renderThumbnailItemPanelCanvas(
             panelCanvas,
             spec.item,
             config,
@@ -2952,31 +2974,49 @@ export async function renderVideoThumbnailToCanvas(
           );
         }
 
+        const fittedPanel =
+          isFlagEntry && showIcons && !spec.isMystery && !spec.isGlowingRedMystery
+            ? computeFlagPanelDimensions(panelW, panelH, panelRenderRes.aspectRatio)
+            : { width: panelW, height: panelH };
+
         const panelTex = new THREE.CanvasTexture(panelCanvas);
         panelTex.colorSpace = THREE.SRGBColorSpace;
-        panelTex.anisotropy = maxAniso;
-        const panelGeo = new THREE.PlaneGeometry(panelW, panelH);
+        panelTex.wrapS = THREE.ClampToEdgeWrapping;
+        panelTex.wrapT = THREE.ClampToEdgeWrapping;
+        panelTex.generateMipmaps = true;
+        panelTex.minFilter = THREE.LinearMipmapLinearFilter;
+        panelTex.magFilter = THREE.LinearFilter;
+        panelTex.anisotropy = Math.min(4, maxAniso);
+        const panelGeo = new THREE.PlaneGeometry(fittedPanel.width, fittedPanel.height);
         const panelMat = new THREE.MeshBasicMaterial({
           map: panelTex,
           toneMapped: false,
-          transparent: !showIcons || Boolean(spec.isGlowingRedMystery),
+          transparent:
+            panelRenderRes.hasTransparentCutout ||
+            !showIcons ||
+            Boolean(spec.isGlowingRedMystery),
+          alphaTest: panelRenderRes.hasTransparentCutout ? 0.45 : 0,
         });
         const panelMesh = new THREE.Mesh(panelGeo, panelMat);
         panelMesh.position.set(0, panelCenterY, spec.depth * 0.5 + 0.036);
         markCrispOverlaySubtree(panelMesh);
 
-        if (matSet.needsOpaqueBackingForPanel) {
+        if (matSet.needsOpaqueBackingForPanel && !panelRenderRes.hasTransparentCutout) {
           const backingMesh = new THREE.Mesh(panelBackingGeo, panelBackingMat);
-          backingMesh.scale.set(panelW + 0.08, panelH + 0.08, 1);
+          backingMesh.scale.set(fittedPanel.width + 0.08, fittedPanel.height + 0.08, 1);
           backingMesh.position.set(0, panelCenterY, spec.depth * 0.5 + 0.025);
           markCrispOverlaySubtree(backingMesh);
           root.add(backingMesh);
         }
 
         const shadowPad = isLadder || isPromptStyle ? 0.2 : 0.3;
-        const panelShadowGeo = new THREE.PlaneGeometry(panelW + shadowPad, panelH + shadowPad);
+        const panelShadowGeo = new THREE.PlaneGeometry(
+          fittedPanel.width + shadowPad,
+          fittedPanel.height + shadowPad
+        );
         const panelShadowMesh = new THREE.Mesh(panelShadowGeo, panelDropShadowMat);
         panelShadowMesh.position.set(0.06, panelCenterY - 0.08, spec.depth * 0.5 + 0.018);
+        panelShadowMesh.visible = !panelRenderRes.hasTransparentCutout;
         markCrispOverlaySubtree(panelShadowMesh);
 
         root.add(panelShadowMesh, panelMesh);
@@ -3152,14 +3192,24 @@ export async function renderVideoThumbnailToCanvas(
             finialMesh.position.set(poleX, effHeight + 1.94, poleZ);
 
             const flagTex = createFlagTexture(spec.item.country, maxAniso);
+            let flagMeta = {
+              aspectRatio: DEFAULT_FLAG_ASPECT_RATIO,
+              hasTransparentCutout: spec.item.country.trim().toLowerCase().includes('nepal'),
+            };
             if (flagUrl) {
               const loadedFlag = imageCache.get(flagUrl);
               if (loadedFlag && loadedFlag.complete && loadedFlag.naturalWidth > 0) {
-                updateFlagTextureFromImage(flagTex, loadedFlag);
+                flagMeta = updateFlagTextureFromImage(flagTex, loadedFlag);
               }
             }
-            const clothW = Math.max(1.25, spec.width * 0.42);
-            const clothH = clothW * 0.62;
+            const maxClothW = Math.max(1.25, spec.width * 0.42);
+            const fittedCloth = computeFlagPanelDimensions(
+              maxClothW,
+              maxClothW * 0.9,
+              flagMeta.aspectRatio
+            );
+            const clothW = fittedCloth.width;
+            const clothH = fittedCloth.height;
             const clothSim = createFlagClothSim(clothW, clothH, 16, 10, idx * 1.4 + 0.6);
             updateClothSimAtTime(clothSim, 1.35);
 
@@ -3175,6 +3225,8 @@ export async function renderVideoThumbnailToCanvas(
               ),
               roughness: 0.72,
               metalness: 0.0,
+              transparent: flagMeta.hasTransparentCutout,
+              alphaTest: flagMeta.hasTransparentCutout ? 0.45 : 0,
               side: THREE.DoubleSide,
             });
             const flagMesh = new THREE.Mesh(clothSim.geometry, flagMat);

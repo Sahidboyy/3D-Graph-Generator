@@ -10,13 +10,21 @@ import {
 import type {
   FloorStyleId,
   PillarColorMode,
+  PillarGraniteVariant,
+  PillarMarbleVariant,
+  PillarMetalVariant,
+  PillarSolidFinish,
   PillarStyleId,
   VideoTemplateConfig,
 } from '../types/template';
 import {
   FLOOR_STYLES,
+  GRANITE_VARIANT_OPTIONS,
   LOOK_PRESETS,
+  MARBLE_VARIANT_OPTIONS,
+  METAL_VARIANT_OPTIONS,
   PILLAR_STYLES,
+  SOLID_FINISH_OPTIONS,
   buildRandomLookPatch,
   buildResetLookPatch,
   deriveSecondaryGradientHex,
@@ -135,6 +143,13 @@ function FloorThumbSvg({ def }: { def: FloorStyleDef }) {
 
 function PillarThumbSvg({ def, accent }: { def: PillarStyleDef; accent: string }) {
   const uid = useId().replace(/:/g, '');
+  const primaryStop =
+    def.id === 'boldTiles' ||
+    def.id === 'solidColor' ||
+    def.id === 'glossyPlain' ||
+    def.id === 'graniteSpeckle'
+      ? accent
+      : def.swatchPrimary;
   return (
     <svg
       viewBox="0 0 44 28"
@@ -145,7 +160,7 @@ function PillarThumbSvg({ def, accent }: { def: PillarStyleDef; accent: string }
     >
       <defs>
         <linearGradient id={`pgrad-${uid}`} x1="0" y1="0" x2="0" y2="1">
-          <stop offset="0%" stopColor={def.id === 'boldTiles' || def.id === 'candyBlocks' ? accent : def.swatchPrimary} />
+          <stop offset="0%" stopColor={primaryStop} />
           <stop offset="100%" stopColor={def.swatchSecondary} />
         </linearGradient>
       </defs>
@@ -154,101 +169,123 @@ function PillarThumbSvg({ def, accent }: { def: PillarStyleDef; accent: string }
       <polygon
         points="11,5 25,5 25,27 11,27"
         fill={`url(#pgrad-${uid})`}
-        opacity={def.id === 'holographic' ? 0.84 : 1}
+        opacity={def.id === 'frostedGlass' ? 0.85 : 1}
       />
       <polygon
         points="25,5 32,8 32,27 25,27"
         fill={def.swatchSecondary}
-        opacity={def.id === 'holographic' ? 0.7 : 0.92}
+        opacity={def.id === 'frostedGlass' ? 0.72 : 0.92}
       />
 
-      {def.id === 'boldTiles' && (
-        <g stroke="rgba(255,255,255,0.45)" strokeWidth="0.8">
+      {def.id === 'graniteSpeckle' && (
+        <g>
+          <circle cx="13.5" cy="9" r="0.8" fill="rgba(255,255,255,0.55)" />
+          <circle cx="18.2" cy="7.8" r="0.65" fill="rgba(15,23,42,0.52)" />
+          <circle cx="22.1" cy="11.2" r="0.75" fill="rgba(255,255,255,0.45)" />
+          <circle cx="15.1" cy="14.5" r="0.7" fill="rgba(15,23,42,0.48)" />
+          <circle cx="20.4" cy="16.8" r="0.85" fill="rgba(255,255,255,0.48)" />
+          <circle cx="13.2" cy="20.4" r="0.75" fill="rgba(15,23,42,0.55)" />
+          <circle cx="18.9" cy="22.2" r="0.7" fill="rgba(255,255,255,0.42)" />
+          <circle cx="23.0" cy="24.5" r="0.75" fill="rgba(15,23,42,0.5)" />
+        </g>
+      )}
+
+      {def.id === 'glossyPlain' && (
+        <polygon points="12.2,5.5 16.4,5.5 13.8,26.5 12,26.5" fill="#ffffff" opacity="0.34" />
+      )}
+
+      {def.id === 'brushedSteel' && (
+        <g>
+          <rect x="11" y="5" width="14" height="3.2" fill={accent} opacity="0.92" />
+          <g stroke="rgba(255,255,255,0.28)" strokeWidth="0.6">
+            <line x1="11" y1="11" x2="25" y2="11" />
+            <line x1="11" y1="14.5" x2="25" y2="14.5" />
+            <line x1="11" y1="18" x2="25" y2="18" />
+            <line x1="11" y1="21.5" x2="25" y2="21.5" />
+          </g>
+        </g>
+      )}
+
+      {def.id === 'moneyStack' && (
+        <g>
+          <g stroke="#14532d" strokeWidth="0.65" opacity="0.72">
+            <line x1="11" y1="8.5" x2="25" y2="8.5" />
+            <line x1="11" y1="12" x2="25" y2="12" />
+            <line x1="11" y1="20" x2="25" y2="20" />
+            <line x1="11" y1="23.5" x2="25" y2="23.5" />
+          </g>
+          <rect x="11" y="14.5" width="14" height="3.2" fill="#f3e8c4" stroke="#166534" strokeWidth="0.4" />
+        </g>
+      )}
+
+      {def.id === 'grayTiles' && (
+        <g stroke="#475569" strokeWidth="0.85">
           <line x1="11" y1="12" x2="25" y2="12" />
           <line x1="11" y1="19" x2="25" y2="19" />
           <line x1="18" y1="5" x2="18" y2="27" />
         </g>
       )}
 
-      {def.id === 'glassSkyscraper' && (
+      {def.id === 'solidColor' && (
+        <polygon points="12.2,6 15.8,6 13.6,26 12.2,26" fill="#ffffff" opacity="0.22" />
+      )}
+
+      {def.id === 'polishedMetal' && (
         <g>
-          <polygon points="12,6 19,6 13,26 12,26" fill="#ffffff" opacity="0.26" />
-          <g stroke="#334155" strokeWidth="0.9">
-            <line x1="11" y1="11" x2="25" y2="11" />
-            <line x1="11" y1="17" x2="25" y2="17" />
-            <line x1="11" y1="23" x2="25" y2="23" />
-            <line x1="18" y1="5" x2="18" y2="27" />
-          </g>
+          <polygon points="12,5 17,5 14,27 11.5,27" fill="#ffffff" opacity="0.52" />
+          <polygon points="20,5 22.5,5 19.5,27 17.5,27" fill="#ffffff" opacity="0.24" />
         </g>
       )}
 
-      {def.id === 'goldBars' && (
-        <g>
-          <polygon points="12,6 16,6 14,26 12,26" fill="#fef9c3" opacity="0.48" />
-          <rect x="13" y="9" width="10" height="15" fill="none" stroke="#92400e" strokeWidth="0.8" />
-          <line x1="11" y1="16" x2="25" y2="16" stroke="#b45309" strokeWidth="0.9" />
+      {def.id === 'marble' && (
+        <g stroke="#64748b" strokeWidth="0.85" fill="none" opacity="0.72">
+          <path d="M11 9 Q16 11 19 15 T25 22" />
+          <path d="M11 19 Q17 17 24 12" />
         </g>
       )}
 
-      {def.id === 'neonWireframe' && (
-        <g fill="none" stroke={accent} strokeWidth="1.2">
+      {def.id === 'carbonFibre' && (
+        <g stroke="#334155" strokeWidth="0.9">
+          <line x1="11" y1="9" x2="15" y2="5" />
+          <line x1="11" y1="15" x2="21" y2="5" />
+          <line x1="11" y1="21" x2="25" y2="7" />
+          <line x1="12" y1="27" x2="25" y2="14" />
+          <line x1="18" y1="27" x2="25" y2="20" />
+        </g>
+      )}
+
+      {def.id === 'concrete' && (
+        <g>
+          <line x1="11" y1="15" x2="25" y2="15" stroke="#64748b" strokeWidth="0.85" />
+          <circle cx="14" cy="9" r="0.75" fill="#475569" />
+          <circle cx="21" cy="10" r="0.75" fill="#475569" />
+          <circle cx="15" cy="21" r="0.75" fill="#475569" />
+          <circle cx="22" cy="23" r="0.75" fill="#475569" />
+        </g>
+      )}
+
+      {def.id === 'frostedGlass' && (
+        <g>
+          <rect x="11.4" y="5.4" width="13.2" height="21.2" fill="none" stroke="#e0f2fe" strokeWidth="1" opacity="0.9" />
+          <polygon points="12.5,6 17.5,6 13,26 12.2,26" fill="#ffffff" opacity="0.34" />
+        </g>
+      )}
+
+      {def.id === 'neonGrid' && (
+        <g fill="none" stroke={accent} strokeWidth="1.05">
           <rect x="11.5" y="5.5" width="13.5" height="21.5" />
+          <line x1="11.5" y1="12.5" x2="25" y2="12.5" strokeOpacity="0.75" />
+          <line x1="11.5" y1="19.5" x2="25" y2="19.5" strokeOpacity="0.75" />
+          <line x1="18.2" y1="5.5" x2="18.2" y2="27" strokeOpacity="0.75" />
           <polyline points="25,5.5 31.5,8.5 31.5,27 25,27" />
         </g>
       )}
 
-      {def.id === 'brick' && (
-        <g stroke="#e2d5c8" strokeWidth="0.7" opacity="0.85">
-          <line x1="11" y1="10" x2="25" y2="10" />
-          <line x1="11" y1="15" x2="25" y2="15" />
-          <line x1="11" y1="20" x2="25" y2="20" />
-          <line x1="11" y1="25" x2="25" y2="25" />
-          <line x1="18" y1="5" x2="18" y2="10" />
-          <line x1="15" y1="10" x2="15" y2="15" />
-          <line x1="21" y1="10" x2="21" y2="15" />
-          <line x1="18" y1="15" x2="18" y2="20" />
-        </g>
-      )}
-
-      {def.id === 'stoneMonolith' && (
-        <g>
-          <rect x="12" y="6" width="12" height="20" fill="none" stroke="#475569" strokeWidth="0.8" />
-          <line x1="11" y1="16" x2="25" y2="16" stroke="#0f172a" strokeWidth="0.9" />
-        </g>
-      )}
-
-      {def.id === 'concreteBrutalist' && (
-        <g>
-          <line x1="11" y1="15" x2="25" y2="15" stroke="#64748b" strokeWidth="0.9" />
-          <circle cx="14" cy="9" r="0.8" fill="#475569" />
-          <circle cx="22" cy="9" r="0.8" fill="#475569" />
-          <circle cx="14" cy="20" r="0.8" fill="#475569" />
-          <circle cx="22" cy="20" r="0.8" fill="#475569" />
-        </g>
-      )}
-
-      {def.id === 'candyBlocks' && (
-        <g>
-          <rect x="13" y="2.5" width="4" height="2.6" rx="0.8" fill={accent} />
-          <rect x="19" y="2.5" width="4" height="2.6" rx="0.8" fill={accent} />
-          <line x1="13" y1="7" x2="13" y2="25" stroke="#ffffff" strokeWidth="1.2" opacity="0.45" />
-        </g>
-      )}
-
-      {def.id === 'paperCut' && (
-        <g stroke="rgba(15,23,42,0.22)" strokeWidth="0.9" fill="none">
-          <path d="M11 11 Q18 9 25 11" />
-          <path d="M11 17 Q18 15 25 17" />
-          <path d="M11 23 Q18 21 25 23" />
-        </g>
-      )}
-
-      {def.id === 'holographic' && (
-        <g>
-          <rect x="11" y="5" width="14" height="22" fill="none" stroke="#67e8f9" strokeWidth="1" />
-          <line x1="11" y1="10" x2="25" y2="10" stroke="#a5f3fc" strokeWidth="0.6" opacity="0.7" />
-          <line x1="11" y1="15" x2="25" y2="15" stroke="#c4b5fd" strokeWidth="0.6" opacity="0.7" />
-          <line x1="11" y1="20" x2="25" y2="20" stroke="#a5f3fc" strokeWidth="0.6" opacity="0.7" />
+      {def.id === 'boldTiles' && (
+        <g stroke="rgba(255,255,255,0.48)" strokeWidth="0.8">
+          <line x1="11" y1="12" x2="25" y2="12" />
+          <line x1="11" y1="19" x2="25" y2="19" />
+          <line x1="18" y1="5" x2="18" y2="27" />
         </g>
       )}
     </svg>
@@ -266,6 +303,10 @@ export const LookStylePicker: React.FC<LookStylePickerProps> = ({
   const [openMenu, setOpenMenu] = useState<'floor' | 'pillar' | null>(null);
   const containerRef = useRef<HTMLDivElement | null>(null);
   const reflectionId = useId();
+  const roughnessId = useId();
+  const metalnessId = useId();
+  const texScaleId = useId();
+  const microDetailId = useId();
   const accentId = useId();
   const secondaryId = useId();
 
@@ -292,7 +333,8 @@ export const LookStylePicker: React.FC<LookStylePickerProps> = ({
     look.pillarStyle,
     look.pillarColorMode,
     look.pillarAccentColor,
-    look.floorReflection
+    look.floorReflection,
+    look.pillarMarbleVariant
   );
 
   const handleSelectFloor = (id: FloorStyleId) => {
@@ -359,6 +401,15 @@ export const LookStylePicker: React.FC<LookStylePickerProps> = ({
                     pillarStyle: preset.pillarStyle,
                     floorReflection: preset.floorReflection,
                     pillarColorMode: preset.pillarColorMode,
+                    pillarRoughnessOffset: 0,
+                    pillarMetalnessOffset: 0,
+                    pillarTextureScale: 1.0,
+                    ...(preset.pillarMetalVariant
+                      ? { pillarMetalVariant: preset.pillarMetalVariant }
+                      : {}),
+                    ...(preset.pillarMarbleVariant
+                      ? { pillarMarbleVariant: preset.pillarMarbleVariant }
+                      : {}),
                     ...(preset.pillarAccentColor
                       ? {
                           pillarAccentColor: preset.pillarAccentColor,
@@ -477,9 +528,9 @@ export const LookStylePicker: React.FC<LookStylePickerProps> = ({
         />
       </div>
 
-      {/* Pillar Style Thumbnail Dropdown */}
+      {/* Pillar Material Thumbnail Dropdown */}
       <div className="relative">
-        <span className="text-zinc-400 font-medium block mb-1.5">Pillar Style</span>
+        <span className="text-zinc-400 font-medium block mb-1.5">Pillar Material</span>
         <button
           type="button"
           id="tpl-pillar-style"
@@ -510,7 +561,7 @@ export const LookStylePicker: React.FC<LookStylePickerProps> = ({
         {openMenu === 'pillar' && (
           <div
             role="listbox"
-            aria-label="Pillar Style"
+            aria-label="Pillar Material"
             data-testid="pillar-style-listbox"
             className="absolute left-0 right-0 z-30 mt-1 max-h-64 overflow-y-auto rounded-lg border border-zinc-700 bg-[#121215] p-1 shadow-xl"
           >
@@ -544,6 +595,215 @@ export const LookStylePicker: React.FC<LookStylePickerProps> = ({
             })}
           </div>
         )}
+      </div>
+
+      {/* Material Sub-options (Granite / Finish / Metal / Marble / Brushed Accent Band) */}
+      {look.pillarStyle === 'graniteSpeckle' && (
+        <div>
+          <span className="text-[11px] text-zinc-400 font-medium block mb-1">Granite Grain</span>
+          <div className="grid grid-cols-2 gap-1 bg-[#09090b] border border-zinc-800 rounded-lg p-1">
+            {GRANITE_VARIANT_OPTIONS.map((opt) => {
+              const active = look.pillarGraniteVariant === opt.id;
+              return (
+                <button
+                  key={opt.id}
+                  type="button"
+                  data-testid={`granite-variant-${opt.id}`}
+                  onClick={() => onPatchConfig({ pillarGraniteVariant: opt.id as PillarGraniteVariant })}
+                  className={`py-1 px-1.5 rounded-md text-[11px] font-medium transition-colors ${
+                    active
+                      ? 'bg-[#dc2626] text-white'
+                      : 'text-zinc-400 hover:text-zinc-100 hover:bg-zinc-800/60'
+                  }`}
+                >
+                  {opt.label}
+                </button>
+              );
+            })}
+          </div>
+        </div>
+      )}
+
+      {look.pillarStyle === 'brushedSteel' && (
+        <label className="flex items-center justify-between gap-2 bg-[#09090b] border border-zinc-800 rounded-lg px-2.5 py-1.5 cursor-pointer">
+          <span className="text-[11px] text-zinc-300 font-medium">Coloured top accent band</span>
+          <input
+            type="checkbox"
+            data-testid="brushed-top-band-toggle"
+            checked={look.pillarBrushedTopBand}
+            onChange={(e) => onPatchConfig({ pillarBrushedTopBand: e.target.checked })}
+            className="accent-[#dc2626] cursor-pointer"
+          />
+        </label>
+      )}
+
+      {look.pillarStyle === 'solidColor' && (
+        <div>
+          <span className="text-[11px] text-zinc-400 font-medium block mb-1">Surface Finish</span>
+          <div className="grid grid-cols-3 gap-1 bg-[#09090b] border border-zinc-800 rounded-lg p-1">
+            {SOLID_FINISH_OPTIONS.map((opt) => {
+              const active = look.pillarSolidFinish === opt.id;
+              return (
+                <button
+                  key={opt.id}
+                  type="button"
+                  data-testid={`solid-finish-${opt.id}`}
+                  onClick={() => onPatchConfig({ pillarSolidFinish: opt.id as PillarSolidFinish })}
+                  className={`py-1 px-1.5 rounded-md text-[11px] font-medium transition-colors ${
+                    active
+                      ? 'bg-[#dc2626] text-white'
+                      : 'text-zinc-400 hover:text-zinc-100 hover:bg-zinc-800/60'
+                  }`}
+                >
+                  {opt.label}
+                </button>
+              );
+            })}
+          </div>
+        </div>
+      )}
+
+      {look.pillarStyle === 'polishedMetal' && (
+        <div>
+          <span className="text-[11px] text-zinc-400 font-medium block mb-1">Metal Alloy</span>
+          <div className="grid grid-cols-5 gap-1 bg-[#09090b] border border-zinc-800 rounded-lg p-1">
+            {METAL_VARIANT_OPTIONS.map((opt) => {
+              const active = look.pillarMetalVariant === opt.id;
+              return (
+                <button
+                  key={opt.id}
+                  type="button"
+                  data-testid={`metal-variant-${opt.id}`}
+                  onClick={() => onPatchConfig({ pillarMetalVariant: opt.id as PillarMetalVariant })}
+                  className={`py-1 px-1 rounded-md text-[10px] font-medium transition-colors truncate ${
+                    active
+                      ? 'bg-[#dc2626] text-white'
+                      : 'text-zinc-400 hover:text-zinc-100 hover:bg-zinc-800/60'
+                  }`}
+                >
+                  {opt.label}
+                </button>
+              );
+            })}
+          </div>
+        </div>
+      )}
+
+      {look.pillarStyle === 'marble' && (
+        <div>
+          <span className="text-[11px] text-zinc-400 font-medium block mb-1">Marble Slab</span>
+          <div className="grid grid-cols-2 gap-1 bg-[#09090b] border border-zinc-800 rounded-lg p-1">
+            {MARBLE_VARIANT_OPTIONS.map((opt) => {
+              const active = look.pillarMarbleVariant === opt.id;
+              return (
+                <button
+                  key={opt.id}
+                  type="button"
+                  data-testid={`marble-variant-${opt.id}`}
+                  onClick={() => onPatchConfig({ pillarMarbleVariant: opt.id as PillarMarbleVariant })}
+                  className={`py-1 px-1.5 rounded-md text-[11px] font-medium transition-colors ${
+                    active
+                      ? 'bg-[#dc2626] text-white'
+                      : 'text-zinc-400 hover:text-zinc-100 hover:bg-zinc-800/60'
+                  }`}
+                >
+                  {opt.label}
+                </button>
+              );
+            })}
+          </div>
+        </div>
+      )}
+
+      {/* Material Tuning Sliders: Roughness offset, Metalness offset, Texture scale */}
+      <div className="flex flex-col gap-2 bg-[#09090b] border border-zinc-800 rounded-lg p-2.5">
+        <div>
+          <div className="flex items-center justify-between mb-0.5 text-[11px]">
+            <label htmlFor={roughnessId} className="text-zinc-400 font-medium">
+              Roughness Offset
+            </label>
+            <span className="text-zinc-200 font-semibold tabular-nums">
+              {look.pillarRoughnessOffset >= 0 ? `+${look.pillarRoughnessOffset.toFixed(2)}` : look.pillarRoughnessOffset.toFixed(2)}
+            </span>
+          </div>
+          <input
+            id={roughnessId}
+            data-testid="pillar-roughness-slider"
+            type="range"
+            min={-0.4}
+            max={0.4}
+            step={0.02}
+            value={look.pillarRoughnessOffset}
+            onChange={(e) => onPatchConfig({ pillarRoughnessOffset: Number(e.target.value) })}
+            className="w-full accent-[#dc2626] cursor-pointer"
+          />
+        </div>
+
+        <div>
+          <div className="flex items-center justify-between mb-0.5 text-[11px]">
+            <label htmlFor={metalnessId} className="text-zinc-400 font-medium">
+              Metalness Offset
+            </label>
+            <span className="text-zinc-200 font-semibold tabular-nums">
+              {look.pillarMetalnessOffset >= 0 ? `+${look.pillarMetalnessOffset.toFixed(2)}` : look.pillarMetalnessOffset.toFixed(2)}
+            </span>
+          </div>
+          <input
+            id={metalnessId}
+            data-testid="pillar-metalness-slider"
+            type="range"
+            min={-0.5}
+            max={0.5}
+            step={0.02}
+            value={look.pillarMetalnessOffset}
+            onChange={(e) => onPatchConfig({ pillarMetalnessOffset: Number(e.target.value) })}
+            className="w-full accent-[#dc2626] cursor-pointer"
+          />
+        </div>
+
+        <div>
+          <div className="flex items-center justify-between mb-0.5 text-[11px]">
+            <label htmlFor={texScaleId} className="text-zinc-400 font-medium">
+              Texture Scale
+            </label>
+            <span className="text-zinc-200 font-semibold tabular-nums">
+              {look.pillarTextureScale.toFixed(2)}×
+            </span>
+          </div>
+          <input
+            id={texScaleId}
+            data-testid="pillar-tex-scale-slider"
+            type="range"
+            min={0.4}
+            max={2.5}
+            step={0.05}
+            value={look.pillarTextureScale}
+            onChange={(e) => onPatchConfig({ pillarTextureScale: Number(e.target.value) })}
+            className="w-full accent-[#dc2626] cursor-pointer"
+          />
+        </div>
+
+        <div>
+          <div className="flex items-center justify-between mb-0.5 text-[11px]">
+            <label htmlFor={microDetailId} className="text-zinc-400 font-medium">
+              Micro Detail
+            </label>
+            <span className="text-zinc-200 font-semibold tabular-nums" data-testid="pillar-micro-detail-value">
+              {Math.round(look.pillarMicroDetail)}%
+            </span>
+          </div>
+          <input
+            id={microDetailId}
+            data-testid="pillar-micro-detail-slider"
+            type="range"
+            min={0}
+            max={100}
+            step={1}
+            value={look.pillarMicroDetail}
+            onChange={(e) => onPatchConfig({ pillarMicroDetail: Number(e.target.value) })}
+            className="w-full accent-sky-400 cursor-pointer"
+          />
+        </div>
       </div>
 
       {/* Pillar Colour Mode */}

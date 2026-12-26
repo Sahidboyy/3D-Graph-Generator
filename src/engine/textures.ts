@@ -2,6 +2,13 @@ import * as THREE from 'three';
 import type { RankingItem, ThemeId, VideoTemplateConfig } from '../types/template';
 import { computeDownscaledDimensions, MAX_CACHED_IMAGE_DIMENSION } from './performance';
 import { computeVideoCoverContainRect } from './pillarVideo';
+import {
+  DEFAULT_FLAG_ASPECT_RATIO,
+  isFlagImageUrl,
+  isLogoImageUrl,
+  prepareLoadedFlagImage,
+} from './flagUtils';
+import { wrapLabelNameLines } from './pillarLabels';
 
 let sharedScratchCanvas: HTMLCanvasElement | null = null;
 
@@ -273,9 +280,11 @@ export interface ThemeSurfaceSet {
 export function createThemePillarTextures(
   theme: ThemeId,
   maxAnisotropy = 4,
-  accentHex = '#0ea5e9'
+  accentHex = '#0ea5e9',
+  textureSize = 1024
 ): ThemeSurfaceSet {
-  const size = 1024;
+  const size = textureSize <= 512 ? 512 : 1024;
+  const aniso = Math.min(4, Math.max(1, maxAnisotropy));
   const cCanvas = document.createElement('canvas');
   cCanvas.width = size;
   cCanvas.height = size;
@@ -785,19 +794,28 @@ export function createThemePillarTextures(
   map.wrapS = THREE.RepeatWrapping;
   map.wrapT = THREE.RepeatWrapping;
   map.colorSpace = THREE.SRGBColorSpace;
-  map.anisotropy = maxAnisotropy;
+  map.generateMipmaps = true;
+  map.minFilter = THREE.LinearMipmapLinearFilter;
+  map.magFilter = THREE.LinearFilter;
+  map.anisotropy = aniso;
 
   const bumpMap = new THREE.CanvasTexture(bCanvas);
   bumpMap.wrapS = THREE.RepeatWrapping;
   bumpMap.wrapT = THREE.RepeatWrapping;
-  bumpMap.anisotropy = maxAnisotropy;
+  bumpMap.generateMipmaps = true;
+  bumpMap.minFilter = THREE.LinearMipmapLinearFilter;
+  bumpMap.magFilter = THREE.LinearFilter;
+  bumpMap.anisotropy = aniso;
 
-  const normalMap = createNormalMapFromHeightCanvas(bCanvas, 2.4, 1, maxAnisotropy);
+  const normalMap = createNormalMapFromHeightCanvas(bCanvas, 2.4, 1, aniso);
 
   const roughnessMap = new THREE.CanvasTexture(rCanvas);
   roughnessMap.wrapS = THREE.RepeatWrapping;
   roughnessMap.wrapT = THREE.RepeatWrapping;
-  roughnessMap.anisotropy = maxAnisotropy;
+  roughnessMap.generateMipmaps = true;
+  roughnessMap.minFilter = THREE.LinearMipmapLinearFilter;
+  roughnessMap.magFilter = THREE.LinearFilter;
+  roughnessMap.anisotropy = aniso;
 
   let emissiveMap: THREE.CanvasTexture | undefined;
   if (eCanvas) {
@@ -805,7 +823,10 @@ export function createThemePillarTextures(
     emissiveMap.wrapS = THREE.RepeatWrapping;
     emissiveMap.wrapT = THREE.RepeatWrapping;
     emissiveMap.colorSpace = THREE.SRGBColorSpace;
-    emissiveMap.anisotropy = maxAnisotropy;
+    emissiveMap.generateMipmaps = true;
+    emissiveMap.minFilter = THREE.LinearMipmapLinearFilter;
+    emissiveMap.magFilter = THREE.LinearFilter;
+    emissiveMap.anisotropy = aniso;
   }
 
   return { map, bumpMap, normalMap, roughnessMap, emissiveMap };
@@ -1976,6 +1997,7 @@ const FLAG_CODE_RULES: Array<[string[], string]> = [
   [['serbia'], 'rs'],
   [['slovenia'], 'si'],
   [['cameroon'], 'cm'],
+  [['nepal'], 'np'],
 ];
 
 const EXACT_FLAG_CODE_MAP: Record<string, string> = {
@@ -1990,6 +2012,7 @@ const EXACT_FLAG_CODE_MAP: Record<string, string> = {
   rs: 'rs',
   si: 'si',
   cm: 'cm',
+  np: 'np',
   'gb-eng': 'gb-eng',
 };
 
@@ -2007,48 +2030,68 @@ export function getFlagAssetUrl(countryRaw: string): string | null {
   return null;
 }
 
-function drawFlagClothOverlay(ctx: CanvasRenderingContext2D) {
-  // Fine woven cloth twill texture & reinforced hoist sleeve with brass grommets (256x160 design space)
-  ctx.fillStyle = 'rgba(0,0,0,0.045)';
-  for (let y = 0; y < 160; y += 1.5) {
-    ctx.fillRect(0, y, 256, 0.7);
+function drawFlagClothOverlay(ctx: CanvasRenderingContext2D, w = 256, h = 160) {
+  // Subtle borderless woven cloth twill grain masked strictly over opaque flag pixels (zero white/black edge bars)
+  ctx.save();
+  ctx.globalCompositeOperation = 'source-atop';
+  ctx.fillStyle = 'rgba(0,0,0,0.032)';
+  for (let y = 0; y < h; y += 2) {
+    ctx.fillRect(0, y, w, 0.8);
   }
-  ctx.fillStyle = 'rgba(255,255,255,0.04)';
-  for (let x = 0; x < 256; x += 2) {
-    ctx.fillRect(x, 0, 0.7, 160);
+  ctx.fillStyle = 'rgba(255,255,255,0.028)';
+  for (let x = 0; x < w; x += 2.5) {
+    ctx.fillRect(x, 0, 0.8, h);
   }
-  ctx.fillStyle = '#e2e8f0';
-  ctx.fillRect(0, 0, 8, 160);
-  ctx.fillStyle = 'rgba(15, 23, 42, 0.28)';
-  ctx.fillRect(7.5, 0, 1.5, 160);
-  for (const gy of [16, 144]) {
-    ctx.fillStyle = '#ca8a04';
-    ctx.beginPath();
-    ctx.arc(4, gy, 3.0, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.fillStyle = '#1e293b';
-    ctx.beginPath();
-    ctx.arc(4, gy, 1.4, 0, Math.PI * 2);
-    ctx.fill();
-  }
+  ctx.restore();
 }
 
-export function updateFlagTextureFromImage(tex: THREE.CanvasTexture, img: HTMLImageElement) {
-  if (!img.complete || img.naturalWidth === 0) return;
+export function updateFlagTextureFromImage(
+  tex: THREE.CanvasTexture,
+  img: HTMLImageElement
+): { aspectRatio: number; hasTransparentCutout: boolean } {
+  if (!img.complete || img.naturalWidth === 0) {
+    return { aspectRatio: DEFAULT_FLAG_ASPECT_RATIO, hasTransparentCutout: false };
+  }
   const canvas = tex.image as HTMLCanvasElement;
-  if (!canvas || typeof canvas.getContext !== 'function') return;
-  const ctx = canvas.getContext('2d');
-  if (!ctx) return;
+  if (!canvas || typeof canvas.getContext !== 'function') {
+    return { aspectRatio: DEFAULT_FLAG_ASPECT_RATIO, hasTransparentCutout: false };
+  }
 
-  const src = getDownscaledImageSource(img, MAX_CACHED_IMAGE_DIMENSION);
+  const prepared = prepareLoadedFlagImage(img, 512);
+  if (!prepared) {
+    return { aspectRatio: DEFAULT_FLAG_ASPECT_RATIO, hasTransparentCutout: false };
+  }
+  // Keep live CanvasTexture dimensions fixed so WebGL texSubImage2D/copySubTexture
+  // never overflows allocated texture storage; the flag mesh geometry applies aspectRatio.
+  if (canvas.width <= 0 || canvas.height <= 0) {
+    canvas.width = 512;
+    canvas.height = Math.round(512 / DEFAULT_FLAG_ASPECT_RATIO);
+  }
+
+  const ctx = canvas.getContext('2d');
+  if (!ctx) {
+    return { aspectRatio: prepared.aspectRatio, hasTransparentCutout: prepared.hasTransparentCutout };
+  }
+
   ctx.save();
   ctx.clearRect(0, 0, canvas.width, canvas.height);
-  // Draw official lipis/flag-icons SVG right beside the hoist sleeve (x = 16..512)
-  ctx.drawImage(src, 16, 0, canvas.width - 16, canvas.height);
-  ctx.scale(2, 2);
-  drawFlagClothOverlay(ctx);
+  // Draw trimmed native-aspect flag edge-to-edge (zero hoist bar or padding margins)
+  ctx.drawImage(prepared.source, 0, 0, canvas.width, canvas.height);
+  drawFlagClothOverlay(ctx, canvas.width, canvas.height);
   ctx.restore();
+
+  tex.wrapS = THREE.ClampToEdgeWrapping;
+  tex.wrapT = THREE.ClampToEdgeWrapping;
+  tex.generateMipmaps = true;
+  tex.minFilter = THREE.LinearMipmapLinearFilter;
+  tex.magFilter = THREE.LinearFilter;
+  tex.anisotropy = Math.min(4, Math.max(1, tex.anisotropy || 4));
   tex.needsUpdate = true;
+
+  return {
+    aspectRatio: prepared.aspectRatio,
+    hasTransparentCutout: prepared.hasTransparentCutout,
+  };
 }
 
 /**
@@ -2507,6 +2550,27 @@ export function drawFallbackCountryFlag2D(ctx: CanvasRenderingContext2D, country
     ctx.beginPath();
     ctx.arc(128, 110, 24, 0.2, Math.PI - 0.2);
     ctx.stroke();
+  } else if (country.includes('nepal')) {
+    // Transparent double-pennant silhouette matching Nepal's real flag shape
+    ctx.clearRect(0, 0, 256, 160);
+    ctx.fillStyle = '#003893';
+    ctx.beginPath();
+    ctx.moveTo(20, 4);
+    ctx.lineTo(148, 74);
+    ctx.lineTo(68, 74);
+    ctx.lineTo(156, 156);
+    ctx.lineTo(20, 156);
+    ctx.closePath();
+    ctx.fill();
+    ctx.fillStyle = '#dc143c';
+    ctx.beginPath();
+    ctx.moveTo(28, 16);
+    ctx.lineTo(126, 67);
+    ctx.lineTo(48, 67);
+    ctx.lineTo(136, 148);
+    ctx.lineTo(28, 148);
+    ctx.closePath();
+    ctx.fill();
   } else {
     let hash = 0;
     for (let i = 0; i < country.length; i++) hash = country.charCodeAt(i) + ((hash << 5) - hash);
@@ -2520,22 +2584,28 @@ export function drawFallbackCountryFlag2D(ctx: CanvasRenderingContext2D, country
     ctx.fillRect(0, 106.7, 256, 53.3);
   }
 
-  drawFlagClothOverlay(ctx);
+  drawFlagClothOverlay(ctx, 256, 160);
 }
 
 export function createFlagTexture(countryRaw: string, maxAnisotropy = 4): THREE.CanvasTexture {
+  // Default 3:2 flag texture ratio (512 x 341)
   const canvas = document.createElement('canvas');
   canvas.width = 512;
-  canvas.height = 320;
+  canvas.height = Math.round(512 / DEFAULT_FLAG_ASPECT_RATIO);
   const ctx = canvas.getContext('2d')!;
   ctx.save();
-  ctx.scale(2, 2); // Draw in crisp 256x160 vector design space at 2x retina pixel resolution
+  ctx.scale(canvas.width / 256, canvas.height / 160);
   drawFallbackCountryFlag2D(ctx, countryRaw);
   ctx.restore();
 
   const tex = new THREE.CanvasTexture(canvas);
   tex.colorSpace = THREE.SRGBColorSpace;
-  tex.anisotropy = maxAnisotropy;
+  tex.wrapS = THREE.ClampToEdgeWrapping;
+  tex.wrapT = THREE.ClampToEdgeWrapping;
+  tex.generateMipmaps = true;
+  tex.minFilter = THREE.LinearMipmapLinearFilter;
+  tex.magFilter = THREE.LinearFilter;
+  tex.anisotropy = Math.min(4, Math.max(1, maxAnisotropy));
   return tex;
 }
 
@@ -2606,47 +2676,23 @@ export function drawPortraitOrAvatar(
       const srcW = src instanceof HTMLCanvasElement ? src.width : img.naturalWidth;
       const srcH = src instanceof HTMLCanvasElement ? src.height : img.naturalHeight;
       if (imageUrl.includes('/assets/flags/')) {
-        // Fit full vivid national flag with exact native aspect ratio inside a slim dark recessed cavity
-        const bgGrad = ctx.createRadialGradient(
-          x + w * 0.5,
-          y + h * 0.42,
-          w * 0.08,
-          x + w * 0.5,
-          y + h * 0.5,
-          w * 0.72
-        );
-        bgGrad.addColorStop(0, '#131b29');
-        bgGrad.addColorStop(0.75, '#0b101b');
-        bgGrad.addColorStop(1, '#060911');
-        ctx.fillStyle = bgGrad;
-        ctx.fillRect(x, y, w, h);
-
-        const pad = Math.round(w * 0.032);
-        const maxW = w - pad * 2;
-        const maxH = h - pad * 2;
-        const imgRatio = srcW / srcH || 3 / 2;
-        let dw = maxW;
-        let dh = dw / imgRatio;
-        if (dh > maxH) {
-          dh = maxH;
-          dw = dh * imgRatio;
+        // Trim any black/white outer borders and draw full-bleed with zero sidebars
+        const prepared = prepareLoadedFlagImage(img, 512);
+        if (prepared) {
+          if (prepared.hasTransparentCutout) {
+            const imgRatio = prepared.aspectRatio || DEFAULT_FLAG_ASPECT_RATIO;
+            let dw = w;
+            let dh = dw / imgRatio;
+            if (dh > h) {
+              dh = h;
+              dw = dh * imgRatio;
+            }
+            ctx.drawImage(prepared.source, x + (w - dw) * 0.5, y + (h - dh) * 0.5, dw, dh);
+          } else {
+            ctx.drawImage(prepared.source, x, y, w, h);
+          }
+          return;
         }
-        const dx = x + (w - dw) * 0.5;
-        const dy = y + (h - dh) * 0.5;
-        ctx.save();
-        ctx.shadowColor = 'rgba(0,0,0,0.68)';
-        ctx.shadowBlur = Math.round(w * 0.04);
-        ctx.shadowOffsetY = Math.round(w * 0.015);
-        ctx.fillStyle = '#090e18';
-        ctx.fillRect(dx - 2, dy - 2, dw + 4, dh + 4);
-        ctx.shadowBlur = 0;
-        ctx.shadowOffsetY = 0;
-        ctx.drawImage(src, dx, dy, dw, dh);
-        ctx.strokeStyle = 'rgba(255,255,255,0.28)';
-        ctx.lineWidth = 2;
-        ctx.strokeRect(dx, dy, dw, dh);
-        ctx.restore();
-        return;
       }
 
       const imgRatio = srcW / srcH;
@@ -2940,83 +2986,149 @@ export function updateHeaderCanvas(
   ctx.restore();
 }
 
+export interface FlagPanelRenderResult {
+  aspectRatio: number;
+  hasTransparentCutout: boolean;
+}
+
 export function updateBoldTilesFlagPanelCanvas(
   canvas: HTMLCanvasElement,
   entry: RankingItem,
   cfg: VideoTemplateConfig,
   imageCache: Map<string, HTMLImageElement>,
   videoFrame?: HTMLVideoElement | null
-) {
+): FlagPanelRenderResult {
   const ctx = canvas.getContext('2d')!;
+  const isFlagPanel = isFlagImageUrl(entry.imageUrl);
+  const isClubLogoPanel = Boolean(
+    entry.imageUrl?.includes('/assets/clubs/') || entry.imageUrl?.includes('/assets/tech/')
+  );
+  const isLogoBadgePanel = isLogoImageUrl(entry.imageUrl);
+  const isPortraitPanel = !isFlagPanel && !isLogoBadgePanel;
+  const isFlagTemplate =
+    isFlagPanel ||
+    (!isLogoBadgePanel &&
+      cfg.unitSuffix.toUpperCase().includes('MILLION') &&
+      (cfg.unitPrefix ?? '').trim().length === 0);
+
+  if (videoFrame && videoFrame.readyState >= 2 && videoFrame.videoWidth > 0 && videoFrame.videoHeight > 0) {
+    const W = canvas.width;
+    const H = canvas.height;
+    ctx.clearRect(0, 0, W, H);
+    ctx.fillStyle = isPortraitPanel ? '#eef4fb' : isClubLogoPanel ? '#f8fafc' : '#0f172a';
+    ctx.fillRect(0, 0, W, H);
+    const r = computeVideoCoverContainRect(
+      videoFrame.videoWidth,
+      videoFrame.videoHeight,
+      0,
+      0,
+      W,
+      H,
+      entry.videoFit ?? 'cover'
+    );
+    ctx.drawImage(videoFrame, r.sx, r.sy, r.sw, r.sh, r.dx, r.dy, r.dw, r.dh);
+    return { aspectRatio: W / Math.max(1, H), hasTransparentCutout: false };
+  }
+
+  const img = entry.imageUrl ? imageCache.get(entry.imageUrl) : undefined;
+  if (img && img.complete && img.naturalWidth > 0 && isFlagPanel) {
+    const prepared = prepareLoadedFlagImage(img, 768);
+    if (prepared) {
+      const targetW = 768;
+      const targetH = Math.max(256, Math.round(targetW / prepared.aspectRatio));
+      if (canvas.width !== targetW) canvas.width = targetW;
+      if (canvas.height !== targetH) canvas.height = targetH;
+      const fctx = canvas.getContext('2d')!;
+      fctx.clearRect(0, 0, targetW, targetH);
+      fctx.imageSmoothingEnabled = true;
+      fctx.imageSmoothingQuality = 'high';
+      // Edge-to-edge native aspect ratio draw: zero black/white borders or sidebars
+      fctx.drawImage(prepared.source, 0, 0, targetW, targetH);
+      return {
+        aspectRatio: prepared.aspectRatio,
+        hasTransparentCutout: prepared.hasTransparentCutout,
+      };
+    }
+  }
+
+  // Fallback for flag datasets when SVG is not yet loaded: render edge-to-edge transparent (no dark box/bars)
+  if (isFlagTemplate && (!img || !img.complete || img.naturalWidth <= 0) && !entry.imageUrl?.includes('/assets/clubs/') && !entry.imageUrl?.includes('/assets/games/') && !entry.imageUrl?.includes('/assets/tech/')) {
+    const targetW = 768;
+    const targetH = Math.round(targetW / DEFAULT_FLAG_ASPECT_RATIO);
+    if (canvas.width !== targetW) canvas.width = targetW;
+    if (canvas.height !== targetH) canvas.height = targetH;
+    const fctx = canvas.getContext('2d')!;
+    fctx.clearRect(0, 0, targetW, targetH);
+    const scratch = getSharedScratchCanvas(512, 342);
+    const sctx = scratch.getContext('2d');
+    if (sctx) {
+      sctx.save();
+      sctx.clearRect(0, 0, 512, 342);
+      sctx.scale(2, 2);
+      drawFallbackCountryFlag2D(sctx, entry.country);
+      sctx.restore();
+      fctx.drawImage(scratch, 0, 0, targetW, targetH);
+    }
+    return {
+      aspectRatio: DEFAULT_FLAG_ASPECT_RATIO,
+      hasTransparentCutout: entry.country.trim().toLowerCase().includes('nepal'),
+    };
+  }
+
   const W = canvas.width;
   const H = canvas.height;
   ctx.clearRect(0, 0, W, H);
 
-  const isFlagPanel = Boolean(entry.imageUrl?.includes('/assets/flags/'));
-  const isClubLogoPanel = Boolean(entry.imageUrl?.includes('/assets/clubs/'));
-  const isLogoBadgePanel = Boolean(entry.imageUrl?.includes('/assets/games/') || isClubLogoPanel);
-  const isPortraitPanel = !isFlagPanel && !isLogoBadgePanel;
+  // Full-width flush picture: zero side margin, zero rounded corners, zero extra border
+  const innerX = 0;
+  const innerY = 0;
+  const innerW = W;
+  const innerH = H;
 
-  // Thin crisp border around panel; portraits & club logos sit on a clean light panel (never black)
-  const border = Math.max(8, Math.round(W * 0.016));
-  ctx.fillStyle = isPortraitPanel || isClubLogoPanel ? '#1e293b' : '#09090b';
-  ctx.fillRect(0, 0, W, H);
-
-  const innerX = border;
-  const innerY = border;
-  const innerW = W - border * 2;
-  const innerH = H - border * 2;
-
+  ctx.save();
   ctx.fillStyle = isPortraitPanel ? '#eef4fb' : isClubLogoPanel ? '#f8fafc' : '#0f172a';
   ctx.fillRect(innerX, innerY, innerW, innerH);
 
-  if (videoFrame && videoFrame.readyState >= 2 && videoFrame.videoWidth > 0 && videoFrame.videoHeight > 0) {
-    const r = computeVideoCoverContainRect(
-      videoFrame.videoWidth,
-      videoFrame.videoHeight,
-      innerX,
-      innerY,
-      innerW,
-      innerH,
-      entry.videoFit ?? 'cover'
-    );
-    ctx.drawImage(videoFrame, r.sx, r.sy, r.sw, r.sh, r.dx, r.dy, r.dw, r.dh);
-    return;
-  }
-
-  const img = entry.imageUrl ? imageCache.get(entry.imageUrl) : undefined;
   if (img && img.complete && img.naturalWidth > 0) {
     const src = getDownscaledImageSource(img, MAX_CACHED_IMAGE_DIMENSION);
     const srcW = src instanceof HTMLCanvasElement ? src.width : img.naturalWidth;
     const srcH = src instanceof HTMLCanvasElement ? src.height : img.naturalHeight;
     const imgRatio = srcW / srcH;
     const boxRatio = innerW / innerH;
-    const isClubLogo = Boolean(entry.imageUrl?.includes('/assets/clubs/'));
-    const isLogoBadge = Boolean(
-      entry.imageUrl?.includes('/assets/games/') || isClubLogo
+    const isClubLogo = Boolean(
+      entry.imageUrl?.includes('/assets/clubs/') || entry.imageUrl?.includes('/assets/tech/')
     );
-    if (entry.imageUrl?.includes('/assets/flags/') || isLogoBadge) {
-      if (isClubLogo) {
-        ctx.fillStyle = '#f8fafc';
-        ctx.fillRect(innerX, innerY, innerW, innerH);
-      }
-      // Preserve true aspect ratio cleanly inside the frame without cropping
-      const padScale = isClubLogo ? 0.84 : isLogoBadge ? 0.92 : 1.0;
-      const availW = innerW * padScale;
-      const availH = innerH * padScale;
+    const isLogoBadge = isLogoBadgePanel;
+    if (isLogoBadge) {
+      // Resize logo canvas to match the logo's natural aspect (clamped landscape/square 0.8..2.5)
+      // flush edge-to-edge with zero border or rounded corners.
+      const clampedRatio = Math.max(0.8, Math.min(2.5, imgRatio));
+      const targetW = 768;
+      const targetH = Math.max(307, Math.round(targetW / clampedRatio));
+      if (canvas.width !== targetW) canvas.width = targetW;
+      if (canvas.height !== targetH) canvas.height = targetH;
+      const lctx = canvas.getContext('2d')!;
+      lctx.clearRect(0, 0, targetW, targetH);
+      lctx.fillStyle = isClubLogo ? '#f8fafc' : '#0f172a';
+      lctx.fillRect(0, 0, targetW, targetH);
+
+      const padScale = isClubLogo ? 0.9 : 1.0;
+      const availW = targetW * padScale;
+      const availH = targetH * padScale;
       let dw = availW;
       let dh = dw / imgRatio;
       if (dh > availH) {
         dh = availH;
         dw = dh * imgRatio;
       }
-      const dx = innerX + (innerW - dw) * 0.5;
-      const dy = innerY + (innerH - dh) * 0.5;
-      ctx.drawImage(src, dx, dy, dw, dh);
-      return;
+      const dx = (targetW - dw) * 0.5;
+      const dy = (targetH - dh) * 0.5;
+      lctx.drawImage(src, dx, dy, dw, dh);
+      ctx.restore();
+      return { aspectRatio: targetW / Math.max(1, targetH), hasTransparentCutout: false };
     }
 
-    // For portraits/people, use a clean top-biased cover crop so the face fills the light panel with zero black sidebars
+    // For portraits/people, use a clean top-biased cover crop so the face fills the rounded 4:5 frame with zero sidebars
     let sx = 0;
     let sy = 0;
     let sw = srcW;
@@ -3029,26 +3141,31 @@ export function updateBoldTilesFlagPanelCanvas(
       sy = Math.max(0, (srcH - sh) * 0.1);
     }
     ctx.drawImage(src, sx, sy, sw, sh, innerX, innerY, innerW, innerH);
-    return;
+    ctx.restore();
+    return { aspectRatio: W / Math.max(1, H), hasTransparentCutout: false };
   }
 
-  // Fallback when image isn't loaded yet: vector national flag rendered directly onto panel (zero temp textures)
-  const isFlagTemplate =
-    Boolean(entry.imageUrl?.includes('/assets/flags/')) ||
-    (cfg.unitSuffix.toUpperCase().includes('MILLION') &&
-      (cfg.unitPrefix ?? '').trim().length === 0);
-  if (isFlagTemplate) {
-    const scratch = getSharedScratchCanvas(512, 320);
-    const sctx = scratch.getContext('2d');
-    if (sctx) {
-      sctx.save();
-      sctx.clearRect(0, 0, 512, 320);
-      sctx.scale(2, 2);
-      drawFallbackCountryFlag2D(sctx, entry.country);
-      sctx.restore();
-      ctx.drawImage(scratch, innerX, innerY, innerW, innerH);
-    }
-    return;
+  if (isLogoBadgePanel) {
+    // Avoid flashing a cartoon person avatar while a club/game logo image is still loading.
+    ctx.fillStyle = '#f8fafc';
+    ctx.fillRect(innerX, innerY, innerW, innerH);
+    const accent = entry.accentColor || '#334155';
+    ctx.fillStyle = accent;
+    ctx.fillRect(innerX, innerY, innerW, Math.max(10, Math.round(innerH * 0.08)));
+    const initials = entry.name
+      .trim()
+      .split(/\s+/)
+      .filter(Boolean)
+      .slice(0, 2)
+      .map((w) => w[0]?.toUpperCase() ?? '')
+      .join('');
+    ctx.fillStyle = '#0f172a';
+    ctx.font = `900 ${Math.round(Math.min(innerW, innerH) * 0.36)}px "Inter", "Segoe UI", system-ui, sans-serif`;
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(initials || 'FC', innerX + innerW * 0.5, innerY + innerH * 0.54);
+    ctx.restore();
+    return { aspectRatio: W / Math.max(1, H), hasTransparentCutout: false };
   }
 
   drawPortraitOrAvatar(
@@ -3062,6 +3179,8 @@ export function updateBoldTilesFlagPanelCanvas(
     imageCache,
     undefined
   );
+  ctx.restore();
+  return { aspectRatio: W / Math.max(1, H), hasTransparentCutout: false };
 }
 
 export function updateBoldTilesTextStripCanvas(
@@ -3108,6 +3227,110 @@ export function updateBoldTilesTextStripCanvas(
   ctx.fillStyle = customColorHex || '#ffffff';
   ctx.fillText(label, W * 0.5, H * 0.52, maxTextW);
   ctx.restore();
+}
+
+export function updateBoldTilesNameCanvas(
+  canvas: HTMLCanvasElement,
+  rawName: string,
+  maxLines = 2,
+  showVerifiedBadge = false
+): { lineCount: 1 | 2 } {
+  const ctx = canvas.getContext('2d')!;
+  const W = canvas.width;
+  const H = canvas.height;
+  ctx.clearRect(0, 0, W, H);
+
+  const label = rawName.trim().toUpperCase();
+  if (!label) return { lineCount: 1 };
+
+  // Reserve room for optional verified badge next to the text
+  const badgeReserve = showVerifiedBadge ? Math.round(H * 0.34) : 0;
+  const maxTextW = Math.max(200, W - 44 - badgeReserve);
+  const idealFontPx = Math.round(H * 0.40);
+  const minFontPx = Math.max(48, Math.round(H * 0.28)); // >= 0.08 W when mapped onto 0.92 W x 0.2875 W plane
+  const wrapped = wrapLabelNameLines(
+    label,
+    maxTextW,
+    idealFontPx,
+    minFontPx,
+    (txt, px) => {
+      ctx.font = `900 ${px}px ${BOLD_TILES_FONT}`;
+      return ctx.measureText(txt).width;
+    },
+    maxLines
+  );
+
+  const lineCount: 1 | 2 = wrapped.lines.length >= 2 ? 2 : 1;
+  ctx.save();
+  ctx.font = `900 ${wrapped.fontPx}px ${BOLD_TILES_FONT}`;
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.lineJoin = 'round';
+  ctx.miterLimit = 2;
+
+  const badgeRadius = Math.max(18, Math.round(wrapped.fontPx * 0.34));
+  const badgeGap = Math.max(10, Math.round(wrapped.fontPx * 0.16));
+  const shiftLeft = showVerifiedBadge ? (badgeRadius * 2 + badgeGap) * 0.5 : 0;
+  const textCenterX = W * 0.5 - shiftLeft;
+
+  const totalH = wrapped.lines.length * wrapped.lineHeightPx;
+  const startY = H * 0.5 - totalH * 0.5 + wrapped.lineHeightPx * 0.5;
+  const strokeW = Math.max(10, Math.round(wrapped.fontPx * 0.19));
+
+  let badgeTargetX = W * 0.5;
+  let badgeTargetY = startY;
+
+  wrapped.lines.forEach((line, idx) => {
+    const ly = startY + idx * wrapped.lineHeightPx;
+    ctx.shadowColor = 'rgba(0, 0, 0, 0.58)';
+    ctx.shadowBlur = Math.round(wrapped.fontPx * 0.16);
+    ctx.shadowOffsetY = Math.round(wrapped.fontPx * 0.06);
+    ctx.strokeStyle = '#09090b';
+    ctx.lineWidth = strokeW;
+    ctx.strokeText(line, textCenterX, ly, maxTextW);
+
+    ctx.shadowBlur = 0;
+    ctx.shadowOffsetY = 0;
+    ctx.fillStyle = '#ffffff';
+    ctx.fillText(line, textCenterX, ly, maxTextW);
+
+    if (idx === wrapped.lines.length - 1) {
+      const renderedW = Math.min(maxTextW, ctx.measureText(line).width);
+      badgeTargetX = textCenterX + renderedW * 0.5 + badgeGap + badgeRadius;
+      badgeTargetY = ly;
+    }
+  });
+
+  if (showVerifiedBadge) {
+    const bx = Math.min(W - badgeRadius - 10, badgeTargetX);
+    const by = badgeTargetY;
+    ctx.save();
+    ctx.shadowColor = 'rgba(0, 0, 0, 0.52)';
+    ctx.shadowBlur = 8;
+    ctx.shadowOffsetY = 3;
+    ctx.beginPath();
+    ctx.arc(bx, by, badgeRadius, 0, Math.PI * 2);
+    ctx.fillStyle = '#1d9bf0';
+    ctx.fill();
+    ctx.lineWidth = Math.max(4, Math.round(badgeRadius * 0.16));
+    ctx.strokeStyle = '#09090b';
+    ctx.stroke();
+    ctx.shadowBlur = 0;
+    ctx.shadowOffsetY = 0;
+    ctx.beginPath();
+    ctx.moveTo(bx - badgeRadius * 0.42, by + badgeRadius * 0.02);
+    ctx.lineTo(bx - badgeRadius * 0.1, by + badgeRadius * 0.34);
+    ctx.lineTo(bx + badgeRadius * 0.44, by - badgeRadius * 0.3);
+    ctx.strokeStyle = '#ffffff';
+    ctx.lineCap = 'round';
+    ctx.lineJoin = 'round';
+    ctx.lineWidth = Math.max(5, Math.round(badgeRadius * 0.22));
+    ctx.stroke();
+    ctx.restore();
+  }
+
+  ctx.restore();
+  return { lineCount };
 }
 
 export function updateMysteryFlagPanelCanvas(canvas: HTMLCanvasElement) {
@@ -3287,9 +3510,10 @@ export function createFlagPanelDropShadowTexture(): THREE.CanvasTexture {
 }
 
 export function createBoldTilesTopCapTexture(
-  maxAnisotropy = 4
+  maxAnisotropy = 4,
+  textureSize = 1024
 ): THREE.CanvasTexture {
-  const set = createThemePillarTextures('boldTiles', maxAnisotropy);
+  const set = createThemePillarTextures('boldTiles', maxAnisotropy, '#0ea5e9', textureSize);
   set.bumpMap.dispose();
   set.normalMap.dispose();
   set.roughnessMap.dispose();

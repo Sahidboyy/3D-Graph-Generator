@@ -1,9 +1,11 @@
-import type { RankColorModeId, VideoTemplateConfig } from '../types/template';
+import type { RankColorModeId, RankNumberStyleId, VideoTemplateConfig } from '../types/template';
 import { clamp } from '../utils/timeline';
 import { hexRelativeLuminance } from './skyModes';
 
 export interface ResolvedRankStyleSettings {
   colorMode: RankColorModeId;
+  style: RankNumberStyleId;
+  sizeFrac: number; // 0.15..0.50 (x pillar width W), default 0.22
   singleColor: string;
   firstColor: string;
   secondColor: string;
@@ -15,8 +17,18 @@ export interface ResolvedRankStyleSettings {
   glowStrength: number; // 0..100, default 25
 }
 
+export const DEFAULT_RANK_NUMBER_STYLE: RankNumberStyleId = 'top3d';
+export const DEFAULT_RANK_NUMBER_SIZE_FRAC = 0.22;
+export const MAX_TOP_RANK_NUMBER_HEIGHT = 1.4;
+export const TOP_RANK_NUMBER_DEPTH_FRAC = 0.05;
+export const TOP_RANK_NUMBER_LEFT_INSET_FRAC = 0.08;
+export const TOP_RANK_NUMBER_FRONT_INSET_FRAC = 0.10;
+export const TOP_RANK_NUMBER_MAX_WIDTH_FRAC = 0.38;
+
 export const DEFAULT_RANK_STYLE: ResolvedRankStyleSettings = {
   colorMode: 'autoByRank',
+  style: DEFAULT_RANK_NUMBER_STYLE,
+  sizeFrac: DEFAULT_RANK_NUMBER_SIZE_FRAC,
   singleColor: '#ffffff',
   firstColor: '#ffd43b',
   secondColor: '#f1f5f9',
@@ -59,8 +71,17 @@ export function resolveRankStyleSettings(
       ? clamp(Math.round(cfg.rankGlowStrength), 0, 100)
       : DEFAULT_RANK_STYLE.glowStrength;
 
+  const style: RankNumberStyleId = cfg.rankNumberStyle === 'off' ? 'off' : 'top3d';
+
+  const sizeFrac =
+    typeof cfg.rankNumberSizeFrac === 'number' && Number.isFinite(cfg.rankNumberSizeFrac)
+      ? clamp(cfg.rankNumberSizeFrac, 0.15, 0.5)
+      : DEFAULT_RANK_NUMBER_SIZE_FRAC;
+
   return {
     colorMode,
+    style,
+    sizeFrac,
     singleColor: sanitizeHex(cfg.rankSingleColor, DEFAULT_RANK_STYLE.singleColor),
     firstColor: sanitizeHex(cfg.rankCustomColors?.first, DEFAULT_RANK_STYLE.firstColor),
     secondColor: sanitizeHex(cfg.rankCustomColors?.second, DEFAULT_RANK_STYLE.secondColor),
@@ -70,6 +91,79 @@ export function resolveRankStyleSettings(
     outlineThickness,
     sizeScale,
     glowStrength,
+  };
+}
+
+export interface TopRankNumberPlacement {
+  targetHeight: number;
+  maxWidth: number;
+  actualScale: number;
+  renderedWidth: number;
+  extrusionDepth: number;
+  posX: number;
+  posY: number;
+  posZ: number;
+}
+
+/**
+ * Computes exact placement for the extruded 3D rank number ("#12") sitting upright
+ * ON the pillar's top face near the left-front corner, facing the same direction as
+ * the pillar's front face (no billboarding, no floating gap).
+ */
+export function computeTopRankNumberPlacement(params: {
+  pillarWidth: number;
+  pillarDepth: number;
+  rawTextWidth: number;
+  sizeFrac: number;
+  showOutline: boolean;
+  faceBevelSize: number;
+  outlineBevelSize: number;
+  poleX: number;
+  poleZ: number;
+}): TopRankNumberPlacement {
+  const W = Math.max(0.5, params.pillarWidth);
+  const D = Math.max(0.4, params.pillarDepth);
+  const sizeFrac = clamp(params.sizeFrac, 0.15, 0.5);
+  const targetHeight = Math.min(sizeFrac * W, MAX_TOP_RANK_NUMBER_HEIGHT);
+  const maxWidth = TOP_RANK_NUMBER_MAX_WIDTH_FRAC * W;
+  const rawW = Math.max(0.01, params.rawTextWidth);
+  const actualScale = Math.min(targetHeight, maxWidth / rawW);
+  const renderedWidth = rawW * actualScale;
+  const extrusionDepth = TOP_RANK_NUMBER_DEPTH_FRAC * W;
+
+  const leftEdgeX = -W * 0.5 + TOP_RANK_NUMBER_LEFT_INSET_FRAC * W;
+  let posX = leftEdgeX + renderedWidth * 0.5;
+  const posZ = D * 0.5 - TOP_RANK_NUMBER_FRONT_INSET_FRAC * W;
+
+  // Ensure the rank number never overlaps the flagpole when they occupy similar Z depth
+  const poleClearanceZ = Math.abs(params.poleZ - posZ) < Math.max(0.45, 0.25 * W);
+  if (params.poleX > 0 && poleClearanceZ) {
+    const safeRightX = params.poleX - Math.max(0.18, 0.08 * W);
+    const rightEdgeX = posX + renderedWidth * 0.5;
+    if (rightEdgeX > safeRightX) {
+      posX -= rightEdgeX - safeRightX;
+    }
+  } else if (params.poleX < 0 && poleClearanceZ) {
+    const safeRightX = Math.min(params.poleX - Math.max(0.14, 0.06 * W), posX + renderedWidth * 0.5);
+    const leftAfterShift = safeRightX - renderedWidth;
+    if (leftAfterShift >= -W * 0.5 + 0.02 * W) {
+      posX = safeRightX - renderedWidth * 0.5;
+    }
+  }
+
+  // Exact vertical contact: bottom bevel vertex sits at y = 0 (top surface of pillar)
+  const bottomBevel = params.showOutline ? params.outlineBevelSize : params.faceBevelSize;
+  const posY = bottomBevel * actualScale;
+
+  return {
+    targetHeight,
+    maxWidth,
+    actualScale,
+    renderedWidth,
+    extrusionDepth,
+    posX,
+    posY,
+    posZ,
   };
 }
 

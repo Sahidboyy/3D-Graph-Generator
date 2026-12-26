@@ -301,7 +301,7 @@ export function computePillarVisualBox(
   flagSizeScale = 1.0,
   rankSizeScale = 1.0
 ): PillarBoundingExtents {
-  const safeH = Math.max(0.2, Math.min(120, pillarHeight));
+  const safeH = Math.max(0.2, pillarHeight);
   const fScale = clamp(flagSizeScale, 0.5, 3.0);
   const rScale = clamp(rankSizeScale, 0.6, 1.6);
   const hasCallout = Boolean(entry?.callout && entry.callout.trim().length > 0);
@@ -483,7 +483,7 @@ export function ensureSafePillarFraming(
 ): CameraPose {
   const topLimit = maxTopLimit ?? safeLimit;
   const bottomLimit = maxTopLimit !== undefined ? Math.max(0.92, safeLimit) : safeLimit;
-  const widthScale = Math.max(0.8, pillarWidth / 4.8);
+  const widthScale = Math.max(0.15, pillarWidth / 4.8);
   const pseudoPlacement: PillarPlacement = {
     x: targetX,
     z: targetZ,
@@ -508,7 +508,7 @@ export function ensureSafePillarFraming(
     look: [pose.look[0], pose.look[1], pose.look[2]],
   };
 
-  for (let iter = 0; iter < 5; iter++) {
+  for (let iter = 0; iter < 8; iter++) {
     let ext = measurePosePillarNdcExtents(cur, fovDeg, aspect, box);
     const fitsY = ext.maxNdcY <= topLimit && ext.minNdcY >= -bottomLimit;
     if (ext.minDepth >= 1.5 && ext.maxAbsNdcX <= safeLimit && fitsY) {
@@ -566,7 +566,7 @@ export function ensureSafePillarFraming(
       topRatio,
       botRatio
     );
-    const scale = clamp(maxViolation * 1.015, 1.0, 2.8);
+    const scale = clamp(maxViolation * 1.02, 1.0, 4.0);
     // Keep low-angle cameras from diving downward into the floor when scaling back
     const nextPosY =
       centeredDy >= 0
@@ -579,6 +579,110 @@ export function ensureSafePillarFraming(
         cur.look[2] + dz * scale,
       ],
       look: [cur.look[0], nextLookY, cur.look[2]],
+    };
+  }
+  return cur;
+}
+
+function ensureOverviewSafeFraming(
+  pose: CameraPose,
+  fovDeg: number,
+  aspect: number,
+  targetHeights: number[],
+  placements: PillarPlacement[],
+  entries: RankingItem[],
+  widthScales: number[] | undefined,
+  theme: string | undefined,
+  flagSizeScale: number,
+  rankSizeScale: number
+): CameraPose {
+  if (placements.length === 0) return pose;
+  const boxes = placements.map((p, i) => {
+    const boost = p.scaleBoost ?? 1;
+    return computePillarVisualBox(
+      p,
+      (targetHeights[i] ?? 5) * boost,
+      entries[i] ?? null,
+      aspect,
+      (widthScales?.[i] ?? 1) * boost,
+      theme,
+      flagSizeScale,
+      rankSizeScale
+    );
+  });
+
+  const sideLimit = 0.91;
+  const topLimit = 0.89;
+  const botLimit = 0.92;
+  let cur: CameraPose = {
+    pos: [pose.pos[0], pose.pos[1], pose.pos[2]],
+    look: [pose.look[0], pose.look[1], pose.look[2]],
+  };
+
+  for (let iter = 0; iter < 6; iter++) {
+    let maxAbsX = 0;
+    let maxTop = -Infinity;
+    let minBot = Infinity;
+    let minDepth = Infinity;
+    for (const box of boxes) {
+      const ext = measurePosePillarNdcExtents(cur, fovDeg, aspect, box);
+      maxAbsX = Math.max(maxAbsX, ext.maxAbsNdcX);
+      maxTop = Math.max(maxTop, ext.maxNdcY);
+      minBot = Math.min(minBot, ext.minNdcY);
+      minDepth = Math.min(minDepth, ext.minDepth);
+    }
+
+    if (minDepth >= 1.5 && maxAbsX <= sideLimit && maxTop <= topLimit && minBot >= -botLimit) {
+      return cur;
+    }
+
+    const dx = cur.pos[0] - cur.look[0];
+    const dy = cur.pos[1] - cur.look[1];
+    const dz = cur.pos[2] - cur.look[2];
+    const dist = Math.max(2, Math.hypot(dx, dy, dz));
+    const vTan = Math.tan(((clamp(fovDeg, 18, 95) * 0.5) * Math.PI) / 180);
+
+    let nextLookY = cur.look[1];
+    const spanY = maxTop - minBot;
+    if (minDepth > 1.2 && Number.isFinite(spanY) && spanY < (topLimit + botLimit) * 0.95) {
+      const midNdcY = 0.5 * (maxTop + minBot) - (topLimit - botLimit) * 0.5;
+      if (Math.abs(midNdcY) > 0.02) {
+        nextLookY = Math.max(1.0, cur.look[1] + midNdcY * dist * vTan * 0.85);
+      }
+    }
+    if (Math.abs(nextLookY - cur.look[1]) > 1e-3) {
+      cur = { pos: [...cur.pos], look: [cur.look[0], nextLookY, cur.look[2]] };
+      maxAbsX = 0;
+      maxTop = -Infinity;
+      minBot = Infinity;
+      minDepth = Infinity;
+      for (const box of boxes) {
+        const ext = measurePosePillarNdcExtents(cur, fovDeg, aspect, box);
+        maxAbsX = Math.max(maxAbsX, ext.maxAbsNdcX);
+        maxTop = Math.max(maxTop, ext.maxNdcY);
+        minBot = Math.min(minBot, ext.minNdcY);
+        minDepth = Math.min(minDepth, ext.minDepth);
+      }
+      if (minDepth >= 1.5 && maxAbsX <= sideLimit && maxTop <= topLimit && minBot >= -botLimit) {
+        return cur;
+      }
+    }
+
+    const centeredDy = cur.pos[1] - cur.look[1];
+    const violation = Math.max(
+      minDepth < 1.5 ? 1.4 : 1.0,
+      maxAbsX / sideLimit,
+      maxTop > topLimit ? maxTop / topLimit : 1.0,
+      minBot < -botLimit ? -minBot / botLimit : 1.0
+    );
+    const scale = clamp(violation * 1.02, 1.0, 4.0);
+    cur = {
+      pos: [
+        cur.look[0] + (cur.pos[0] - cur.look[0]) * scale,
+        Math.max(2.0, cur.look[1] + centeredDy * scale),
+        cur.look[2] + (cur.pos[2] - cur.look[2]) * scale,
+      ],
+      look: [...cur.look],
     };
   }
   return cur;
@@ -1140,6 +1244,20 @@ export function buildCompiledCameraPath(
   if (!isBoldTiles) {
     overviewPose = applyFovDistanceScale(overviewPose, 44, overviewFov);
   }
+  if (Math.abs(camCfg.distanceScale - 1) < 0.35 && Math.abs(camCfg.tiltOffsetDeg) < 12) {
+    overviewPose = ensureOverviewSafeFraming(
+      overviewPose,
+      overviewFov,
+      aspect,
+      targetHeights,
+      placements,
+      entries,
+      widthScales,
+      config.theme,
+      flagSizeScale,
+      rankSizeScale
+    );
+  }
   overviewPose = applyUserDistanceHeightTilt(
     overviewPose,
     camCfg.distanceScale,
@@ -1167,7 +1285,8 @@ export function buildCompiledCameraPath(
       count,
       config.theme,
       flagSizeScale,
-      rowContext
+      rowContext,
+      rankSizeScale
     )
   );
 
@@ -1243,6 +1362,20 @@ export function buildCompiledCameraPath(
     );
     if (!isBoldTiles) {
       directorOverviewPose = applyFovDistanceScale(directorOverviewPose, 44, directorBaseFov);
+    }
+    if (Math.abs(camCfg.distanceScale - 1) < 0.35 && Math.abs(camCfg.tiltOffsetDeg) < 12) {
+      directorOverviewPose = ensureOverviewSafeFraming(
+        directorOverviewPose,
+        directorBaseFov,
+        aspect,
+        targetHeights,
+        placements,
+        entries,
+        widthScales,
+        config.theme,
+        flagSizeScale,
+        rankSizeScale
+      );
     }
     directorOverviewPose = applyUserDistanceHeightTilt(
       directorOverviewPose,
@@ -1589,7 +1722,8 @@ export function buildCompiledCameraPath(
       for (let i = 0; i < count; i++) {
         const fTime = tl.slotStarts[i] + tl.slotDurs[i] * 0.56;
         const ap = buildAnglePoseForIdx(i, m);
-        if (isMacroRowWrapTransition(placements, i - 1, layoutSettings.rowSplitMode, layout)) {
+        const isRowWrap = isMacroRowWrapTransition(placements, i - 1, layoutSettings.rowSplitMode, layout);
+        if (isRowWrap) {
           const prevKey = keys[keys.length - 1];
           const outerDir = placements[i - 1]?.dir ?? -1;
           const isSameDirReset = placements[i - 1]?.dir === placements[i]?.dir;
@@ -1609,6 +1743,11 @@ export function buildCompiledCameraPath(
             ],
             fov: (prevKey.fov + ap.fov) * 0.5,
           });
+        } else if (i > 0 && ((targetHeights[i] ?? 5) > (targetHeights[i - 1] ?? 5) * 1.15 || i === count - 1)) {
+          const arrT = tl.slotStarts[i] + Math.min(0.25, tl.slotDurs[i] * 0.08);
+          if (arrT > keys[keys.length - 1].time + 0.35 && arrT < fTime - 0.35) {
+            keys.push({ time: arrT, pos: [...ap.pose.pos], look: [...ap.pose.look], fov: ap.fov });
+          }
         }
         keys.push({ time: fTime, pos: ap.pose.pos, look: ap.pose.look, fov: ap.fov });
         if (m === slotAngleMode[i]) {
@@ -1755,8 +1894,8 @@ export function buildCompiledCameraPath(
         const normalX = Math.sin(p.rotY);
         const normalZ = Math.cos(p.rotY);
 
-        const startFlyY = clamp(Math.max(12.5, h * 1.75, Math.min(maxH, 16) * 0.85), 12.5, 24);
-        const endHeroY = Math.max(2.6, Math.min(7.5, h * 0.20));
+        const startFlyY = Math.max(12.5, h * 1.45, maxH * 0.75);
+        const endHeroY = Math.max(2.6, h * 0.22);
         const camY = lerp(startFlyY, endHeroY, sCurve);
         const lookY = lerp(Math.max(2.0, base.look[1] * 0.78), base.look[1], sCurve);
         const targetPitchDownRad = (31 * Math.PI) / 180;
@@ -1934,7 +2073,8 @@ export function buildCompiledCameraPath(
 
         const arcEndT = Math.min(tl.outroStart - 3.4, tl.spotlightStart + 0.35);
         const arcFracs: Array<[number, number, number]> = [
-          [lerp(sStart, focusT, 0.45), startYaw, 1.02],
+          [sStart + Math.min(0.25, sDur * 0.08), startYaw, 1.03],
+          [lerp(sStart, focusT, 0.52), lerp(startYaw, midYaw, 0.55), 1.00],
           [focusT, midYaw, 0.98],
           [arcEndT, overshootEndYaw, 0.96],
         ];
@@ -2103,6 +2243,12 @@ export function buildCompiledCameraPath(
         continue;
       }
 
+      if (i === count - 1 && !isMacroRowWrapTransition(placements, i - 1, layoutSettings.rowSplitMode, layout)) {
+        const arrT = sStart + Math.min(0.45, sDur * 0.14);
+        if (arrT > keys[keys.length - 1].time + 0.2 && arrT < focusT - 0.2) {
+          keys.push(buildPillarStyleKey(i, arrT));
+        }
+      }
       keys.push(buildPillarStyleKey(i, focusT));
     }
 
@@ -2119,6 +2265,31 @@ export function buildCompiledCameraPath(
       look: [...lastKey.look],
       fov: lastKey.fov,
     });
+    if (overviewHoldStart - pullStart > 1.0) {
+      const midPullPoseRaw: CameraPose = {
+        pos: [
+          (lastKey.pos[0] + overviewPose.pos[0]) * 0.5,
+          (lastKey.pos[1] + overviewPose.pos[1]) * 0.5,
+          (lastKey.pos[2] + overviewPose.pos[2]) * 0.5,
+        ],
+        look: [
+          (lastKey.look[0] + overviewPose.look[0]) * 0.5,
+          (lastKey.look[1] + overviewPose.look[1]) * 0.5,
+          (lastKey.look[2] + overviewPose.look[2]) * 0.5,
+        ],
+      };
+      const midPullFov = (lastKey.fov + overviewFov) * 0.5;
+      const midPullPose =
+        Math.abs(camCfg.distanceScale - 1) < 0.35 && Math.abs(camCfg.tiltOffsetDeg) < 12
+          ? safeWrap(midPullPoseRaw, midPullFov, count - 1, 0.89)
+          : midPullPoseRaw;
+      keys.push({
+        time: (pullStart + overviewHoldStart) * 0.5,
+        pos: midPullPose.pos,
+        look: midPullPose.look,
+        fov: midPullFov,
+      });
+    }
     keys.push({
       time: overviewHoldStart,
       pos: [...overviewPose.pos],
@@ -2206,10 +2377,13 @@ export function buildCompiledCameraPath(
     for (let i = 0; i < count; i++) {
       const sStart = tl.slotStarts[i];
       const sDur = Math.max(0.25, tl.slotDurs[i]);
-      const pStart = directorActive ? sStart : sStart + sDur * 0.50;
+      const isTallSteppedFinale =
+        !directorActive &&
+        (i >= count - 3 || (i > 0 && (targetHeights[i] ?? 5) > (targetHeights[i - 1] ?? 5) * 1.12));
+      const pStart = directorActive ? sStart : isTallSteppedFinale ? sStart + sDur * 0.08 : sStart + sDur * 0.50;
       const pEnd = directorActive
         ? Math.min(tl.spotlightStart - 0.05, sStart + sDur * (i === count - 1 ? 0.98 : 0.65))
-        : Math.min(tl.spotlightStart - 0.05, sStart + sDur * 0.80);
+        : Math.min(tl.spotlightStart - 0.05, sStart + sDur * (i === count - 1 ? 0.94 : 0.80));
       const kMin = Math.max(0, Math.floor(pStart / dt));
       const kMax = Math.min(nSamples - 1, Math.ceil(pEnd / dt));
       if (kMax < kMin) continue;
@@ -2274,11 +2448,17 @@ export function buildCompiledCameraPath(
 
         const winStart = directorActive
           ? Math.max(tl.pillarStart, sStart - sDur * 0.14)
-          : Math.max(tl.pillarStart, sStart + sDur * 0.14);
-        const rampUpEnd = directorActive ? sStart + sDur * 0.08 : sStart + sDur * 0.46;
+          : isTallSteppedFinale
+            ? Math.max(tl.pillarStart, sStart - sDur * 0.35)
+            : Math.max(tl.pillarStart, sStart + sDur * 0.14);
+        const rampUpEnd = directorActive
+          ? sStart + sDur * 0.08
+          : isTallSteppedFinale
+            ? sStart + sDur * 0.12
+            : sStart + sDur * 0.46;
         const rampDownStart = directorActive
           ? Math.min(tl.spotlightStart, sStart + sDur * (i === count - 1 ? 0.94 : 0.66))
-          : Math.min(tl.spotlightStart, sStart + sDur * 0.92);
+          : Math.min(tl.spotlightStart, sStart + sDur * (i === count - 1 ? 0.96 : 0.92));
         const winEnd = directorActive
           ? Math.min(tl.outroStart, sStart + sDur * (i === count - 1 ? 1.18 : 0.96))
           : Math.min(tl.outroStart, sStart + sDur * 1.16);
@@ -2324,12 +2504,13 @@ export function buildCompiledCameraPath(
           ? 0.14 * (0.3 + 0.7 * easeNorm)
           : 0.4 * (0.25 + 0.75 * easeNorm);
 
+  const sceneHeightScale = Math.max(1, maxH / 40);
   const maxAccel =
-    style === 'cinematicCuts'
+    (style === 'cinematicCuts'
       ? 520
       : style === 'flyOver' || style === 'orbitFinale'
         ? 220
-        : 180;
+        : 180) * sceneHeightScale;
 
   const samples: CameraPathSample[] = new Array(nSamples);
   const leadSteps = Math.round(smoothTime / dt);
@@ -2361,8 +2542,8 @@ export function buildCompiledCameraPath(
 
     if (style === 'staticWide' && !directorActive && t >= tl.pillarStart && t < tl.spotlightStart) {
       // Static Wide remains rock-locked inside each 6-8 pillar window except during chunk glide
-      stepCriticallyDampedVec3(curPos, posVel, rawPoses[k].pos, 0.06, dt, 160);
-      stepCriticallyDampedVec3(curLook, lookVel, rawPoses[k].look, 0.06, dt, 160);
+      stepCriticallyDampedVec3(curPos, posVel, rawPoses[k].pos, 0.06, dt, 160 * sceneHeightScale);
+      stepCriticallyDampedVec3(curLook, lookVel, rawPoses[k].look, 0.06, dt, 160 * sceneHeightScale);
       curFov = lerp(curFov, rawPoses[k].fov, 0.35);
     } else if (directorActive) {
       // Calm, jerk-limited critically damped smoothing: pos ~0.28s, slower look-at ~0.60s.
@@ -2375,8 +2556,8 @@ export function buildCompiledCameraPath(
         targetSample.pos,
         0.28,
         dt,
-        100.0,
-        560.0
+        100.0 * sceneHeightScale,
+        560.0 * sceneHeightScale
       );
       stepJerkLimitedCriticallyDampedVec3(
         curLook,
@@ -2385,8 +2566,8 @@ export function buildCompiledCameraPath(
         targetSample.look,
         0.60,
         dt,
-        80.0,
-        420.0
+        80.0 * sceneHeightScale,
+        420.0 * sceneHeightScale
       );
       curFov = directorBaseFov;
       curRoll = 0;

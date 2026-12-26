@@ -110,38 +110,65 @@ export function createUnitTagTexture(
   return tex;
 }
 
+export interface UnitCubeMaterialOptions {
+  baseHex?: string;
+  roughness?: number;
+  metalness?: number;
+  clearcoat?: number;
+  clearcoatRoughness?: number;
+  envMapIntensity?: number;
+  normalScale?: number;
+  transparent?: boolean;
+  opacity?: number;
+  emissiveHex?: string;
+  emissiveMap?: THREE.Texture;
+  emissiveIntensity?: number;
+  tintPaletteStacks?: boolean;
+}
+
 function makeCubeStackMaterial(
   baseColorHex: string,
   tileMap: THREE.Texture,
   tileNormal: THREE.Texture,
   tileRough: THREE.Texture,
-  disposables: Array<{ dispose: () => void }>
+  disposables: Array<{ dispose: () => void }>,
+  styleOpts?: UnitCubeMaterialOptions,
+  forceTintColor?: string
 ): THREE.MeshPhysicalMaterial {
-  const map = tileMap.clone();
-  const norm = tileNormal.clone();
-  const rough = tileRough.clone();
-  map.needsUpdate = true;
-  norm.needsUpdate = true;
-  rough.needsUpdate = true;
-  map.wrapS = map.wrapT = THREE.RepeatWrapping;
-  norm.wrapS = norm.wrapT = THREE.RepeatWrapping;
-  rough.wrapS = rough.wrapT = THREE.RepeatWrapping;
-  map.repeat.set(1, 1);
-  norm.repeat.set(1, 1);
-  rough.repeat.set(1, 1);
-
+  const effColor = forceTintColor ?? styleOpts?.baseHex ?? baseColorHex;
+  const effRoughness = styleOpts?.roughness ?? 0.34;
+  const effMetalness = styleOpts?.metalness ?? 0.08;
+  const effClearcoat = styleOpts?.clearcoat ?? 0.65;
+  const effClearcoatRough = styleOpts?.clearcoatRoughness ?? 0.14;
+  const effEnv = styleOpts?.envMapIntensity ?? 0.45;
+  const effNormal = styleOpts?.normalScale ?? 0.45;
   const mat = new THREE.MeshPhysicalMaterial({
-    color: new THREE.Color(baseColorHex),
-    map,
-    normalMap: norm,
-    normalScale: new THREE.Vector2(0.45, 0.45),
-    roughnessMap: rough,
-    roughness: 0.34,
-    metalness: 0.08,
-    clearcoat: 0.65,
-    clearcoatRoughness: 0.14,
+    color: new THREE.Color(effColor),
+    map: tileMap,
+    normalMap: tileNormal,
+    normalScale: new THREE.Vector2(effNormal, effNormal),
+    roughnessMap: tileRough,
+    roughness: effRoughness,
+    metalness: effMetalness,
+    clearcoat: effClearcoat,
+    clearcoatRoughness: effClearcoatRough,
+    envMapIntensity: effEnv,
+    transparent: Boolean(styleOpts?.transparent),
+    opacity: styleOpts?.opacity ?? 1,
+    ...(styleOpts?.emissiveMap
+      ? {
+          emissive: new THREE.Color(styleOpts.emissiveHex ?? effColor),
+          emissiveMap: styleOpts.emissiveMap,
+          emissiveIntensity: styleOpts.emissiveIntensity ?? 1.0,
+        }
+      : styleOpts?.emissiveHex
+        ? {
+            emissive: new THREE.Color(styleOpts.emissiveHex),
+            emissiveIntensity: styleOpts.emissiveIntensity ?? 0.12,
+          }
+        : {}),
   });
-  disposables.push(map, norm, rough, mat);
+  disposables.push(mat);
   return mat;
 }
 
@@ -180,10 +207,11 @@ export function buildReferenceCube(
   shadowDiscGeo: THREE.PlaneGeometry,
   shadowDiscMat: THREE.Material,
   maxAniso: number,
-  disposables: Array<{ dispose: () => void }>
+  disposables: Array<{ dispose: () => void }>,
+  styleOpts?: UnitCubeMaterialOptions
 ): THREE.Group {
   const group = new THREE.Group();
-  const mat = makeCubeStackMaterial('#2563eb', tileMap, tileNormal, tileRough, disposables);
+  const mat = makeCubeStackMaterial('#2563eb', tileMap, tileNormal, tileRough, disposables, styleOpts);
   const cubeGeo = new RoundedBoxGeometry(side, side, side, 2, Math.min(0.08, side * 0.04));
   const cubeMesh = new THREE.Mesh(cubeGeo, mat);
   cubeMesh.position.y = side * 0.5;
@@ -242,7 +270,8 @@ export function buildUnitCubeIntroLadder(
   shadowDiscGeo: THREE.PlaneGeometry,
   shadowDiscMat: THREE.Material,
   maxAniso: number,
-  disposables: Array<{ dispose: () => void }>
+  disposables: Array<{ dispose: () => void }>,
+  styleOpts?: UnitCubeMaterialOptions
 ): UnitCubeIntroController {
   const group = new THREE.Group();
   group.position.set(originX, 0, 0);
@@ -280,7 +309,16 @@ export function buildUnitCubeIntroLadder(
     const stackGroup = new THREE.Group();
     stackGroup.position.set(def.x, 0, 0);
 
-    const mat = makeCubeStackMaterial(def.color, tileMap, tileNormal, tileRough, disposables);
+    const stackTint = styleOpts?.tintPaletteStacks === false ? styleOpts?.baseHex : def.color;
+    const mat = makeCubeStackMaterial(
+      def.color,
+      tileMap,
+      tileNormal,
+      tileRough,
+      disposables,
+      styleOpts,
+      stackTint
+    );
     const totalCount = def.cols * def.rows;
     const inst = new THREE.InstancedMesh(cubeGeo, mat, totalCount);
     inst.castShadow = true;

@@ -126,18 +126,18 @@ test('sanitizers and validateTemplateConfig clamp out-of-range shadowIntensity a
 
 test('evaluateLightingStyleHint warns on extreme combinations and tips glow styles without mutating defaults', () => {
   assert.equal(
-    evaluateLightingStyleHint(100, 0, 'glossyTiles', 'boldTiles').level,
+    evaluateLightingStyleHint(100, 0, 'glossyTiles', 'brushedSteel').level,
     'ok'
   );
   assert.equal(
-    evaluateLightingStyleHint(140, 0, 'darkMirror', 'stoneMonolith').level,
+    evaluateLightingStyleHint(140, 0, 'darkMirror', 'carbonFibre').level,
     'warning'
   );
   assert.equal(
-    evaluateLightingStyleHint(100, 140, 'snowIce', 'concreteBrutalist').level,
+    evaluateLightingStyleHint(100, 140, 'snowIce', 'concrete').level,
     'warning'
   );
-  const tip = evaluateLightingStyleHint(100, 0, 'glossyTiles', 'neonWireframe');
+  const tip = evaluateLightingStyleHint(100, 0, 'glossyTiles', 'neonGrid');
   assert.equal(tip.level, 'tip');
   assert.equal(tip.suggestedPatch?.bloomIntensity, 35);
 });

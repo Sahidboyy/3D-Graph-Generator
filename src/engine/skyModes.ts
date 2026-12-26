@@ -747,7 +747,7 @@ export function evaluateSkyReadability(
   }
   if (
     (sky.nightMode || sky.brightnessPct <= 55) &&
-    (pillarStyle === 'stoneMonolith' || pillarStyle === 'neonWireframe') &&
+    (pillarStyle === 'carbonFibre' || pillarStyle === 'neonGrid') &&
     floorStyle === 'darkMirror'
   ) {
     return {

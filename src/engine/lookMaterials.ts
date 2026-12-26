@@ -1,11 +1,27 @@
 import * as THREE from 'three';
-import type { PillarColorMode, PillarStyleId, PreviewQuality } from '../types/template';
+import type {
+  PillarColorMode,
+  PillarGraniteVariant,
+  PillarMarbleVariant,
+  PillarMetalVariant,
+  PillarSolidFinish,
+  PillarStyleId,
+  PreviewQuality,
+} from '../types/template';
 import { createBeveledPillarShaftGeometry } from './architecture';
 import {
+  DEFAULT_PILLAR_BRUSHED_TOP_BAND,
+  DEFAULT_PILLAR_GRANITE_VARIANT,
+  DEFAULT_PILLAR_MARBLE_VARIANT,
+  DEFAULT_PILLAR_METAL_VARIANT,
+  DEFAULT_PILLAR_MICRO_DETAIL,
+  DEFAULT_PILLAR_SOLID_FINISH,
   FLOOR_STYLE_MAP,
+  METAL_VARIANT_OPTIONS,
+  PILLAR_STYLE_MAP,
+  SOLID_FINISH_OPTIONS,
   type FloorStyleDef,
   type PillarStyleDef,
-  PILLAR_STYLE_MAP,
 } from './lookStyles';
 import {
   createBoldTilesTopCapTexture,
@@ -517,18 +533,498 @@ export function createCityRooftopSkyline(fogColorHex: string): {
   };
 }
 
-function createPillarStyleSurfaceSet(
-  styleId: PillarStyleId,
-  maxAnisotropy = 4
-): ThemeSurfaceSet {
-  if (styleId === 'boldTiles') {
-    return createThemePillarTextures('boldTiles', maxAnisotropy);
-  }
-  if (styleId === 'glassSkyscraper') {
-    return createThemePillarTextures('skyscraper', maxAnisotropy);
+export interface PillarPoolOptions {
+  metalVariant?: PillarMetalVariant;
+  marbleVariant?: PillarMarbleVariant;
+  graniteVariant?: PillarGraniteVariant;
+}
+
+export interface PillarMicroVariation {
+  uvOffset: [number, number];
+  uvAngle: number;
+  brightnessJitter: number; // -0.03..+0.03
+  hueJitter: number; // -0.03..+0.03
+  roughnessJitter: number; // -0.05..+0.05
+}
+
+/**
+ * Deterministic per-pillar micro-variation derived strictly from pillar index so
+ * no two pillars ever look identical while staying identical across renders/exports.
+ */
+export function computePillarMicroSeed(pillarIndex: number): PillarMicroVariation {
+  const s = Math.max(0, Math.floor(pillarIndex)) + 1;
+  const r1 = hash2D(s * 1.37, 11.73);
+  const r2 = hash2D(s * 2.91, 47.19);
+  const r3 = hash2D(s * 4.13, 83.41);
+  const r4 = hash2D(s * 5.77, 19.83);
+  const r5 = hash2D(s * 7.29, 61.57);
+  return {
+    uvOffset: [r1, r2],
+    uvAngle: r3 * Math.PI * 2,
+    brightnessJitter: (r4 - 0.5) * 0.06, // ±3%
+    hueJitter: (r5 - 0.5) * 0.06, // ±3%
+    roughnessJitter: (hash2D(s * 8.41, 29.13) - 0.5) * 0.1, // ±0.05
+  };
+}
+
+export interface ResolvedPillarMaterialSpec {
+  styleId: PillarStyleId;
+  textureSize: 512 | 1024;
+  anisotropy: number;
+  roughness: number;
+  metalness: number;
+  clearcoat: number;
+  clearcoatRoughness: number;
+  envMapIntensity: number;
+  opacity: number;
+  transparent: boolean;
+  isMetallicSurface: boolean;
+  baseHex: string;
+  accentHex: string;
+  bottomHex: string;
+  tileWorldSpan: number;
+  normalScale: number;
+  emissiveHex: string | null;
+  emissiveIntensity: number;
+  brushedTopBand: boolean;
+}
+
+export function resolvePillarMaterialSpec(params: {
+  styleId: PillarStyleId;
+  primaryHex: string;
+  bottomHex: string;
+  colorMode: PillarColorMode;
+  quality?: PreviewQuality;
+  maxAnisotropy?: number;
+  roughnessOffset?: number;
+  metalnessOffset?: number;
+  textureScale?: number;
+  solidFinish?: PillarSolidFinish;
+  metalVariant?: PillarMetalVariant;
+  marbleVariant?: PillarMarbleVariant;
+  graniteVariant?: PillarGraniteVariant;
+  brushedTopBand?: boolean;
+  boostHighlight?: boolean;
+  isThumbnail?: boolean;
+}): ResolvedPillarMaterialSpec {
+  const {
+    styleId,
+    primaryHex,
+    bottomHex,
+    colorMode,
+    quality = 'high',
+    maxAnisotropy = 4,
+    roughnessOffset = 0,
+    metalnessOffset = 0,
+    textureScale = 1.0,
+    solidFinish = DEFAULT_PILLAR_SOLID_FINISH,
+    metalVariant = DEFAULT_PILLAR_METAL_VARIANT,
+    marbleVariant = DEFAULT_PILLAR_MARBLE_VARIANT,
+    graniteVariant = DEFAULT_PILLAR_GRANITE_VARIANT,
+    brushedTopBand = DEFAULT_PILLAR_BRUSHED_TOP_BAND,
+    boostHighlight = false,
+    isThumbnail = false,
+  } = params;
+
+  const def: PillarStyleDef = PILLAR_STYLE_MAP[styleId] ?? PILLAR_STYLE_MAP.graniteSpeckle;
+  const textureSize: 512 | 1024 = quality === 'low' ? 512 : 1024;
+  const anisotropy = Math.min(4, Math.max(1, maxAnisotropy));
+  void graniteVariant;
+
+  let baseRoughness = def.roughness;
+  let baseMetalness = def.metalness;
+  let clearcoat = def.clearcoat;
+  let clearcoatRoughness = def.clearcoatRoughness;
+  let baseEnvIntensity = def.envMapIntensity;
+
+  if (styleId === 'solidColor') {
+    const fin = SOLID_FINISH_OPTIONS.find((f) => f.id === solidFinish) ?? SOLID_FINISH_OPTIONS[1];
+    baseRoughness = fin.roughness;
+    baseMetalness = fin.metalness;
+    clearcoat = fin.clearcoat;
+    clearcoatRoughness = fin.clearcoatRoughness;
+    baseEnvIntensity = fin.envMapIntensity;
   }
 
-  const size = 1024;
+  const clampNum = (v: number, lo: number, hi: number) => Math.max(lo, Math.min(hi, v));
+  const roughness = clampNum(baseRoughness + clampNum(roughnessOffset, -0.4, 0.4), 0.04, 0.98);
+  const metalness = clampNum(baseMetalness + clampNum(metalnessOffset, -0.5, 0.5), 0.0, 1.0);
+  const isMetallicSurface =
+    styleId === 'brushedSteel' || styleId === 'polishedMetal' || metalness >= 0.35;
+
+  // Prompt constraint: Low preset -> no environment reflections on metals
+  let envMapIntensity =
+    quality === 'low' && isMetallicSurface
+      ? 0
+      : isThumbnail && styleId === 'boldTiles'
+        ? 0.18
+        : baseEnvIntensity;
+
+  const accentCol = new THREE.Color(primaryHex);
+  const bottomCol = new THREE.Color(bottomHex);
+  let topCol = accentCol.clone();
+  let botCol = bottomCol.clone();
+
+  if (styleId === 'graniteSpeckle') {
+    // Strongly tinted mineral granite carrying each pillar's accent hue
+    topCol = accentCol.clone();
+    botCol = bottomCol.clone();
+  } else if (styleId === 'glossyPlain') {
+    topCol = accentCol.clone();
+    botCol = bottomCol.clone();
+  } else if (styleId === 'brushedSteel') {
+    const isPerItem = colorMode === 'perItem';
+    topCol = brushedTopBand
+      ? new THREE.Color('#e6edf5').lerp(accentCol, isPerItem ? 0.48 : 0.22)
+      : new THREE.Color('#d2dce8').lerp(accentCol, isPerItem ? 0.58 : 0.36);
+    botCol = brushedTopBand
+      ? new THREE.Color('#dce4ee').lerp(bottomCol, isPerItem ? 0.48 : 0.22)
+      : new THREE.Color('#c8d3e0').lerp(bottomCol, isPerItem ? 0.58 : 0.36);
+  } else if (styleId === 'moneyStack') {
+    const tint = colorMode === 'perItem' ? 0.58 : 0.24;
+    topCol = new THREE.Color('#ffffff').lerp(accentCol, tint);
+    botCol = new THREE.Color('#ffffff').lerp(bottomCol, tint);
+  } else if (styleId === 'grayTiles') {
+    const tint = colorMode === 'perItem' ? 0.6 : 0.28;
+    topCol = new THREE.Color('#f4f6f9').lerp(accentCol, tint);
+    botCol = new THREE.Color('#f4f6f9').lerp(bottomCol, tint);
+  } else if (styleId === 'polishedMetal') {
+    const mDef =
+      METAL_VARIANT_OPTIONS.find((m) => m.id === metalVariant) ?? METAL_VARIANT_OPTIONS[0];
+    const tint = colorMode === 'perItem' ? 0.55 : 0.2;
+    topCol = new THREE.Color(mDef.hex).lerp(accentCol, tint);
+    botCol = new THREE.Color(mDef.hex).lerp(bottomCol, tint);
+  } else if (styleId === 'marble') {
+    const tint = colorMode === 'perItem' ? 0.58 : 0.22;
+    topCol = new THREE.Color('#ffffff').lerp(accentCol, tint);
+    botCol = new THREE.Color('#ffffff').lerp(bottomCol, tint);
+  } else if (styleId === 'carbonFibre') {
+    const tint = colorMode === 'perItem' ? 0.55 : colorMode === 'singleAccent' ? 0.36 : 0.26;
+    topCol = new THREE.Color('#dce3ec').lerp(accentCol, tint);
+    botCol = new THREE.Color('#dce3ec').lerp(bottomCol, tint);
+  } else if (styleId === 'concrete') {
+    const tint = colorMode === 'perItem' ? 0.62 : 0.26;
+    topCol = new THREE.Color('#f1f5f9').lerp(accentCol, tint);
+    botCol = new THREE.Color('#f1f5f9').lerp(bottomCol, tint);
+  } else if (styleId === 'frostedGlass') {
+    const glassBase = new THREE.Color('#8cd1f6');
+    topCol =
+      colorMode === 'perItem'
+        ? glassBase.clone().lerp(accentCol, 0.62)
+        : glassBase.clone().lerp(accentCol, 0.45);
+    botCol =
+      colorMode === 'twoToneGradient'
+        ? glassBase.clone().lerp(bottomCol, 0.48)
+        : topCol.clone().lerp(new THREE.Color('#3b82c4'), 0.32);
+  } else if (styleId === 'neonGrid') {
+    const tint = colorMode === 'perItem' ? 0.6 : 0.28;
+    topCol = new THREE.Color('#e2e8f0').lerp(accentCol, tint);
+    botCol = new THREE.Color('#e2e8f0').lerp(bottomCol, tint);
+  }
+
+  if (boostHighlight && styleId !== 'moneyStack' && styleId !== 'marble') {
+    topCol.offsetHSL(0, 0.04, 0.05);
+  }
+
+  const baseSpan =
+    styleId === 'graniteSpeckle'
+      ? 2.0
+      : styleId === 'glossyPlain'
+        ? 2.4
+        : styleId === 'moneyStack'
+          ? 2.2
+          : styleId === 'brushedSteel'
+            ? 2.2
+            : styleId === 'grayTiles'
+              ? 1.8
+              : styleId === 'solidColor'
+                ? 2.4
+                : styleId === 'polishedMetal'
+                  ? 2.4
+                  : styleId === 'marble'
+                    ? 3.2
+                    : styleId === 'carbonFibre'
+                      ? 0.95
+                      : styleId === 'concrete'
+                        ? 2.6
+                        : styleId === 'frostedGlass'
+                          ? 2.4
+                          : styleId === 'neonGrid'
+                            ? 1.8
+                            : isThumbnail
+                              ? 1.05
+                              : 1.6;
+  const tileWorldSpan = baseSpan * clampNum(textureScale, 0.4, 2.5);
+
+  const normalScale =
+    styleId === 'graniteSpeckle'
+      ? 0.55
+      : styleId === 'glossyPlain'
+        ? 0.08
+        : styleId === 'moneyStack'
+          ? 0.85
+          : styleId === 'carbonFibre'
+            ? 0.9
+            : styleId === 'grayTiles'
+              ? 0.78
+              : styleId === 'concrete'
+                ? 0.7
+                : styleId === 'brushedSteel'
+                  ? 0.45
+                  : styleId === 'polishedMetal'
+                    ? 0.14
+                    : styleId === 'solidColor'
+                      ? solidFinish === 'gloss'
+                        ? 0.06
+                        : 0.16
+                      : 0.68;
+
+  let emissiveHex: string | null = null;
+  let emissiveIntensity = 0;
+  if (styleId === 'neonGrid') {
+    emissiveHex = `#${accentCol.getHexString()}`;
+    emissiveIntensity = 1.45;
+  } else if (boostHighlight) {
+    emissiveHex = `#${accentCol.getHexString()}`;
+    emissiveIntensity = 0.14;
+  }
+
+  if (quality === 'low' && isMetallicSurface) {
+    envMapIntensity = 0;
+  }
+
+  return {
+    styleId,
+    textureSize,
+    anisotropy,
+    roughness,
+    metalness,
+    clearcoat,
+    clearcoatRoughness,
+    envMapIntensity,
+    opacity: def.opacity,
+    transparent: def.transparent,
+    isMetallicSurface,
+    baseHex: `#${topCol.getHexString()}`,
+    accentHex: `#${accentCol.getHexString()}`,
+    bottomHex: `#${botCol.getHexString()}`,
+    tileWorldSpan,
+    normalScale,
+    emissiveHex,
+    emissiveIntensity,
+    brushedTopBand: styleId === 'brushedSteel' ? brushedTopBand : false,
+  };
+}
+
+/**
+ * Generates a stylized, strictly fictional generic banknote face (never copies any real currency)
+ * for the top face of Money Stack pillars.
+ */
+function createMoneyStackBanknoteTexture(
+  textureSize: number,
+  anisotropy: number
+): THREE.CanvasTexture {
+  const size = textureSize <= 512 ? 512 : 1024;
+  const s = size / 1024;
+  const canvas = document.createElement('canvas');
+  canvas.width = size;
+  canvas.height = size;
+  const ctx = canvas.getContext('2d')!;
+
+  // Soft green-linen banknote paper base
+  const paperGrad = ctx.createRadialGradient(
+    size * 0.5,
+    size * 0.5,
+    size * 0.08,
+    size * 0.5,
+    size * 0.5,
+    size * 0.72
+  );
+  paperGrad.addColorStop(0, '#dde7cf');
+  paperGrad.addColorStop(0.62, '#c5d6b4');
+  paperGrad.addColorStop(1, '#9ab68d');
+  ctx.fillStyle = paperGrad;
+  ctx.fillRect(0, 0, size, size);
+
+  // Subtle vertical + horizontal paper security fibers
+  for (let i = 0; i < 420; i++) {
+    ctx.fillStyle = i % 3 === 0 ? 'rgba(25, 66, 40, 0.06)' : 'rgba(255, 255, 255, 0.14)';
+    ctx.fillRect(
+      hash2D(i, 3) * size,
+      hash2D(i, 11) * size,
+      (6 + hash2D(i, 19) * 14) * s,
+      1.5 * s
+    );
+  }
+
+  // Deep sage-green engraved guilloche outer frame
+  const pad = 42 * s;
+  const bw = size - pad * 2;
+  const bh = size - pad * 2;
+  ctx.strokeStyle = '#1f4d32';
+  ctx.lineWidth = 26 * s;
+  ctx.strokeRect(pad, pad, bw, bh);
+
+  // Intricate sinusoidal guilloche wave trace around border
+  ctx.strokeStyle = '#cfe0c0';
+  ctx.lineWidth = 3.2 * s;
+  ctx.beginPath();
+  for (let p = 0; p <= 400; p++) {
+    const t = p / 400;
+    const wave = Math.sin(t * Math.PI * 56) * 7.5 * s;
+    let x = pad;
+    let y = pad;
+    if (t < 0.25) {
+      x = pad + (t / 0.25) * bw;
+      y = pad + wave;
+    } else if (t < 0.5) {
+      x = pad + bw + wave;
+      y = pad + ((t - 0.25) / 0.25) * bh;
+    } else if (t < 0.75) {
+      x = pad + bw - ((t - 0.5) / 0.25) * bw;
+      y = pad + bh + wave;
+    } else {
+      x = pad + wave;
+      y = pad + bh - ((t - 0.75) / 0.25) * bh;
+    }
+    if (p === 0) ctx.moveTo(x, y);
+    else ctx.lineTo(x, y);
+  }
+  ctx.stroke();
+
+  // Inner fine engraved frame
+  ctx.strokeStyle = '#255c3b';
+  ctx.lineWidth = 5 * s;
+  ctx.strokeRect(pad + 34 * s, pad + 34 * s, bw - 68 * s, bh - 68 * s);
+
+  // Fine lathe background circles
+  ctx.strokeStyle = 'rgba(34, 84, 54, 0.14)';
+  ctx.lineWidth = 2 * s;
+  for (let r = 130; r <= 380; r += 26) {
+    ctx.beginPath();
+    ctx.arc(size * 0.5, size * 0.5, r * s, 0, Math.PI * 2);
+    ctx.stroke();
+  }
+
+  // Fine horizontal engraved lines across inner body
+  ctx.fillStyle = 'rgba(32, 76, 48, 0.08)';
+  for (let y = pad + 54 * s; y < size - pad - 54 * s; y += 12 * s) {
+    ctx.fillRect(pad + 48 * s, y, bw - 96 * s, 2.2 * s);
+  }
+
+  // Central ornate oval medallion
+  ctx.save();
+  ctx.translate(size * 0.5, size * 0.5);
+  ctx.fillStyle = '#e7efdb';
+  ctx.beginPath();
+  ctx.ellipse(0, 0, 178 * s, 232 * s, 0, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.strokeStyle = '#1e4a30';
+  ctx.lineWidth = 10 * s;
+  ctx.stroke();
+
+  ctx.setLineDash([8 * s, 6 * s]);
+  ctx.strokeStyle = '#2f6b47';
+  ctx.lineWidth = 4 * s;
+  ctx.beginPath();
+  ctx.ellipse(0, 0, 158 * s, 210 * s, 0, 0, Math.PI * 2);
+  ctx.stroke();
+  ctx.setLineDash([]);
+
+  // Neutral geometric bust/column silhouette emblem (purely fictional, non-political, generic)
+  ctx.fillStyle = '#255237';
+  ctx.beginPath();
+  ctx.arc(0, -52 * s, 44 * s, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.beginPath();
+  ctx.moveTo(-78 * s, 118 * s);
+  ctx.quadraticCurveTo(-68 * s, 18 * s, 0, 14 * s);
+  ctx.quadraticCurveTo(68 * s, 18 * s, 78 * s, 118 * s);
+  ctx.closePath();
+  ctx.fill();
+  // Subtle geometric star crown watermark above emblem
+  ctx.fillStyle = '#387551';
+  ctx.beginPath();
+  for (let k = 0; k < 8; k++) {
+    const ang = (k / 8) * Math.PI * 2;
+    const rad = (k % 2 === 0 ? 22 : 10) * s;
+    const px = Math.cos(ang) * rad;
+    const py = -142 * s + Math.sin(ang) * rad;
+    if (k === 0) ctx.moveTo(px, py);
+    else ctx.lineTo(px, py);
+  }
+  ctx.closePath();
+  ctx.fill();
+  ctx.restore();
+
+  // Top & bottom engraved ribbon banners
+  const drawBanner = (cy: number, txt: string) => {
+    const w = 440 * s;
+    const h = 54 * s;
+    ctx.fillStyle = '#1f4d32';
+    ctx.beginPath();
+    ctx.roundRect(size * 0.5 - w * 0.5, cy - h * 0.5, w, h, 8 * s);
+    ctx.fill();
+    ctx.strokeStyle = '#d8e6ca';
+    ctx.lineWidth = 3 * s;
+    ctx.strokeRect(size * 0.5 - w * 0.5 + 6 * s, cy - h * 0.5 + 6 * s, w - 12 * s, h - 12 * s);
+    ctx.fillStyle = '#eff5e6';
+    ctx.font = `900 ${Math.round(28 * s)}px Georgia, serif`;
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(txt, size * 0.5, cy + 1 * s);
+  };
+  drawBanner(pad + 96 * s, 'RESERVE NOTE');
+  drawBanner(size - pad - 96 * s, 'ONE HUNDRED');
+
+  // Four large crisp corner numerals ("100") with cream halo
+  const corners: Array<[number, number]> = [
+    [pad + 136 * s, pad + 114 * s],
+    [size - pad - 136 * s, pad + 114 * s],
+    [pad + 136 * s, size - pad - 114 * s],
+    [size - pad - 136 * s, size - pad - 114 * s],
+  ];
+  ctx.font = `900 ${Math.round(92 * s)}px Georgia, serif`;
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  for (const [cx, cy] of corners) {
+    ctx.strokeStyle = '#eff5e6';
+    ctx.lineWidth = 10 * s;
+    ctx.strokeText('100', cx, cy);
+    ctx.fillStyle = '#183f28';
+    ctx.fillText('100', cx, cy);
+  }
+
+  // Stylized fictional serial mark
+  ctx.fillStyle = '#1d4d32';
+  ctx.font = `700 ${Math.round(24 * s)}px monospace`;
+  ctx.fillText('NX 00482910 A', size * 0.28, size * 0.5);
+  ctx.fillText('NX 00482910 A', size * 0.72, size * 0.5);
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.wrapS = THREE.ClampToEdgeWrapping;
+  tex.wrapT = THREE.ClampToEdgeWrapping;
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.generateMipmaps = true;
+  tex.minFilter = THREE.LinearMipmapLinearFilter;
+  tex.magFilter = THREE.LinearFilter;
+  tex.anisotropy = Math.min(4, Math.max(1, anisotropy));
+  return tex;
+}
+
+function createPillarStyleSurfaceSet(
+  styleId: PillarStyleId,
+  maxAnisotropy = 4,
+  textureSize: 512 | 1024 = 1024,
+  options: PillarPoolOptions = {}
+): ThemeSurfaceSet {
+  const aniso = Math.min(4, Math.max(1, maxAnisotropy));
+  if (styleId === 'boldTiles') {
+    return createThemePillarTextures('boldTiles', aniso, '#0ea5e9', textureSize);
+  }
+
+  const size = textureSize <= 512 ? 512 : 1024;
+  const s = size / 1024;
   const cCanvas = document.createElement('canvas');
   cCanvas.width = size;
   cCanvas.height = size;
@@ -544,411 +1040,509 @@ function createPillarStyleSurfaceSet(
   rCanvas.height = 512;
   const rCtx = rCanvas.getContext('2d')!;
 
-  rCtx.fillStyle = '#a0a0a0';
+  rCtx.fillStyle = '#909090';
   rCtx.fillRect(0, 0, 512, 512);
   bCtx.fillStyle = '#808080';
   bCtx.fillRect(0, 0, size, size);
 
   let eCanvas: HTMLCanvasElement | null = null;
+  let normalStrength = 2.0;
 
-  if (styleId === 'goldBars') {
-    // Brushed gold bullion ingots (4x6 crisp beveled bullion blocks with subtle seam shadow & specular relief)
-    ctx.fillStyle = '#b48216';
+  if (styleId === 'graniteSpeckle') {
+    const isCoarse = options.graniteVariant === 'coarse';
+    ctx.fillStyle = '#dde3ea';
     ctx.fillRect(0, 0, size, size);
-    bCtx.fillStyle = '#202020';
+    bCtx.fillStyle = '#808080';
     bCtx.fillRect(0, 0, size, size);
-    rCtx.fillStyle = '#484848';
+    rCtx.fillStyle = '#909090';
     rCtx.fillRect(0, 0, 512, 512);
 
-    const cols = 2;
-    const rows = 6;
-    const w = size / cols;
-    const h = size / rows;
-    for (let r = 0; r < rows; r++) {
-      for (let c = 0; c < cols; c++) {
-        const bx = c * w + 10;
-        const by = r * h + 10;
-        const bw = w - 20;
-        const bh = h - 20;
-
-        const g = ctx.createLinearGradient(bx, by, bx + bw, by + bh);
-        g.addColorStop(0.0, '#fff2ad');
-        g.addColorStop(0.32, '#f5c438');
-        g.addColorStop(0.7, '#d99612');
-        g.addColorStop(1.0, '#fde067');
-        ctx.fillStyle = g;
-        ctx.beginPath();
-        ctx.roundRect(bx, by, bw, bh, 14);
-        ctx.fill();
-
-        // Subtle brushed horizontal hairline grain
-        for (let y = by + 6; y < by + bh - 6; y += 5) {
-          ctx.fillStyle = y % 10 === 0 ? 'rgba(255,255,255,0.08)' : 'rgba(113,63,18,0.06)';
-          ctx.fillRect(bx + 10, y, bw - 20, 1.5);
-        }
-
-        // Crisp engraved bullion bevel rectangle inside each ingot
-        ctx.strokeStyle = 'rgba(120, 68, 12, 0.42)';
-        ctx.lineWidth = 4;
-        ctx.strokeRect(bx + 24, by + 20, bw - 48, bh - 40);
-        ctx.strokeStyle = 'rgba(255, 250, 210, 0.52)';
-        ctx.lineWidth = 2;
-        ctx.strokeRect(bx + 28, by + 24, bw - 56, bh - 48);
-
-        bCtx.fillStyle = '#d8d8d8';
-        bCtx.beginPath();
-        bCtx.roundRect(bx, by, bw, bh, 14);
-        bCtx.fill();
-        bCtx.strokeStyle = '#686868';
-        bCtx.lineWidth = 8;
-        bCtx.strokeRect(bx + 24, by + 20, bw - 48, bh - 40);
-
-        rCtx.fillStyle = '#2d2d2d';
-        rCtx.fillRect((bx / size) * 512, (by / size) * 512, (bw / size) * 512, (bh / size) * 512);
-      }
+    // Soft mineral mottling clouds
+    const cloudCount = isCoarse ? 140 : 90;
+    for (let i = 0; i < cloudCount; i++) {
+      const cx = hash2D(i, 3) * size;
+      const cy = hash2D(i, 11) * size;
+      const rad = (isCoarse ? 16 + hash2D(i, 17) * 44 : 10 + hash2D(i, 17) * 28) * s;
+      ctx.fillStyle = i % 2 === 0 ? 'rgba(255,255,255,0.10)' : 'rgba(22,30,42,0.09)';
+      ctx.beginPath();
+      ctx.arc(cx, cy, rad, 0, Math.PI * 2);
+      ctx.fill();
+      rCtx.fillStyle = i % 2 === 0 ? 'rgba(130,130,130,0.16)' : 'rgba(168,168,168,0.16)';
+      rCtx.beginPath();
+      rCtx.arc((cx / size) * 512, (cy / size) * 512, (rad / size) * 512, 0, Math.PI * 2);
+      rCtx.fill();
     }
-  } else if (styleId === 'neonWireframe') {
-    // Dark obsidian core with subtle recessed tech grid plates (bright neon glow handled by LineSegments edges)
-    ctx.fillStyle = '#070b14';
+
+    // Crisp granite crystal speckles (fine vs coarse)
+    const count = isCoarse ? 4200 : 7500;
+    for (let i = 0; i < count; i++) {
+      const px = hash2D(i * 1.13, 29) * size;
+      const py = hash2D(i * 1.71, 41) * size;
+      const grain = (isCoarse ? 2.4 + hash2D(i, 53) * 6.5 : 1.0 + hash2D(i, 53) * 2.6) * s;
+      const kind = i % 5;
+      if (kind === 0) {
+        ctx.fillStyle = 'rgba(28, 34, 42, 0.34)'; // dark mica fleck
+        bCtx.fillStyle = '#5c5c5c';
+      } else if (kind === 1) {
+        ctx.fillStyle = 'rgba(255, 255, 255, 0.36)'; // quartz glint
+        bCtx.fillStyle = '#b4b4b4';
+      } else if (kind === 2) {
+        ctx.fillStyle = 'rgba(110, 120, 134, 0.24)'; // feldspar mid-grain
+        bCtx.fillStyle = '#727272';
+      } else {
+        ctx.fillStyle = 'rgba(220, 226, 234, 0.20)';
+        bCtx.fillStyle = '#969696';
+      }
+      ctx.fillRect(px, py, grain, grain * (0.75 + hash2D(i, 67) * 0.5));
+      bCtx.fillRect(px, py, grain, grain);
+    }
+    normalStrength = isCoarse ? 1.85 : 1.15;
+  } else if (styleId === 'glossyPlain') {
+    // Ultra-clean glossy base with soft vertical sheen variation
+    const g = ctx.createLinearGradient(0, 0, 0, size);
+    g.addColorStop(0, '#ffffff');
+    g.addColorStop(0.55, '#f2f5f9');
+    g.addColorStop(1, '#dde3ec');
+    ctx.fillStyle = g;
     ctx.fillRect(0, 0, size, size);
+    bCtx.fillStyle = '#808080';
+    bCtx.fillRect(0, 0, size, size);
+    rCtx.fillStyle = '#d8d8d8';
+    rCtx.fillRect(0, 0, 512, 512);
+    normalStrength = 0.25;
+  } else if (styleId === 'brushedSteel') {
+    // Horizontal brushed anodized steel lines + subtle satin metallic micro-relief
+    const g = ctx.createLinearGradient(0, 0, 0, size);
+    g.addColorStop(0, '#cfd7e2');
+    g.addColorStop(0.5, '#b8c3d0');
+    g.addColorStop(1, '#c4ceda');
+    ctx.fillStyle = g;
+    ctx.fillRect(0, 0, size, size);
+
+    bCtx.fillStyle = '#808080';
+    bCtx.fillRect(0, 0, size, size);
+    rCtx.fillStyle = '#5a5a5a'; // ~0.35 roughness baseline
+    rCtx.fillRect(0, 0, 512, 512);
+
+    // Fine horizontal brushed grain streaks across entire width
+    for (let i = 0; i < 1600; i++) {
+      const y = hash2D(i, 3) * size;
+      const x = hash2D(i, 7) * size * 0.7;
+      const len = (180 + hash2D(i, 11) * 650) * s;
+      const thick = (0.8 + hash2D(i, 13) * 1.4) * s;
+      const light = i % 2 === 0;
+      ctx.fillStyle = light ? 'rgba(255,255,255,0.12)' : 'rgba(25,35,52,0.10)';
+      ctx.fillRect(x, y, len, thick);
+      if (x + len > size) {
+        ctx.fillRect(0, y, x + len - size, thick);
+      }
+
+      bCtx.fillStyle = light ? '#9a9a9a' : '#686868';
+      bCtx.fillRect(x, y, len, thick);
+
+      rCtx.fillStyle = light ? '#505050' : '#666666';
+      rCtx.fillRect((x / size) * 512, (y / size) * 512, (len / size) * 512, Math.max(1, (thick / size) * 512));
+    }
+    // Subtle crisp machined plate horizontal seam lines
+    ctx.fillStyle = 'rgba(20, 30, 46, 0.14)';
+    ctx.fillRect(0, size * 0.5 - 1.5 * s, size, 3 * s);
     bCtx.fillStyle = '#383838';
+    bCtx.fillRect(0, size * 0.5 - 2 * s, size, 4 * s);
+    normalStrength = 1.65;
+  } else if (styleId === 'moneyStack') {
+    // Crisp stacked banknote paper-edge strata (faces show fine horizontal bill edges every few mm)
+    ctx.fillStyle = '#d3dac7';
+    ctx.fillRect(0, 0, size, size);
+    bCtx.fillStyle = '#707070';
     bCtx.fillRect(0, 0, size, size);
-    rCtx.fillStyle = '#8a8a8a';
+    rCtx.fillStyle = '#b8b8b8';
     rCtx.fillRect(0, 0, 512, 512);
 
-    const cells = 4;
-    const step = size / cells;
-    for (let r = 0; r < cells; r++) {
-      for (let c = 0; c < cells; c++) {
-        const px = c * step + 8;
-        const py = r * step + 8;
-        const pw = step - 16;
-        const ph = step - 16;
-        ctx.fillStyle = '#111827';
-        ctx.fillRect(px, py, pw, ph);
-        ctx.strokeStyle = '#1e293b';
-        ctx.lineWidth = 3;
-        ctx.strokeRect(px + 2, py + 2, pw - 4, ph - 4);
-        bCtx.fillStyle = '#c4c4c4';
-        bCtx.fillRect(px, py, pw, ph);
+    const sheetRows = 72;
+    const rowH = size / sheetRows;
+    for (let r = 0; r < sheetRows; r++) {
+      const y = r * rowH;
+      const seed = hash2D(r + 1, 7);
+      const tone = Math.round((seed - 0.5) * 20);
+      const greenEdge = r % 6 === 0;
+      const rr = (greenEdge ? 196 : 226) + tone;
+      const gg = (greenEdge ? 212 : 228) + tone;
+      const bb = (greenEdge ? 182 : 206) + tone;
+      ctx.fillStyle = `rgb(${rr}, ${gg}, ${bb})`;
+      ctx.fillRect(0, y, size, rowH * 0.72);
+
+      // Subtle paper gap line every bill
+      ctx.fillStyle = r % 12 === 0 ? 'rgba(28, 52, 34, 0.55)' : 'rgba(65, 82, 66, 0.34)';
+      ctx.fillRect(0, y + rowH * 0.72, size, Math.max(1, rowH * 0.28));
+
+      // Micro vertical ink notch variations along paper edges
+      for (let k = 0; k < 6; k++) {
+        const nx = hash2D(r * 13 + k, 17) * size;
+        const nw = (24 + hash2D(r + k, 23) * 65) * s;
+        ctx.fillStyle = k % 2 === 0 ? 'rgba(42, 84, 52, 0.12)' : 'rgba(255, 252, 240, 0.18)';
+        ctx.fillRect(nx, y, nw, rowH * 0.7);
       }
+
+      bCtx.fillStyle = r % 12 === 0 ? '#323232' : '#d6d6d6';
+      bCtx.fillRect(0, y, size, rowH * 0.72);
+      bCtx.fillStyle = '#505050';
+      bCtx.fillRect(0, y + rowH * 0.72, size, Math.max(1, rowH * 0.28));
     }
-  } else if (styleId === 'brick') {
-    // Warm red-brown staggered masonry running-bond brick + crisp matte recessed mortar
-    ctx.fillStyle = '#bdb4a8'; // Light stone mortar
+    normalStrength = 2.6;
+  } else if (styleId === 'grayTiles') {
+    // Clean matte-ceramic grey tiles with thin darker grout and subtle per-tile variation
+    ctx.fillStyle = '#47505b'; // Thin darker grout
     ctx.fillRect(0, 0, size, size);
-    bCtx.fillStyle = '#1e1e1e'; // Deep mortar groove
-    bCtx.fillRect(0, 0, size, size);
-    rCtx.fillStyle = '#f0f0f0'; // Very matte mortar
-    rCtx.fillRect(0, 0, 512, 512);
-
-    const rows = 8;
-    const cols = 4;
-    const rowH = size / rows;
-    const colW = size / cols;
-    const mortar = 10;
-
-    for (let r = 0; r < rows; r++) {
-      const offset = r % 2 === 1 ? colW * 0.5 : 0;
-      for (let c = -1; c <= cols; c++) {
-        const bx = c * colW + offset + mortar * 0.5;
-        const by = r * rowH + mortar * 0.5;
-        const bw = colW - mortar;
-        const bh = rowH - mortar;
-
-        const seed = hash2D(((c + cols) % cols) + 1, r + 3);
-        const shade = (seed - 0.5) * 32;
-        const rr = Math.min(255, Math.max(95, Math.round(176 + shade)));
-        const gg = Math.min(255, Math.max(45, Math.round(74 + shade * 0.45)));
-        const bb = Math.min(255, Math.max(38, Math.round(56 + shade * 0.35)));
-
-        const bg = ctx.createLinearGradient(bx, by, bx, by + bh);
-        bg.addColorStop(0, `rgb(${Math.min(255, rr + 18)}, ${Math.min(255, gg + 12)}, ${Math.min(255, bb + 10)})`);
-        bg.addColorStop(0.5, `rgb(${rr}, ${gg}, ${bb})`);
-        bg.addColorStop(1, `rgb(${Math.round(rr * 0.82)}, ${Math.round(gg * 0.8)}, ${Math.round(bb * 0.8)})`);
-        ctx.fillStyle = bg;
-        ctx.fillRect(bx, by, bw, bh);
-
-        // Micro clay texture speckles
-        for (let k = 0; k < 14; k++) {
-          const sx = bx + hash2D(c * 13 + k, r * 7 + 1) * bw;
-          const sy = by + hash2D(c * 5 + 2, r * 17 + k) * bh;
-          ctx.fillStyle = k % 2 === 0 ? 'rgba(0,0,0,0.1)' : 'rgba(255,220,190,0.08)';
-          ctx.fillRect(sx, sy, 8, 4);
-        }
-
-        bCtx.fillStyle = '#dedede';
-        bCtx.fillRect(bx + 2, by + 2, bw - 4, bh - 4);
-        rCtx.fillStyle = '#dcdcdc';
-        rCtx.fillRect((bx / size) * 512, (by / size) * 512, (bw / size) * 512, (bh / size) * 512);
-      }
-    }
-  } else if (styleId === 'stoneMonolith') {
-    // Dark basalt quarry stone with chiselled seams & pitted volcanic grain
-    ctx.fillStyle = '#181c22';
-    ctx.fillRect(0, 0, size, size);
-    bCtx.fillStyle = '#2c2c2c';
+    bCtx.fillStyle = '#222222';
     bCtx.fillRect(0, 0, size, size);
     rCtx.fillStyle = '#d4d4d4';
     rCtx.fillRect(0, 0, 512, 512);
 
-    const rows = 4;
-    const cols = 2;
-    const rowH = size / rows;
-    const colW = size / cols;
-    for (let r = 0; r < rows; r++) {
-      for (let c = 0; c < cols; c++) {
-        const bx = c * colW + 6;
-        const by = r * rowH + 6;
-        const bw = colW - 12;
-        const bh = rowH - 12;
-        const tone = Math.round((hash2D(c * 7 + 2, r * 11 + 5) - 0.5) * 22);
-        const baseR = 62 + tone;
-        const baseG = 69 + tone;
-        const baseB = 82 + tone;
-        const sg = ctx.createLinearGradient(bx, by, bx + bw, by + bh);
-        sg.addColorStop(0, `rgb(${baseR + 16}, ${baseG + 16}, ${baseB + 18})`);
-        sg.addColorStop(0.5, `rgb(${baseR}, ${baseG}, ${baseB})`);
-        sg.addColorStop(1, `rgb(${baseR - 14}, ${baseG - 14}, ${baseB - 14})`);
-        ctx.fillStyle = sg;
-        ctx.fillRect(bx, by, bw, bh);
+    const gridN = 4;
+    const cell = size / gridN;
+    const grout = Math.max(2, Math.round(6 * s));
+    for (let r = 0; r < gridN; r++) {
+      for (let c = 0; c < gridN; c++) {
+        const x = c * cell + grout * 0.5;
+        const y = r * cell + grout * 0.5;
+        const tw = cell - grout;
+        const th = cell - grout;
 
-        // Chiselled stone top-left catch & bottom-right shadow
-        ctx.fillStyle = 'rgba(205, 222, 245, 0.24)';
-        ctx.fillRect(bx, by, bw, 5);
-        ctx.fillRect(bx, by, 5, bh);
-        ctx.fillStyle = 'rgba(0, 0, 0, 0.4)';
-        ctx.fillRect(bx, by + bh - 5, bw, 5);
+        const delta = Math.round((hash2D(c + 5, r + 13) - 0.5) * 18);
+        const hi = Math.min(240, 166 + delta);
+        const lo = Math.max(96, 144 + delta);
+        const tg = ctx.createLinearGradient(x, y, x + tw, y + th);
+        tg.addColorStop(0, `rgb(${hi}, ${hi + 3}, ${hi + 6})`);
+        tg.addColorStop(1, `rgb(${lo}, ${lo + 3}, ${lo + 7})`);
+        ctx.fillStyle = tg;
+        ctx.fillRect(x, y, tw, th);
 
-        bCtx.fillStyle = '#cfcfcf';
-        bCtx.fillRect(bx + 3, by + 3, bw - 6, bh - 6);
+        // Subtle ceramic bevel catch
+        ctx.fillStyle = 'rgba(255,255,255,0.18)';
+        ctx.fillRect(x, y, tw, 2 * s);
+        ctx.fillRect(x, y, 2 * s, th);
+
+        bCtx.fillStyle = '#d0d0d0';
+        bCtx.fillRect(x, y, tw, th);
+        bCtx.fillStyle = '#ebebeb';
+        bCtx.fillRect(x + 4 * s, y + 4 * s, tw - 8 * s, th - 8 * s);
+
+        rCtx.fillStyle = '#aeaeae';
+        rCtx.fillRect((x / size) * 512, (y / size) * 512, (tw / size) * 512, (th / size) * 512);
       }
     }
-    // Pitted basalt pores for rich rough normal relief
-    for (let i = 0; i < 1600; i++) {
-      const px = hash2D(i, 1) * size;
-      const py = hash2D(i, 2) * size;
-      const rad = 2 + hash2D(i, 3) * 7;
-      const dark = i % 3 !== 0;
-      ctx.fillStyle = dark ? 'rgba(8,10,14,0.22)' : 'rgba(140,155,175,0.1)';
-      ctx.beginPath();
-      ctx.arc(px, py, rad, 0, Math.PI * 2);
-      ctx.fill();
-
-      bCtx.fillStyle = dark ? '#585858' : '#efefef';
-      bCtx.beginPath();
-      bCtx.arc(px, py, rad, 0, Math.PI * 2);
-      bCtx.fill();
-    }
-  } else if (styleId === 'concreteBrutalist') {
-    // Pale architectural poured-concrete panels with recessed formwork seams & tie holes
-    ctx.fillStyle = '#7e8792';
+    normalStrength = 2.2;
+  } else if (styleId === 'solidColor') {
+    // Ultra-clean smooth pigment base (roughness/clearcoat controlled by Matte/Satin/Gloss)
+    ctx.fillStyle = '#ffffff';
     ctx.fillRect(0, 0, size, size);
-    bCtx.fillStyle = '#363636';
+    bCtx.fillStyle = '#808080';
     bCtx.fillRect(0, 0, size, size);
-    rCtx.fillStyle = '#ebebeb';
+    rCtx.fillStyle = '#ffffff';
+    rCtx.fillRect(0, 0, 512, 512);
+    for (let i = 0; i < 450; i++) {
+      ctx.fillStyle = i % 2 === 0 ? 'rgba(255,255,255,0.025)' : 'rgba(0,0,0,0.02)';
+      ctx.fillRect(hash2D(i, 1) * size, hash2D(i, 2) * size, 6 * s, 6 * s);
+    }
+    normalStrength = 0.6;
+  } else if (styleId === 'polishedMetal') {
+    // Mirror-grade smooth metal with faint precision anisotropy
+    ctx.fillStyle = '#f8fafc';
+    ctx.fillRect(0, 0, size, size);
+    bCtx.fillStyle = '#808080';
+    bCtx.fillRect(0, 0, size, size);
+    rCtx.fillStyle = '#202020';
     rCtx.fillRect(0, 0, 512, 512);
 
-    const rows = 4;
-    const cols = 2;
-    const rowH = size / rows;
-    const colW = size / cols;
-    for (let r = 0; r < rows; r++) {
-      for (let c = 0; c < cols; c++) {
-        const bx = c * colW + 4;
-        const by = r * rowH + 4;
-        const bw = colW - 8;
-        const bh = rowH - 8;
-        const shift = Math.round((hash2D(c + 5, r + 9) - 0.5) * 14);
-        const g = ctx.createLinearGradient(bx, by, bx, by + bh);
-        g.addColorStop(0, `rgb(${198 + shift}, ${204 + shift}, ${212 + shift})`);
-        g.addColorStop(1, `rgb(${178 + shift}, ${184 + shift}, ${192 + shift})`);
-        ctx.fillStyle = g;
-        ctx.fillRect(bx, by, bw, bh);
+    for (let i = 0; i < 240; i++) {
+      const y = hash2D(i, 5) * size;
+      ctx.fillStyle = i % 2 === 0 ? 'rgba(255,255,255,0.035)' : 'rgba(15,23,42,0.03)';
+      ctx.fillRect(0, y, size, 2 * s);
+    }
+    normalStrength = 0.5;
+  } else if (styleId === 'marble') {
+    const isBlack = options.marbleVariant === 'black';
+    ctx.fillStyle = isBlack ? '#13161f' : '#f1f3f7';
+    ctx.fillRect(0, 0, size, size);
+    bCtx.fillStyle = '#dcdcdc';
+    bCtx.fillRect(0, 0, size, size);
+    rCtx.fillStyle = isBlack ? '#343434' : '#3a3a3a';
+    rCtx.fillRect(0, 0, 512, 512);
 
-        bCtx.fillStyle = '#d8d8d8';
-        bCtx.fillRect(bx + 2, by + 2, bw - 4, bh - 4);
+    // Soft cloudy mineral depth blobs
+    for (let i = 0; i < 90; i++) {
+      const cx = hash2D(i, 3) * size;
+      const cy = hash2D(i, 7) * size;
+      const rad = (70 + hash2D(i, 11) * 160) * s;
+      const cg = ctx.createRadialGradient(cx, cy, 0, cx, cy, rad);
+      if (isBlack) {
+        cg.addColorStop(0, i % 3 === 0 ? 'rgba(42, 46, 58, 0.25)' : 'rgba(10, 12, 18, 0.28)');
+        cg.addColorStop(1, 'rgba(19, 22, 31, 0)');
+      } else {
+        cg.addColorStop(0, i % 2 === 0 ? 'rgba(195, 204, 218, 0.22)' : 'rgba(255, 255, 255, 0.24)');
+        cg.addColorStop(1, 'rgba(241, 243, 247, 0)');
+      }
+      ctx.fillStyle = cg;
+      ctx.beginPath();
+      ctx.arc(cx, cy, rad, 0, Math.PI * 2);
+      ctx.fill();
+    }
 
-        // Recessed cylindrical tie-rod holes near corners
-        const holes: Array<[number, number]> = [
-          [bx + 42, by + 42],
-          [bx + bw - 42, by + 42],
-          [bx + 42, by + bh - 42],
-          [bx + bw - 42, by + bh - 42],
-        ];
-        for (const [hx, hy] of holes) {
-          ctx.fillStyle = '#5e6670';
-          ctx.beginPath();
-          ctx.arc(hx, hy, 12, 0, Math.PI * 2);
-          ctx.fill();
-          ctx.fillStyle = 'rgba(255,255,255,0.22)';
-          ctx.beginPath();
-          ctx.arc(hx + 2, hy + 2, 10, 0, Math.PI * 2);
-          ctx.stroke();
+    // Organic fractal marble veins (wrap seamlessly across edges by drawing periodic offsets)
+    const veinCount = 16;
+    for (let v = 0; v < veinCount; v++) {
+      const startY = (v / veinCount) * size;
+      const slope = (hash2D(v, 19) - 0.5) * 0.85;
+      const isPrimary = v % 3 === 0;
+      const pts: Array<[number, number]> = [];
+      for (let step = 0; step <= 48; step++) {
+        const t = step / 48;
+        const x = t * size;
+        const warp =
+          Math.sin(t * Math.PI * 4 + v * 1.9) * 34 * s +
+          Math.sin(t * Math.PI * 10 + v * 3.7) * 14 * s +
+          Math.cos(t * Math.PI * 22 + v * 5.3) * 5 * s;
+        const y = startY + t * slope * size + warp;
+        pts.push([x, y]);
+      }
 
-          bCtx.fillStyle = '#303030';
-          bCtx.beginPath();
-          bCtx.arc(hx, hy, 12, 0, Math.PI * 2);
-          bCtx.fill();
+      for (const offsetY of [-size, 0, size]) {
+        ctx.beginPath();
+        pts.forEach(([x, y], idx) => {
+          if (idx === 0) ctx.moveTo(x, y + offsetY);
+          else ctx.lineTo(x, y + offsetY);
+        });
+        if (isBlack) {
+          ctx.strokeStyle = isPrimary ? 'rgba(226, 178, 62, 0.88)' : 'rgba(182, 138, 44, 0.52)';
+        } else {
+          ctx.strokeStyle = isPrimary ? 'rgba(98, 108, 124, 0.62)' : 'rgba(148, 158, 174, 0.42)';
         }
+        ctx.lineWidth = (isPrimary ? 5.5 : 2.4) * s;
+        ctx.stroke();
+
+        // Crisp inner hairline vein + normal micro fissure
+        ctx.strokeStyle = isBlack ? 'rgba(253, 230, 138, 0.82)' : 'rgba(72, 82, 98, 0.48)';
+        ctx.lineWidth = (isPrimary ? 1.8 : 0.9) * s;
+        ctx.stroke();
+
+        bCtx.beginPath();
+        pts.forEach(([x, y], idx) => {
+          if (idx === 0) bCtx.moveTo(x, y + offsetY);
+          else bCtx.lineTo(x, y + offsetY);
+        });
+        bCtx.strokeStyle = '#9e9e9e';
+        bCtx.lineWidth = 3 * s;
+        bCtx.stroke();
       }
     }
-    // Subtle concrete mottling
-    for (let i = 0; i < 1100; i++) {
-      const px = hash2D(i, 7) * size;
-      const py = hash2D(i, 13) * size;
-      const rad = 3 + hash2D(i, 19) * 14;
-      ctx.fillStyle = i % 2 === 0 ? 'rgba(60,68,78,0.06)' : 'rgba(255,255,255,0.06)';
-      ctx.beginPath();
-      ctx.arc(px, py, rad, 0, Math.PI * 2);
-      ctx.fill();
-    }
-  } else if (styleId === 'candyBlocks') {
-    // Glossy molded toy-brick blocks with ultra-clean crisp horizontal/vertical block seams (tinted per pillar)
-    ctx.fillStyle = '#8b939e';
+    normalStrength = 1.4;
+  } else if (styleId === 'carbonFibre') {
+    // Diagonal 2x2 twill carbon weave
+    ctx.fillStyle = '#151922';
     ctx.fillRect(0, 0, size, size);
-    bCtx.fillStyle = '#2a2a2a';
+    bCtx.fillStyle = '#505050';
     bCtx.fillRect(0, 0, size, size);
-    rCtx.fillStyle = '#1e1e1e'; // Very glossy injection-molded plastic
+    rCtx.fillStyle = '#4a4a4a';
     rCtx.fillRect(0, 0, 512, 512);
 
-    const rows = 4;
-    const cols = 2;
-    const rowH = size / rows;
-    const colW = size / cols;
-    for (let r = 0; r < rows; r++) {
-      for (let c = 0; c < cols; c++) {
-        const bx = c * colW + 4;
-        const by = r * rowH + 4;
-        const bw = colW - 8;
-        const bh = rowH - 8;
-        const g = ctx.createLinearGradient(bx, by, bx, by + bh);
-        g.addColorStop(0, '#ffffff');
-        g.addColorStop(0.15, '#f6f8fa');
-        g.addColorStop(0.9, '#eaedf2');
-        g.addColorStop(1, '#d8dde6');
+    const cells = 16; // 16x16 woven cells per tile
+    const step = size / cells;
+    for (let r = 0; r < cells; r++) {
+      for (let c = 0; c < cells; c++) {
+        // 2x2 twill pattern: diagonal phase (r + c) % 4 < 2 => horizontal warp, else vertical weft
+        const isWarp = (r + c) % 4 < 2;
+        const x = c * step + 1.5 * s;
+        const y = r * step + 1.5 * s;
+        const w = step - 3 * s;
+        const h = step - 3 * s;
+
+        const g = isWarp
+          ? ctx.createLinearGradient(x, y, x, y + h)
+          : ctx.createLinearGradient(x, y, x + w, y);
+        g.addColorStop(0, '#1e2430');
+        g.addColorStop(0.5, isWarp ? '#3c4659' : '#303949');
+        g.addColorStop(1, '#161b24');
         ctx.fillStyle = g;
         ctx.beginPath();
-        ctx.roundRect(bx, by, bw, bh, 12);
+        ctx.roundRect(x, y, w, h, 4 * s);
         ctx.fill();
 
-        // Crisp glossy inner lip
-        ctx.fillStyle = 'rgba(255,255,255,0.65)';
-        ctx.fillRect(bx + 12, by + 6, bw - 24, 5);
+        // Micro filament highlight lines inside each tow bundle
+        ctx.fillStyle = 'rgba(255,255,255,0.12)';
+        if (isWarp) {
+          ctx.fillRect(x + 2 * s, y + h * 0.35, w - 4 * s, 2.5 * s);
+        } else {
+          ctx.fillRect(x + w * 0.35, y + 2 * s, 2.5 * s, h - 4 * s);
+        }
 
-        bCtx.fillStyle = '#eaeaea';
+        bCtx.fillStyle = isWarp ? '#e2e2e2' : '#bcbcbc';
         bCtx.beginPath();
-        bCtx.roundRect(bx, by, bw, bh, 12);
+        bCtx.roundRect(x, y, w, h, 4 * s);
         bCtx.fill();
+
+        rCtx.fillStyle = isWarp ? '#343434' : '#585858';
+        rCtx.fillRect((x / size) * 512, (y / size) * 512, (w / size) * 512, (h / size) * 512);
       }
     }
-  } else if (styleId === 'paperCut') {
-    // Flat matte layered papercraft cardstock with stepped horizontal cut seams & soft contact shadows
-    ctx.fillStyle = '#f8f8f8';
+    normalStrength = 2.8;
+  } else if (styleId === 'concrete') {
+    // Clean, fine-grain, slightly rough architectural poured concrete
+    ctx.fillStyle = '#b4bcc6';
     ctx.fillRect(0, 0, size, size);
-    bCtx.fillStyle = '#c8c8c8';
+    bCtx.fillStyle = '#888888';
     bCtx.fillRect(0, 0, size, size);
-    rCtx.fillStyle = '#f6f6f6'; // Dead matte paper
+    rCtx.fillStyle = '#e4e4e4';
     rCtx.fillRect(0, 0, 512, 512);
 
-    const layers = 6;
-    const layerH = size / layers;
-    for (let l = 0; l < layers; l++) {
-      const yTop = l * layerH;
-      const lum = l % 2 === 0 ? 250 : 232;
-      ctx.fillStyle = `rgb(${lum}, ${lum}, ${lum})`;
+    // Subtle aggregate mottling clouds
+    for (let i = 0; i < 650; i++) {
+      const px = hash2D(i, 7) * size;
+      const py = hash2D(i, 13) * size;
+      const rad = (4 + hash2D(i, 19) * 20) * s;
+      ctx.fillStyle = i % 2 === 0 ? 'rgba(65,75,88,0.06)' : 'rgba(255,255,255,0.07)';
       ctx.beginPath();
-      ctx.moveTo(0, yTop);
-      for (let x = 0; x <= size; x += 64) {
-        const wave = Math.sin((x / size) * Math.PI * 2 + l * 1.3) * 14;
-        ctx.lineTo(x, yTop + wave);
-      }
-      ctx.lineTo(size, yTop + layerH + 20);
-      ctx.lineTo(0, yTop + layerH + 20);
-      ctx.closePath();
+      ctx.arc(px, py, rad, 0, Math.PI * 2);
       ctx.fill();
-
-      // Soft crisp paper layer drop shadow directly below the cut edge
-      ctx.save();
-      ctx.strokeStyle = 'rgba(15, 23, 42, 0.24)';
-      ctx.lineWidth = 10;
-      ctx.beginPath();
-      for (let x = 0; x <= size; x += 64) {
-        const wave = Math.sin((x / size) * Math.PI * 2 + l * 1.3) * 14 + 5;
-        if (x === 0) ctx.moveTo(x, yTop + wave);
-        else ctx.lineTo(x, yTop + wave);
-      }
-      ctx.stroke();
-      ctx.strokeStyle = 'rgba(255, 255, 255, 0.72)';
-      ctx.lineWidth = 3;
-      ctx.beginPath();
-      for (let x = 0; x <= size; x += 64) {
-        const wave = Math.sin((x / size) * Math.PI * 2 + l * 1.3) * 14;
-        if (x === 0) ctx.moveTo(x, yTop + wave);
-        else ctx.lineTo(x, yTop + wave);
-      }
-      ctx.stroke();
-      ctx.restore();
-
-      bCtx.fillStyle = l % 2 === 0 ? '#e4e4e4' : '#969696';
-      bCtx.fillRect(0, yTop, size, layerH - 8);
     }
-
-    // Subtle paper fiber grain
-    for (let i = 0; i < 800; i++) {
-      ctx.fillStyle = i % 2 === 0 ? 'rgba(0,0,0,0.035)' : 'rgba(255,255,255,0.05)';
-      ctx.fillRect(hash2D(i, 3) * size, hash2D(i, 7) * size, 5, 1.5);
+    // Fine sand mineral stipple & micro-pores
+    for (let i = 0; i < 2200; i++) {
+      const px = hash2D(i, 29) * size;
+      const py = hash2D(i, 37) * size;
+      const rad = (0.9 + hash2D(i, 41) * 2.2) * s;
+      const dark = i % 3 === 0;
+      ctx.fillStyle = dark ? 'rgba(42,49,58,0.20)' : 'rgba(245,248,252,0.16)';
+      ctx.fillRect(px, py, rad * 1.4, rad * 1.4);
+      bCtx.fillStyle = dark ? '#585858' : '#b8b8b8';
+      bCtx.fillRect(px, py, rad * 1.4, rad * 1.4);
     }
-  } else {
-    // holographic: translucent cool cyan-indigo glass with subtle crisp scanlines
-    ctx.fillStyle = '#93c5fd';
+    // Faint architectural panel seam
+    ctx.strokeStyle = 'rgba(72, 82, 94, 0.28)';
+    ctx.lineWidth = 3 * s;
+    ctx.strokeRect(1.5 * s, 1.5 * s, size - 3 * s, size * 0.5 - 3 * s);
+    ctx.strokeRect(1.5 * s, size * 0.5 + 1.5 * s, size - 3 * s, size * 0.5 - 3 * s);
+    bCtx.strokeStyle = '#3c3c3c';
+    bCtx.lineWidth = 4 * s;
+    bCtx.strokeRect(2 * s, 2 * s, size - 4 * s, size * 0.5 - 4 * s);
+    normalStrength = 1.9;
+  } else if (styleId === 'frostedGlass') {
+    // Blue-tinted frosted micro-etch grain for cheap translucent glass (Fresnel rim + gradient in shader)
+    const g = ctx.createLinearGradient(0, 0, size, size);
+    g.addColorStop(0, '#eef8ff');
+    g.addColorStop(0.5, '#d6eefc');
+    g.addColorStop(1, '#bfe3f9');
+    ctx.fillStyle = g;
     ctx.fillRect(0, 0, size, size);
-    rCtx.fillStyle = '#1e1e1e';
+
+    bCtx.fillStyle = '#848484';
+    bCtx.fillRect(0, 0, size, size);
+    rCtx.fillStyle = '#484848';
+    rCtx.fillRect(0, 0, 512, 512);
+
+    // Fine frosted silica micro-grain
+    for (let i = 0; i < 2000; i++) {
+      const px = hash2D(i, 5) * size;
+      const py = hash2D(i, 17) * size;
+      const sz = (1.5 + hash2D(i, 29) * 3.5) * s;
+      ctx.fillStyle = i % 2 === 0 ? 'rgba(255,255,255,0.22)' : 'rgba(59,130,200,0.08)';
+      ctx.fillRect(px, py, sz, sz);
+      bCtx.fillStyle = i % 2 === 0 ? '#a8a8a8' : '#646464';
+      bCtx.fillRect(px, py, sz, sz);
+    }
+    normalStrength = 0.85;
+  } else {
+    // neonGrid: dark obsidian tech body with crisp glowing grid lines (tinted by pillar accent colour)
+    ctx.fillStyle = '#0c1220';
+    ctx.fillRect(0, 0, size, size);
+    bCtx.fillStyle = '#909090';
+    bCtx.fillRect(0, 0, size, size);
+    rCtx.fillStyle = '#686868';
     rCtx.fillRect(0, 0, 512, 512);
 
     eCanvas = document.createElement('canvas');
     eCanvas.width = 512;
     eCanvas.height = 512;
     const eCtx = eCanvas.getContext('2d')!;
-    eCtx.fillStyle = '#0f172a';
+    eCtx.fillStyle = '#000000';
     eCtx.fillRect(0, 0, 512, 512);
 
-    for (let y = 0; y < size; y += 16) {
-      const bright = y % 64 === 0 ? 0.52 : 0.24;
-      ctx.fillStyle = y % 32 === 0 ? `rgba(255, 255, 255, ${bright})` : 'rgba(15, 23, 42, 0.18)';
-      ctx.fillRect(0, y, size, 4);
-      eCtx.fillStyle = y % 64 === 0 ? '#a8d8ff' : '#354b6e';
-      eCtx.fillRect(0, y / 2, 512, 2);
+    const gridN = 4;
+    const step = size / gridN;
+    for (let r = 0; r < gridN; r++) {
+      for (let c = 0; c < gridN; c++) {
+        const px = c * step;
+        const py = r * step;
+        ctx.fillStyle = '#11192b';
+        ctx.fillRect(px + 6 * s, py + 6 * s, step - 12 * s, step - 12 * s);
+        bCtx.fillStyle = '#cfcfcf';
+        bCtx.fillRect(px + 6 * s, py + 6 * s, step - 12 * s, step - 12 * s);
+      }
     }
-    ctx.strokeStyle = 'rgba(224, 242, 254, 0.52)';
-    ctx.lineWidth = 4;
-    for (let x = 0; x < size; x += 256) {
-      ctx.strokeRect(x, 0, 256, size);
+
+    // Crisp major + subtle minor emissive grid lines
+    eCtx.strokeStyle = '#ffffff';
+    eCtx.lineWidth = 6;
+    ctx.strokeStyle = '#9fb4d0';
+    ctx.lineWidth = 6 * s;
+    for (let i = 0; i <= gridN; i++) {
+      const p = i * step;
+      ctx.beginPath();
+      ctx.moveTo(p, 0);
+      ctx.lineTo(p, size);
+      ctx.moveTo(0, p);
+      ctx.lineTo(size, p);
+      ctx.stroke();
+
+      const ep = (i / gridN) * 512;
+      eCtx.beginPath();
+      eCtx.moveTo(ep, 0);
+      eCtx.lineTo(ep, 512);
+      eCtx.moveTo(0, ep);
+      eCtx.lineTo(512, ep);
+      eCtx.stroke();
     }
+
+    // Faint sub-grid lines
+    eCtx.strokeStyle = '#585858';
+    eCtx.lineWidth = 2;
+    for (let i = 0; i < gridN * 2; i++) {
+      if (i % 2 === 0) continue;
+      const ep = (i / (gridN * 2)) * 512;
+      eCtx.beginPath();
+      eCtx.moveTo(ep, 0);
+      eCtx.lineTo(ep, 512);
+      eCtx.moveTo(0, ep);
+      eCtx.lineTo(512, ep);
+      eCtx.stroke();
+    }
+    normalStrength = 2.0;
   }
 
   const map = new THREE.CanvasTexture(cCanvas);
   map.wrapS = THREE.RepeatWrapping;
   map.wrapT = THREE.RepeatWrapping;
   map.colorSpace = THREE.SRGBColorSpace;
-  map.anisotropy = maxAnisotropy;
+  map.generateMipmaps = true;
+  map.minFilter = THREE.LinearMipmapLinearFilter;
+  map.magFilter = THREE.LinearFilter;
+  map.anisotropy = aniso;
 
   const bumpMap = new THREE.CanvasTexture(bCanvas);
   bumpMap.wrapS = THREE.RepeatWrapping;
   bumpMap.wrapT = THREE.RepeatWrapping;
-  bumpMap.anisotropy = maxAnisotropy;
+  bumpMap.generateMipmaps = true;
+  bumpMap.minFilter = THREE.LinearMipmapLinearFilter;
+  bumpMap.magFilter = THREE.LinearFilter;
+  bumpMap.anisotropy = aniso;
 
-  const normalMap = createNormalMapFromHeightCanvas(
-    bCanvas,
-    styleId === 'stoneMonolith' ? 3.2 : styleId === 'brick' ? 2.8 : 2.1,
-    1,
-    maxAnisotropy
-  );
+  const normalMap = createNormalMapFromHeightCanvas(bCanvas, normalStrength, 1, aniso);
 
   const roughnessMap = new THREE.CanvasTexture(rCanvas);
   roughnessMap.wrapS = THREE.RepeatWrapping;
   roughnessMap.wrapT = THREE.RepeatWrapping;
-  roughnessMap.anisotropy = maxAnisotropy;
+  roughnessMap.generateMipmaps = true;
+  roughnessMap.minFilter = THREE.LinearMipmapLinearFilter;
+  roughnessMap.magFilter = THREE.LinearFilter;
+  roughnessMap.anisotropy = aniso;
 
   let emissiveMap: THREE.CanvasTexture | undefined;
   if (eCanvas) {
@@ -956,27 +1550,107 @@ function createPillarStyleSurfaceSet(
     emissiveMap.wrapS = THREE.RepeatWrapping;
     emissiveMap.wrapT = THREE.RepeatWrapping;
     emissiveMap.colorSpace = THREE.SRGBColorSpace;
-    emissiveMap.anisotropy = maxAnisotropy;
+    emissiveMap.generateMipmaps = true;
+    emissiveMap.minFilter = THREE.LinearMipmapLinearFilter;
+    emissiveMap.magFilter = THREE.LinearFilter;
+    emissiveMap.anisotropy = aniso;
   }
 
   return { map, bumpMap, normalMap, roughnessMap, emissiveMap };
 }
 
+function createSharedMicroDetailTexture(anisotropy: number): THREE.CanvasTexture {
+  const size = 512;
+  const canvas = document.createElement('canvas');
+  canvas.width = size;
+  canvas.height = size;
+  const ctx = canvas.getContext('2d')!;
+  const img = ctx.createImageData(size, size);
+  const d = img.data;
+
+  // R: fine granite speckle noise (albedo ±6% & bump 0.15)
+  // G: soft blotchy roughness variation (±0.12)
+  // B: medium mineral cluster variation
+  for (let y = 0; y < size; y++) {
+    for (let x = 0; x < size; x++) {
+      const idx = (y * size + x) * 4;
+      const nx = x / size;
+      const ny = y / size;
+      const speckle = hash2D(x * 1.13 + 3.7, y * 1.71 + 9.2);
+      const med =
+        (Math.sin(nx * Math.PI * 10 + Math.cos(ny * Math.PI * 8) * 1.7) * 0.5 + 0.5) * 0.5 +
+        hash2D(Math.floor(x / 8) * 2.1, Math.floor(y / 8) * 3.3) * 0.5;
+      const blotch =
+        (Math.sin(nx * Math.PI * 4 + 0.7) * Math.cos(ny * Math.PI * 4 - 0.5) * 0.5 + 0.5) * 0.45 +
+        (Math.sin((nx + ny) * Math.PI * 6 - 1.1) * 0.5 + 0.5) * 0.35 +
+        hash2D(Math.floor(x / 16) * 5.3, Math.floor(y / 16) * 7.1) * 0.2;
+
+      d[idx] = Math.round(speckle * 255);
+      d[idx + 1] = Math.round(blotch * 255);
+      d[idx + 2] = Math.round(med * 255);
+      d[idx + 3] = 255;
+    }
+  }
+  ctx.putImageData(img, 0, 0);
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.wrapS = THREE.RepeatWrapping;
+  tex.wrapT = THREE.RepeatWrapping;
+  tex.generateMipmaps = true;
+  tex.minFilter = THREE.LinearMipmapLinearFilter;
+  tex.magFilter = THREE.LinearFilter;
+  tex.anisotropy = Math.min(4, Math.max(1, anisotropy));
+  return tex;
+}
+
 export interface PillarBaseTexturePool {
   surfaceSet: ThemeSurfaceSet;
   topCapTex: THREE.CanvasTexture;
+  microDetailTex: THREE.CanvasTexture;
+  textureSize: 512 | 1024;
+  anisotropy: number;
   dispose: () => void;
 }
 
 export function createPillarStyleBasePool(
   styleId: PillarStyleId,
-  maxAnisotropy = 4
+  maxAnisotropy = 4,
+  quality: PreviewQuality = 'high',
+  options: PillarPoolOptions = {}
 ): PillarBaseTexturePool {
-  const surfaceSet = createPillarStyleSurfaceSet(styleId, maxAnisotropy);
-  const topCapTex = createBoldTilesTopCapTexture(maxAnisotropy);
+  const textureSize: 512 | 1024 = quality === 'low' ? 512 : 1024;
+  const anisotropy = Math.min(4, Math.max(1, maxAnisotropy));
+  const surfaceSet = createPillarStyleSurfaceSet(styleId, anisotropy, textureSize, options);
+  const microDetailTex = createSharedMicroDetailTexture(anisotropy);
+
+  let topCapTex: THREE.CanvasTexture;
+  if (styleId === 'moneyStack') {
+    topCapTex = createMoneyStackBanknoteTexture(textureSize, anisotropy);
+  } else if (styleId === 'boldTiles') {
+    topCapTex = createBoldTilesTopCapTexture(anisotropy, textureSize);
+  } else {
+    // Share the crisp material surface pattern on top caps cleanly (no stretched separate clone)
+    const cloneCanvas = document.createElement('canvas');
+    const src = surfaceSet.map.image as HTMLCanvasElement;
+    cloneCanvas.width = src.width;
+    cloneCanvas.height = src.height;
+    cloneCanvas.getContext('2d')!.drawImage(src, 0, 0);
+    topCapTex = new THREE.CanvasTexture(cloneCanvas);
+    topCapTex.wrapS = THREE.RepeatWrapping;
+    topCapTex.wrapT = THREE.RepeatWrapping;
+    topCapTex.colorSpace = THREE.SRGBColorSpace;
+    topCapTex.generateMipmaps = true;
+    topCapTex.minFilter = THREE.LinearMipmapLinearFilter;
+    topCapTex.magFilter = THREE.LinearFilter;
+    topCapTex.anisotropy = anisotropy;
+  }
+
   return {
     surfaceSet,
     topCapTex,
+    microDetailTex,
+    textureSize,
+    anisotropy,
     dispose: () => {
       surfaceSet.map.dispose();
       surfaceSet.bumpMap.dispose();
@@ -984,78 +1658,219 @@ export function createPillarStyleBasePool(
       surfaceSet.roughnessMap.dispose();
       surfaceSet.emissiveMap?.dispose();
       topCapTex.dispose();
+      microDetailTex.dispose();
     },
   };
 }
 
-/**
- * Injects clean world-proportion bottom-to-top two-tone gradient tinting in local [-0.5..+0.5] Y
- * so square tiles, brick mortar, gold bars, and paper seams stay crisp from base to cap.
- */
-function applyVerticalTwoToneShader(
-  mat: THREE.MeshPhysicalMaterial,
-  bottomColor: THREE.Color,
-  topColor: THREE.Color,
-  sideScale = 1.0
-): void {
-  const shadeUniform = { value: 1.0 };
-  mat.userData.sideShadeMulUniform = shadeUniform;
-  mat.onBeforeCompile = (shader) => {
-    shader.uniforms.uGradBottom = { value: bottomColor.clone().multiplyScalar(sideScale) };
-    shader.uniforms.uGradTop = { value: topColor.clone().multiplyScalar(sideScale) };
-    shader.uniforms.uSideShadeMul = shadeUniform;
-    shader.vertexShader = 'varying float vGradY;\n' + shader.vertexShader;
-    shader.vertexShader = shader.vertexShader.replace(
-      '#include <begin_vertex>',
-      `#include <begin_vertex>
-      vGradY = clamp(position.y + 0.5, 0.0, 1.0);`
-    );
-    shader.fragmentShader =
-      'uniform vec3 uGradBottom;\nuniform vec3 uGradTop;\nuniform float uSideShadeMul;\nvarying float vGradY;\n' +
-      shader.fragmentShader;
-    shader.fragmentShader = shader.fragmentShader.replace(
-      '#include <color_fragment>',
-      `#include <color_fragment>
-      vec3 twoTone = mix(uGradBottom, uGradTop, smoothstep(0.05, 0.95, vGradY)) * uSideShadeMul;
-      diffuseColor.rgb *= twoTone;`
-    );
-  };
+interface PillarFaceUniforms {
+  uFaceRepeat: { value: THREE.Vector2 };
+  uCurHeight: { value: number };
+  uSideShadeMul: { value: number };
 }
 
 /**
- * Injects holographic chromatic Fresnel rim & subtle scanline shimmer without breaking high-contrast text legibility.
+ * Configures world-scale UV scaling (on shared GPU textures with zero texture cloning),
+ * optional brushedSteel coloured top collar, moneyStack world-centered belly strap,
+ * frostedGlass cheap Fresnel rim + edge frosting, and optional two-tone gradient.
  */
-function applyHolographicShader(
-  mat: THREE.MeshPhysicalMaterial,
-  accentColor: THREE.Color,
-  bottomColor?: THREE.Color
-): void {
+function configureWorldScalePillarMaterial(params: {
+  mat: THREE.MeshPhysicalMaterial;
+  styleId: PillarStyleId;
+  isRoof: boolean;
+  isTwoTone: boolean;
+  bottomColor: THREE.Color;
+  topColor: THREE.Color;
+  accentColor: THREE.Color;
+  sideScale: number;
+  brushedTopBand: boolean;
+  microDetailTex: THREE.CanvasTexture;
+  microStrength: number; // 0..1 (0 in low preset)
+  microSeed: PillarMicroVariation;
+  worldSpaceUv?: boolean;
+}): PillarFaceUniforms {
+  const {
+    mat,
+    styleId,
+    isRoof,
+    isTwoTone,
+    bottomColor,
+    topColor,
+    accentColor,
+    sideScale,
+    brushedTopBand,
+    microDetailTex,
+    microStrength,
+    microSeed,
+    worldSpaceUv = false,
+  } = params;
+
+  const uFaceRepeat = { value: new THREE.Vector2(1, 1) };
+  const uCurHeight = { value: 10.0 };
+  const uSideShadeMul = { value: 1.0 };
+  const uUseWorldUv = { value: worldSpaceUv && !isRoof ? 1.0 : 0.0 };
+
+  const hasTopBand = styleId === 'brushedSteel' && brushedTopBand && !isRoof;
+  const hasMoneyStrap = styleId === 'moneyStack' && !isRoof;
+  const isFrosted = styleId === 'frostedGlass';
+  const isGlossyPlain = styleId === 'glossyPlain' && !isRoof;
+  const cosA = Math.cos(microSeed.uvAngle);
+  const sinA = Math.sin(microSeed.uvAngle);
+
+  mat.userData.pillarUniforms = { uFaceRepeat, uCurHeight, uSideShadeMul, uUseWorldUv };
+  mat.customProgramCacheKey = () =>
+    `pillar_v4_${styleId}_${isRoof ? 'roof' : 'side'}_${isTwoTone ? '2t' : '1c'}_${
+      hasTopBand ? 'tb' : 'nb'
+    }_${worldSpaceUv && !isRoof ? 'wuv' : 'nuv'}`;
+
   mat.onBeforeCompile = (shader) => {
-    shader.uniforms.uHoloAccent = { value: accentColor.clone() };
-    shader.uniforms.uHoloBottom = { value: (bottomColor ?? accentColor).clone() };
+    shader.uniforms.uFaceRepeat = uFaceRepeat;
+    shader.uniforms.uCurHeight = uCurHeight;
+    shader.uniforms.uSideShadeMul = uSideShadeMul;
+    shader.uniforms.uUseWorldUv = uUseWorldUv;
+    shader.uniforms.uGradBottom = { value: bottomColor.clone().multiplyScalar(sideScale) };
+    shader.uniforms.uGradTop = { value: topColor.clone().multiplyScalar(sideScale) };
+    shader.uniforms.uAccentCol = { value: accentColor.clone() };
+    shader.uniforms.uSideMul = { value: sideScale };
+    shader.uniforms.uMicroTex = { value: microDetailTex };
+    shader.uniforms.uMicroStrength = { value: microStrength };
+    shader.uniforms.uMicroOffset = { value: new THREE.Vector2(microSeed.uvOffset[0], microSeed.uvOffset[1]) };
+    shader.uniforms.uMicroRot = { value: new THREE.Vector2(cosA, sinA) };
+    shader.uniforms.uApplyAO = { value: isRoof ? 0.0 : 1.0 };
+
     shader.vertexShader =
-      'varying float vHoloY;\nvarying vec3 vHoloN;\nvarying vec3 vHoloPos;\n' +
+      'uniform vec2 uFaceRepeat;\nuniform float uCurHeight;\nuniform float uUseWorldUv;\nvarying float vLocalY;\nvarying vec2 vBaseUv;\nvarying vec2 vMicroUv;\nvarying vec3 vGlassNormal;\nvarying vec3 vGlassViewPos;\n' +
       shader.vertexShader;
+
     shader.vertexShader = shader.vertexShader.replace(
       '#include <begin_vertex>',
       `#include <begin_vertex>
-      vHoloY = clamp(position.y + 0.5, 0.0, 1.0);
-      vHoloN = normalize(normalMatrix * normal);
-      vHoloPos = (modelViewMatrix * vec4(transformed, 1.0)).xyz;`
+      vLocalY = uUseWorldUv > 0.5 ? (position.y / max(0.001, uCurHeight) - 0.5) : position.y;
+      vBaseUv = uUseWorldUv > 0.5 ? vec2(uv.x, clamp(position.y / max(0.001, uCurHeight), 0.0, 1.0)) : uv;
+      vMicroUv = uv * uFaceRepeat * 3.1;
+      vGlassNormal = normalize(normalMatrix * normal);
+      vGlassViewPos = (modelViewMatrix * vec4(transformed, 1.0)).xyz;`
     );
+
+    shader.vertexShader = shader.vertexShader.replace(
+      '#include <uv_vertex>',
+      `#include <uv_vertex>
+      #ifdef USE_MAP
+        vMapUv *= uFaceRepeat;
+      #endif
+      #ifdef USE_NORMALMAP
+        vNormalMapUv *= uFaceRepeat;
+      #endif
+      #ifdef USE_ROUGHNESSMAP
+        vRoughnessMapUv *= uFaceRepeat;
+      #endif
+      #ifdef USE_EMISSIVEMAP
+        vEmissiveMapUv *= uFaceRepeat;
+      #endif
+      #ifdef USE_BUMPMAP
+        vBumpMapUv *= uFaceRepeat;
+      #endif`
+    );
+
     shader.fragmentShader =
-      'uniform vec3 uHoloAccent;\nuniform vec3 uHoloBottom;\nvarying float vHoloY;\nvarying vec3 vHoloN;\nvarying vec3 vHoloPos;\n' +
+      'uniform float uCurHeight;\nuniform float uSideShadeMul;\nuniform vec3 uGradBottom;\nuniform vec3 uGradTop;\nuniform vec3 uAccentCol;\nuniform float uSideMul;\nuniform sampler2D uMicroTex;\nuniform float uMicroStrength;\nuniform vec2 uMicroOffset;\nuniform vec2 uMicroRot;\nuniform float uApplyAO;\nvarying float vLocalY;\nvarying vec2 vBaseUv;\nvarying vec2 vMicroUv;\nvarying vec3 vGlassNormal;\nvarying vec3 vGlassViewPos;\n' +
       shader.fragmentShader;
+
+    let colorInjection = `
+      vec2 mUv = vec2(
+        vMicroUv.x * uMicroRot.x - vMicroUv.y * uMicroRot.y,
+        vMicroUv.x * uMicroRot.y + vMicroUv.y * uMicroRot.x
+      ) + uMicroOffset;
+      vec3 mSample = texture2D(uMicroTex, mUv).rgb;
+      if (uMicroStrength > 0.001) {
+        // Fine speckle noise albedo variation (±6% luminance) + subtle micro bump shading (0.15)
+        float lumVar = (mSample.r * 0.65 + mSample.b * 0.35 - 0.5) * 0.12 * uMicroStrength;
+        float bumpGrad = (texture2D(uMicroTex, mUv + vec2(0.015, 0.0)).r - mSample.r) * 0.15 * uMicroStrength;
+        diffuseColor.rgb *= (1.0 + lumVar + bumpGrad);
+      }
+      if (uApplyAO > 0.5 && uMicroStrength > 0.001) {
+        // Soft bottom 8% ambient occlusion gradient + corner AO
+        float bottomAo = mix(0.76, 1.0, smoothstep(0.0, 0.08, vLocalY + 0.5));
+        float edgeDistX = min(vBaseUv.x, 1.0 - vBaseUv.x);
+        float cornerAo = mix(0.90, 1.0, smoothstep(0.0, 0.065, edgeDistX));
+        diffuseColor.rgb *= mix(1.0, bottomAo * cornerAo, min(1.0, 0.55 + uMicroStrength * 0.45));
+      }
+    `;
+    if (isGlossyPlain) {
+      colorInjection += `
+      float gpT = smoothstep(-0.5, 0.5, vLocalY);
+      diffuseColor.rgb *= mix(0.88, 1.08, gpT);
+      `;
+    }
+    if (isTwoTone) {
+      colorInjection += `
+      float gradT = clamp(vLocalY + 0.5, 0.0, 1.0);
+      vec3 twoToneCol = mix(uGradBottom, uGradTop, smoothstep(0.05, 0.95, gradT)) * uSideShadeMul;
+      diffuseColor.rgb *= twoToneCol;
+      `;
+    }
+    if (hasTopBand) {
+      colorInjection += `
+      float distFromTopW = (0.5 - vLocalY) * max(0.5, uCurHeight);
+      float bandH = min(0.62, max(0.22, uCurHeight * 0.14));
+      float seamLine = smoothstep(bandH - 0.04, bandH, distFromTopW) * (1.0 - smoothstep(bandH, bandH + 0.05, distFromTopW));
+      float inBand = 1.0 - smoothstep(bandH - 0.025, bandH + 0.025, distFromTopW);
+      vec3 bandCol = uAccentCol * uSideMul * uSideShadeMul;
+      diffuseColor.rgb = mix(diffuseColor.rgb, bandCol, inBand * 0.88);
+      diffuseColor.rgb *= (1.0 - seamLine * 0.52);
+      `;
+    }
+    if (hasMoneyStrap) {
+      colorInjection += `
+      float midDistW = abs(vLocalY) * max(0.5, uCurHeight);
+      float strapHalf = clamp(uCurHeight * 0.085, 0.16, 0.44);
+      float strapMask = 1.0 - smoothstep(strapHalf - 0.02, strapHalf + 0.02, midDistW);
+      float edgeDist = abs(midDistW - strapHalf * 0.72);
+      float stripeMask = (1.0 - smoothstep(0.015, 0.035, edgeDist)) * strapMask;
+      vec3 creamStrap = vec3(0.95, 0.91, 0.79) * uSideMul * uSideShadeMul;
+      vec3 accentStripe = mix(vec3(0.82, 0.62, 0.14), uAccentCol, 0.45) * uSideMul * uSideShadeMul;
+      diffuseColor.rgb = mix(diffuseColor.rgb, mix(creamStrap, accentStripe, stripeMask * 0.82), strapMask * 0.94);
+      `;
+    }
+    if (isFrosted) {
+      colorInjection += `
+      float edgeX = min(vBaseUv.x, 1.0 - vBaseUv.x);
+      float edgeY = min(vBaseUv.y, 1.0 - vBaseUv.y);
+      float borderFrost = 1.0 - smoothstep(0.0, 0.14, min(edgeX, edgeY));
+      float vertGrad = smoothstep(-0.5, 0.5, vLocalY);
+      vec3 gradFrost = mix(uGradBottom, uGradTop, vertGrad);
+      diffuseColor.rgb = mix(diffuseColor.rgb * gradFrost, vec3(0.86, 0.95, 1.0), borderFrost * 0.34);
+      `;
+    }
+
     shader.fragmentShader = shader.fragmentShader.replace(
-      '#include <emissivemap_fragment>',
-      `#include <emissivemap_fragment>
-      vec3 hView = normalize(-vHoloPos);
-      float fres = pow(1.0 - clamp(abs(dot(hView, normalize(vHoloN))), 0.0, 1.0), 1.8);
-      vec3 holoCol = mix(uHoloBottom, uHoloAccent, smoothstep(0.05, 0.95, vHoloY));
-      vec3 chromaShift = vec3(holoCol.b * 0.45, holoCol.g * 0.72, holoCol.r * 0.65 + 0.35);
-      totalEmissiveRadiance += mix(holoCol, chromaShift, fres) * (0.28 + fres * 0.72);`
+      '#include <color_fragment>',
+      `#include <color_fragment>\n${colorInjection}`
     );
+
+    // Soft blotchy roughness variation (±0.12 around base value)
+    shader.fragmentShader = shader.fragmentShader.replace(
+      '#include <roughnessmap_fragment>',
+      `#include <roughnessmap_fragment>
+      if (uMicroStrength > 0.001) {
+        roughnessFactor = clamp(roughnessFactor + (mSample.g - 0.5) * 0.24 * uMicroStrength, 0.04, 0.98);
+      }`
+    );
+
+    if (isFrosted) {
+      shader.fragmentShader = shader.fragmentShader.replace(
+        '#include <emissivemap_fragment>',
+        `#include <emissivemap_fragment>
+        vec3 gViewDir = normalize(-vGlassViewPos);
+        float gFresnel = pow(1.0 - clamp(abs(dot(gViewDir, normalize(vGlassNormal))), 0.0, 1.0), 2.1);
+        float edgeGlow = 1.0 - smoothstep(0.0, 0.10, min(min(vBaseUv.x, 1.0 - vBaseUv.x), min(vBaseUv.y, 1.0 - vBaseUv.y)));
+        vec3 rimCol = vec3(0.66, 0.88, 1.0);
+        totalEmissiveRadiance += rimCol * (gFresnel * 0.42 + edgeGlow * 0.16 + 0.08);`
+      );
+    }
   };
+
+  return { uFaceRepeat, uCurHeight, uSideShadeMul };
 }
 
 export interface PillarMaterialInstanceSet {
@@ -1085,6 +1900,18 @@ export function createStyledPillarMaterials(params: {
   sideScale?: number;
   boostHighlight?: boolean;
   isThumbnail?: boolean;
+  quality?: PreviewQuality;
+  roughnessOffset?: number;
+  metalnessOffset?: number;
+  textureScale?: number;
+  solidFinish?: PillarSolidFinish;
+  metalVariant?: PillarMetalVariant;
+  marbleVariant?: PillarMarbleVariant;
+  graniteVariant?: PillarGraniteVariant;
+  microDetail?: number; // 0..100, default 60 (disabled on 'low' preset)
+  pillarIndex?: number; // deterministic per-pillar jitter seed
+  brushedTopBand?: boolean;
+  worldSpaceUv?: boolean;
 }): PillarMaterialInstanceSet {
   const {
     styleId,
@@ -1095,241 +1922,274 @@ export function createStyledPillarMaterials(params: {
     sideScale = 0.56,
     boostHighlight = false,
     isThumbnail = false,
+    quality = 'high',
+    roughnessOffset = 0,
+    metalnessOffset = 0,
+    textureScale = 1.0,
+    solidFinish = DEFAULT_PILLAR_SOLID_FINISH,
+    metalVariant = DEFAULT_PILLAR_METAL_VARIANT,
+    marbleVariant = DEFAULT_PILLAR_MARBLE_VARIANT,
+    graniteVariant = DEFAULT_PILLAR_GRANITE_VARIANT,
+    microDetail = DEFAULT_PILLAR_MICRO_DETAIL,
+    pillarIndex = 0,
+    brushedTopBand = DEFAULT_PILLAR_BRUSHED_TOP_BAND,
+    worldSpaceUv = false,
   } = params;
-  const def: PillarStyleDef = PILLAR_STYLE_MAP[styleId] ?? PILLAR_STYLE_MAP.boldTiles;
-  const isTwoTone = colorMode === 'twoToneGradient';
 
-  // Gold Bars, Brick, Stone, Concrete maintain authentic intrinsic palette on perItem mode
-  // unless user deliberately applies Single Accent or Two-Tone Gradient!
+  const microSeed = computePillarMicroSeed(pillarIndex);
+  const microStrength =
+    quality === 'low' ? 0 : Math.max(0, Math.min(1, microDetail / 100));
+
+  const spec = resolvePillarMaterialSpec({
+    styleId,
+    primaryHex,
+    bottomHex,
+    colorMode,
+    quality,
+    maxAnisotropy: pool.anisotropy,
+    roughnessOffset: roughnessOffset + (microStrength > 0 ? microSeed.roughnessJitter : 0),
+    metalnessOffset,
+    textureScale,
+    solidFinish,
+    metalVariant,
+    marbleVariant,
+    graniteVariant,
+    brushedTopBand,
+    boostHighlight,
+    isThumbnail,
+  });
+
+  const isTwoTone = colorMode === 'twoToneGradient' && (PILLAR_STYLE_MAP[styleId]?.supportsAccent ?? false);
   const accentColor = new THREE.Color(primaryHex);
-  const bottomColor = new THREE.Color(bottomHex);
-  let effectiveTopColor = accentColor.clone();
-  let effectiveBottomColor = bottomColor.clone();
+  const effectiveTopColor = new THREE.Color(spec.baseHex);
+  const effectiveBottomColor = new THREE.Color(spec.bottomHex);
 
-  if (styleId === 'goldBars') {
-    const bullionGold = new THREE.Color('#f7ca44');
-    effectiveTopColor =
-      colorMode === 'perItem' ? bullionGold : bullionGold.clone().lerp(accentColor, 0.38);
-    effectiveBottomColor =
-      colorMode === 'twoToneGradient'
-        ? bullionGold.clone().lerp(bottomColor, 0.55)
-        : effectiveTopColor.clone();
-  } else if (styleId === 'brick') {
-    if (colorMode === 'perItem') {
-      // Blend warm terracotta with subtle item undertone so mortar & clay read naturally
-      effectiveTopColor = new THREE.Color('#ffffff').lerp(accentColor, 0.18);
-      effectiveBottomColor = effectiveTopColor.clone();
-    }
-  } else if (styleId === 'stoneMonolith') {
-    if (colorMode === 'perItem') {
-      effectiveTopColor = new THREE.Color('#dbe2ec').lerp(accentColor, 0.22);
-      effectiveBottomColor = effectiveTopColor.clone();
-    } else {
-      effectiveTopColor = new THREE.Color('#94a3b8').lerp(accentColor, 0.45);
-      effectiveBottomColor = new THREE.Color('#64748b').lerp(bottomColor, 0.45);
-    }
-  } else if (styleId === 'concreteBrutalist') {
-    if (colorMode === 'perItem') {
-      effectiveTopColor = new THREE.Color('#f1f5f9').lerp(accentColor, 0.14);
-      effectiveBottomColor = effectiveTopColor.clone();
-    } else {
-      effectiveTopColor = new THREE.Color('#e2e8f0').lerp(accentColor, 0.48);
-      effectiveBottomColor = new THREE.Color('#cbd5e1').lerp(bottomColor, 0.48);
-    }
-  } else if (styleId === 'neonWireframe') {
-    effectiveTopColor = new THREE.Color('#232e47');
-    effectiveBottomColor = isTwoTone
-      ? new THREE.Color('#0c1220').lerp(bottomColor, 0.28)
-      : new THREE.Color('#232e47');
-  } else if (styleId === 'glassSkyscraper') {
-    const skyGlassTint = new THREE.Color('#9ec5e6');
-    effectiveTopColor =
-      colorMode === 'perItem'
-        ? skyGlassTint.clone().lerp(accentColor, 0.36)
-        : new THREE.Color('#e2f1ff').lerp(accentColor, 0.58);
-    effectiveBottomColor =
-      colorMode === 'twoToneGradient'
-        ? new THREE.Color('#b8d4f0').lerp(bottomColor, 0.62)
-        : effectiveTopColor.clone();
+  // Per-pillar deterministic hue/brightness jitter (±3%) when micro detail is active
+  if (microStrength > 0) {
+    effectiveTopColor.offsetHSL(
+      microSeed.hueJitter * microStrength,
+      0,
+      microSeed.brightnessJitter * microStrength
+    );
+    effectiveBottomColor.offsetHSL(
+      microSeed.hueJitter * microStrength,
+      0,
+      microSeed.brightnessJitter * microStrength
+    );
   }
 
-  if (boostHighlight) {
-    effectiveTopColor.offsetHSL(0, 0.05, 0.06);
-  }
+  // Use shared GPU textures directly across ALL pillars (zero per-pillar texture cloning!)
+  const sharedMap = pool.surfaceSet.map;
+  const sharedNorm = pool.surfaceSet.normalMap;
+  const sharedRough = pool.surfaceSet.roughnessMap;
+  const sharedEmissive = pool.surfaceSet.emissiveMap;
+  const sharedRoofTex = pool.topCapTex;
 
-  const frontTex = pool.surfaceSet.map.clone();
-  const frontNorm = pool.surfaceSet.normalMap.clone();
-  const frontRough = pool.surfaceSet.roughnessMap.clone();
-  const frontEmissive = pool.surfaceSet.emissiveMap?.clone();
+  const frontMatColor =
+    isTwoTone ? new THREE.Color('#ffffff') : effectiveTopColor.clone();
+  const sideMatColor =
+    isTwoTone ? new THREE.Color('#ffffff') : effectiveTopColor.clone().multiplyScalar(sideScale);
 
-  const sideTex = pool.surfaceSet.map.clone();
-  const sideNorm = pool.surfaceSet.normalMap.clone();
-  const sideRough = pool.surfaceSet.roughnessMap.clone();
-  const sideEmissive = pool.surfaceSet.emissiveMap?.clone();
-
-  const roofTex = pool.topCapTex.clone();
-  roofTex.wrapS = THREE.RepeatWrapping;
-  roofTex.wrapT = THREE.RepeatWrapping;
-
-  const frontMatColor = isTwoTone ? new THREE.Color('#ffffff') : effectiveTopColor;
-  const sideMatColor = isTwoTone
-    ? new THREE.Color('#ffffff')
-    : effectiveTopColor.clone().multiplyScalar(sideScale);
-
-  const normalScaleVal =
-    styleId === 'stoneMonolith'
-      ? 0.95
-      : styleId === 'brick'
-        ? 0.9
-        : styleId === 'goldBars'
-          ? 0.65
-          : styleId === 'paperCut'
-            ? 0.5
-            : styleId === 'candyBlocks'
-              ? 0.45
-              : 0.72;
-
-  const commonFront = {
+  const frontMat = new THREE.MeshPhysicalMaterial({
     color: frontMatColor,
-    map: frontTex,
-    normalMap: frontNorm,
-    normalScale: new THREE.Vector2(normalScaleVal, normalScaleVal),
-    roughnessMap: frontRough,
-    metalness: def.metalness,
-    roughness: def.roughness,
-    clearcoat: def.clearcoat,
-    clearcoatRoughness: def.clearcoatRoughness,
-    envMapIntensity: isThumbnail && styleId === 'boldTiles' ? 0.18 : def.envMapIntensity,
-    transparent: def.transparent,
-    opacity: def.opacity,
-    depthWrite: !def.transparent,
-    ...(frontEmissive
+    map: sharedMap,
+    normalMap: sharedNorm,
+    normalScale: new THREE.Vector2(spec.normalScale, spec.normalScale),
+    roughnessMap: sharedRough,
+    metalness: spec.metalness,
+    roughness: spec.roughness,
+    clearcoat: spec.clearcoat,
+    clearcoatRoughness: spec.clearcoatRoughness,
+    envMapIntensity: spec.envMapIntensity,
+    transparent: spec.transparent,
+    opacity: spec.opacity,
+    depthWrite: true,
+    ...(sharedEmissive
       ? {
-          emissive: styleId === 'holographic' ? effectiveTopColor : new THREE.Color('#ffd584'),
-          emissiveMap: frontEmissive,
-          emissiveIntensity: styleId === 'holographic' ? 0.35 : 0.72,
+          emissive: accentColor.clone(),
+          emissiveMap: sharedEmissive,
+          emissiveIntensity: spec.emissiveIntensity,
         }
-      : boostHighlight
-        ? { emissive: effectiveTopColor, emissiveIntensity: 0.16 }
+      : spec.emissiveHex
+        ? { emissive: new THREE.Color(spec.emissiveHex), emissiveIntensity: spec.emissiveIntensity }
         : {}),
-  };
+  });
 
-  const frontMat = new THREE.MeshPhysicalMaterial(commonFront);
+  const sideEnvIntensity =
+    spec.envMapIntensity === 0
+      ? 0
+      : styleId === 'polishedMetal' || styleId === 'brushedSteel'
+        ? spec.envMapIntensity * 0.72
+        : spec.envMapIntensity * 0.55;
+
   const sideMat = new THREE.MeshPhysicalMaterial({
     color: sideMatColor,
-    map: sideTex,
-    normalMap: sideNorm,
-    normalScale: new THREE.Vector2(normalScaleVal, normalScaleVal),
-    roughnessMap: sideRough,
-    metalness: def.metalness,
-    roughness: Math.min(0.96, def.roughness + 0.06),
-    clearcoat: def.clearcoat * 0.85,
-    clearcoatRoughness: Math.min(0.95, def.clearcoatRoughness + 0.06),
-    envMapIntensity:
-      styleId === 'goldBars' || styleId === 'glassSkyscraper'
-        ? def.envMapIntensity * 0.72
-        : def.envMapIntensity * 0.55,
-    transparent: def.transparent,
-    opacity: def.opacity,
-    depthWrite: !def.transparent,
-    ...(sideEmissive
+    map: sharedMap,
+    normalMap: sharedNorm,
+    normalScale: new THREE.Vector2(spec.normalScale, spec.normalScale),
+    roughnessMap: sharedRough,
+    metalness: spec.metalness,
+    roughness: Math.min(0.98, spec.roughness + 0.05),
+    clearcoat: spec.clearcoat * 0.85,
+    clearcoatRoughness: Math.min(0.95, spec.clearcoatRoughness + 0.05),
+    envMapIntensity: sideEnvIntensity,
+    transparent: spec.transparent,
+    opacity: spec.opacity,
+    depthWrite: true,
+    ...(sharedEmissive
       ? {
-          emissive: styleId === 'holographic' ? effectiveTopColor : new THREE.Color('#ffd584'),
-          emissiveMap: sideEmissive,
-          emissiveIntensity: styleId === 'holographic' ? 0.25 : 0.52,
+          emissive: accentColor.clone(),
+          emissiveMap: sharedEmissive,
+          emissiveIntensity: spec.emissiveIntensity * 0.78,
         }
-      : boostHighlight
-        ? { emissive: effectiveTopColor, emissiveIntensity: 0.09 }
+      : spec.emissiveHex
+        ? {
+            emissive: new THREE.Color(spec.emissiveHex),
+            emissiveIntensity: spec.emissiveIntensity * 0.65,
+          }
         : {}),
   });
 
   const roofColor =
-    styleId === 'neonWireframe'
-      ? effectiveTopColor.clone().multiplyScalar(1.1)
-      : effectiveTopColor.clone();
+    styleId === 'brushedSteel' && brushedTopBand
+      ? new THREE.Color('#dbe4ef').lerp(accentColor, 0.35)
+      : styleId === 'neonGrid'
+        ? new THREE.Color('#131b2e')
+        : effectiveTopColor.clone();
+
+  const roofEnvIntensity =
+    spec.envMapIntensity === 0 ? 0 : Math.max(0.2, spec.envMapIntensity);
+
   const roofMat = new THREE.MeshPhysicalMaterial({
     color: roofColor,
-    map: roofTex,
-    metalness: def.metalness,
-    roughness: def.roughness,
-    clearcoat: def.clearcoat,
-    clearcoatRoughness: def.clearcoatRoughness,
-    envMapIntensity: Math.max(0.22, def.envMapIntensity),
-    transparent: def.transparent,
-    opacity: def.opacity,
-    depthWrite: !def.transparent,
+    map: sharedRoofTex,
+    metalness: spec.metalness,
+    roughness: spec.roughness,
+    clearcoat: spec.clearcoat,
+    clearcoatRoughness: spec.clearcoatRoughness,
+    envMapIntensity: roofEnvIntensity,
+    transparent: spec.transparent,
+    opacity: spec.opacity,
+    depthWrite: true,
   });
 
+  const bevelColor =
+    styleId === 'neonGrid'
+      ? accentColor.clone().multiplyScalar(0.85)
+      : effectiveTopColor.clone().multiplyScalar(0.94);
+
   const bevelMat = new THREE.MeshPhysicalMaterial({
-    color:
-      styleId === 'neonWireframe'
-        ? accentColor.clone().multiplyScalar(0.85)
-        : effectiveTopColor.clone().multiplyScalar(0.92),
-    metalness: styleId === 'neonWireframe' ? 0.35 : def.metalness,
-    roughness: styleId === 'neonWireframe' ? 0.24 : Math.max(0.14, def.roughness - 0.04),
-    clearcoat: Math.max(0.35, def.clearcoat),
-    clearcoatRoughness: 0.16,
-    envMapIntensity: Math.max(0.3, def.envMapIntensity),
-    transparent: def.transparent,
-    opacity: def.transparent ? Math.min(0.88, def.opacity + 0.12) : 1,
-    ...(styleId === 'neonWireframe'
-      ? { emissive: accentColor.clone(), emissiveIntensity: 0.42 }
+    color: bevelColor,
+    map: sharedMap,
+    normalMap: sharedNorm,
+    normalScale: new THREE.Vector2(spec.normalScale * 0.6, spec.normalScale * 0.6),
+    roughnessMap: sharedRough,
+    metalness: styleId === 'neonGrid' ? Math.max(0.35, spec.metalness) : spec.metalness,
+    roughness: Math.max(0.06, spec.roughness - 0.03),
+    clearcoat: Math.max(0.3, spec.clearcoat),
+    clearcoatRoughness: Math.max(0.06, spec.clearcoatRoughness),
+    envMapIntensity: spec.envMapIntensity === 0 ? 0 : Math.max(0.28, spec.envMapIntensity),
+    transparent: spec.transparent,
+    opacity: spec.transparent ? Math.min(0.9, spec.opacity + 0.08) : 1,
+    depthWrite: true,
+    ...(styleId === 'neonGrid'
+      ? { emissive: accentColor.clone(), emissiveIntensity: 0.55 }
       : {}),
   });
 
-  if (styleId === 'holographic') {
-    applyHolographicShader(
-      frontMat,
-      accentColor,
-      isTwoTone ? bottomColor : accentColor.clone().lerp(new THREE.Color('#818cf8'), 0.4)
-    );
-    applyHolographicShader(
-      sideMat,
-      accentColor.clone().multiplyScalar(0.78),
-      isTwoTone ? bottomColor.clone().multiplyScalar(0.78) : undefined
-    );
-  } else if (isTwoTone) {
-    applyVerticalTwoToneShader(frontMat, effectiveBottomColor, effectiveTopColor, 1.0);
-    applyVerticalTwoToneShader(sideMat, effectiveBottomColor, effectiveTopColor, sideScale);
-    applyVerticalTwoToneShader(bevelMat, effectiveBottomColor, effectiveTopColor, 0.92);
-  }
+  const frontUniforms = configureWorldScalePillarMaterial({
+    mat: frontMat,
+    styleId,
+    isRoof: false,
+    isTwoTone,
+    bottomColor: effectiveBottomColor,
+    topColor: effectiveTopColor,
+    accentColor,
+    sideScale: 1.0,
+    brushedTopBand: spec.brushedTopBand,
+    microDetailTex: pool.microDetailTex,
+    microStrength,
+    microSeed,
+    worldSpaceUv,
+  });
+  const sideUniforms = configureWorldScalePillarMaterial({
+    mat: sideMat,
+    styleId,
+    isRoof: false,
+    isTwoTone,
+    bottomColor: effectiveBottomColor,
+    topColor: effectiveTopColor,
+    accentColor,
+    sideScale,
+    brushedTopBand: spec.brushedTopBand,
+    microDetailTex: pool.microDetailTex,
+    microStrength,
+    microSeed,
+    worldSpaceUv,
+  });
+  const roofUniforms = configureWorldScalePillarMaterial({
+    mat: roofMat,
+    styleId,
+    isRoof: true,
+    isTwoTone: false,
+    bottomColor: effectiveBottomColor,
+    topColor: effectiveTopColor,
+    accentColor,
+    sideScale: 1.0,
+    brushedTopBand: false,
+    microDetailTex: pool.microDetailTex,
+    microStrength,
+    microSeed,
+    worldSpaceUv: false,
+  });
+  const bevelUniforms = configureWorldScalePillarMaterial({
+    mat: bevelMat,
+    styleId,
+    isRoof: false,
+    isTwoTone,
+    bottomColor: effectiveBottomColor,
+    topColor: effectiveTopColor,
+    accentColor,
+    sideScale: 0.94,
+    brushedTopBand: spec.brushedTopBand,
+    microDetailTex: pool.microDetailTex,
+    microStrength,
+    microSeed,
+    worldSpaceUv,
+  });
 
-  const tileWorldSpan =
-    styleId === 'glassSkyscraper'
-      ? 3.2
-      : styleId === 'stoneMonolith' || styleId === 'concreteBrutalist'
-        ? 2.4
-        : styleId === 'goldBars'
-          ? 2.1
-          : isThumbnail
-            ? 1.05
-            : 1.6;
-
-  const clonedFrontMaps: THREE.Texture[] = [frontTex, frontNorm, frontRough];
-  if (frontEmissive) clonedFrontMaps.push(frontEmissive);
-  const clonedSideMaps: THREE.Texture[] = [sideTex, sideNorm, sideRough];
-  if (sideEmissive) clonedSideMaps.push(sideEmissive);
-  const clonedRoofMaps: THREE.Texture[] = [roofTex];
+  const tileWorldSpan = spec.tileWorldSpan;
 
   const updateRepeat = (width: number, depth: number, height: number, chamfer: number) => {
     const frontW = Math.max(0.4, width - chamfer * 2);
     const sideD = Math.max(0.4, depth - chamfer * 2);
+    const bevelW = Math.max(0.08, Math.SQRT2 * chamfer);
+
     const repFX = Math.max(0.35, frontW / tileWorldSpan);
     const repSX = Math.max(0.35, sideD / tileWorldSpan);
-    const repY = Math.max(0.35, height / tileWorldSpan);
+    const repBX = Math.max(0.06, bevelW / tileWorldSpan);
+    // For dynamic world-space UV geometry, uv.y is already in world units [0..height]
+    const repY = worldSpaceUv ? 1 / tileWorldSpan : Math.max(0.25, height / tileWorldSpan);
 
-    for (const tex of clonedFrontMaps) {
-      tex.repeat.set(repFX, repY);
-      tex.needsUpdate = true;
+    frontUniforms.uFaceRepeat.value.set(repFX, repY);
+    frontUniforms.uCurHeight.value = height;
+
+    sideUniforms.uFaceRepeat.value.set(repSX, repY);
+    sideUniforms.uCurHeight.value = height;
+
+    bevelUniforms.uFaceRepeat.value.set(repBX, repY);
+    bevelUniforms.uCurHeight.value = height;
+
+    // Money Stack top cap displays EXACTLY ONE bill without repeating across the cap
+    if (styleId === 'moneyStack') {
+      roofUniforms.uFaceRepeat.value.set(1, 1);
+    } else {
+      roofUniforms.uFaceRepeat.value.set(
+        Math.max(0.35, frontW / tileWorldSpan),
+        Math.max(0.35, sideD / tileWorldSpan)
+      );
     }
-    for (const tex of clonedSideMaps) {
-      tex.repeat.set(repSX, repY);
-      tex.needsUpdate = true;
-    }
-    for (const tex of clonedRoofMaps) {
-      tex.repeat.set(Math.max(0.5, frontW / tileWorldSpan), Math.max(0.5, sideD / tileWorldSpan));
-      tex.needsUpdate = true;
-    }
+    roofUniforms.uCurHeight.value = height;
   };
 
   const baseFrontColor = frontMat.color.clone();
@@ -1340,18 +2200,17 @@ export function createStyledPillarMaterials(params: {
 
   const setSideDarknessMultiplier = (mul: number) => {
     currentSideMul = mul;
-    if (isTwoTone && sideMat.userData.sideShadeMulUniform) {
-      sideMat.userData.sideShadeMulUniform.value = mul;
-    } else if (!isTwoTone) {
+    sideUniforms.uSideShadeMul.value = mul;
+    if (!isTwoTone) {
       sideMat.color.copy(baseSideColor).multiplyScalar(mul);
     }
   };
 
   const isEmissiveOrMetallicStyle =
-    styleId === 'goldBars' ||
-    styleId === 'glassSkyscraper' ||
-    styleId === 'neonWireframe' ||
-    styleId === 'holographic';
+    styleId === 'polishedMetal' ||
+    styleId === 'brushedSteel' ||
+    styleId === 'neonGrid' ||
+    styleId === 'frostedGlass';
 
   const setBloomExtractMode = (extracting: boolean) => {
     if (extracting) {
@@ -1359,8 +2218,8 @@ export function createStyledPillarMaterials(params: {
         frontMat.color.copy(baseFrontColor).multiplyScalar(0.54);
         roofMat.color.copy(baseRoofColor).multiplyScalar(0.54);
         bevelMat.color.copy(baseBevelColor).multiplyScalar(0.54);
-        if (isTwoTone && sideMat.userData.sideShadeMulUniform) {
-          sideMat.userData.sideShadeMulUniform.value = currentSideMul * 0.54;
+        if (isTwoTone) {
+          sideUniforms.uSideShadeMul.value = currentSideMul * 0.54;
         } else {
           sideMat.color.copy(baseSideColor).multiplyScalar(currentSideMul * 0.54);
         }
@@ -1369,9 +2228,8 @@ export function createStyledPillarMaterials(params: {
       frontMat.color.copy(baseFrontColor);
       roofMat.color.copy(baseRoofColor);
       bevelMat.color.copy(baseBevelColor);
-      if (isTwoTone && sideMat.userData.sideShadeMulUniform) {
-        sideMat.userData.sideShadeMulUniform.value = currentSideMul;
-      } else {
+      sideUniforms.uSideShadeMul.value = currentSideMul;
+      if (!isTwoTone) {
         sideMat.color.copy(baseSideColor).multiplyScalar(currentSideMul);
       }
     }
@@ -1383,11 +2241,11 @@ export function createStyledPillarMaterials(params: {
     roofMat,
     bevelMat,
     materialsArray: [sideMat, sideMat, roofMat, roofMat, frontMat, sideMat, bevelMat],
-    clonedFrontMaps,
-    clonedSideMaps,
-    clonedRoofMaps,
+    clonedFrontMaps: [],
+    clonedSideMaps: [],
+    clonedRoofMaps: [],
     tileWorldSpan,
-    needsOpaqueBackingForPanel: styleId === 'holographic' || styleId === 'neonWireframe',
+    needsOpaqueBackingForPanel: styleId === 'frostedGlass' || styleId === 'neonGrid',
     updateRepeat,
     setSideDarknessMultiplier,
     setBloomExtractMode,
@@ -1396,17 +2254,12 @@ export function createStyledPillarMaterials(params: {
       sideMat.dispose();
       roofMat.dispose();
       bevelMat.dispose();
-      for (const t of clonedFrontMaps) t.dispose();
-      for (const t of clonedSideMaps) t.dispose();
-      for (const t of clonedRoofMaps) t.dispose();
     },
   };
 }
 
 /**
- * Adds style-authentic 3D attachments to a pillar:
- * - candyBlocks: glossy cylindrical toy brick studs mounted onto topAssembly
- * - neonWireframe: crisp restrained glowing edge wireframe lines around the shaft (follows bodyMesh scale.y)
+ * Adds style-authentic lightweight 3D accents (glowing edge wireframe on Neon Grid).
  */
 export function attachPillarStyle3DAccents(params: {
   styleId: PillarStyleId;
@@ -1419,11 +2272,10 @@ export function attachPillarStyle3DAccents(params: {
   quality: PreviewQuality;
   disposables: Array<{ dispose: () => void }>;
 }): { syncBodyHeight: (curH: number) => void } {
-  const { styleId, root, topAssembly, width, depth, chamfer, accentHex, quality, disposables } =
-    params;
+  const { styleId, root, width, depth, chamfer, accentHex, quality, disposables } = params;
   let wireframeGroup: THREE.Group | null = null;
 
-  if (styleId === 'neonWireframe') {
+  if (styleId === 'neonGrid') {
     const unitGeo = createBeveledPillarShaftGeometry(width + 0.014, depth + 0.014, chamfer);
     const edgesGeo = new THREE.EdgesGeometry(unitGeo, 18);
     unitGeo.dispose();
@@ -1432,11 +2284,10 @@ export function attachPillarStyle3DAccents(params: {
       color: new THREE.Color(accentHex),
       toneMapped: false,
       transparent: true,
-      opacity: quality === 'low' ? 0.88 : 0.96,
+      opacity: quality === 'low' ? 0.85 : 0.95,
     });
     const lineSegs = new THREE.LineSegments(edgesGeo, lineMat);
 
-    // Thin inner horizontal neon trim ring near top edge on the cap
     const rimGeo = new THREE.EdgesGeometry(
       new THREE.BoxGeometry(width - 0.14, 0.02, depth - 0.14),
       20
@@ -1448,47 +2299,6 @@ export function attachPillarStyle3DAccents(params: {
     wireframeGroup.add(lineSegs, rimSegs);
     root.add(wireframeGroup);
     disposables.push(edgesGeo, rimGeo, lineMat);
-  }
-
-  if (styleId === 'candyBlocks') {
-    const cols = width >= 3.2 ? 4 : 3;
-    const rows = depth >= 2.2 ? 3 : 2;
-    const studRadius = Math.min(0.28, (width - chamfer * 3) / (cols * 2.8));
-    const studHeight = studRadius * 0.78;
-    const studGeo = new THREE.CylinderGeometry(
-      studRadius * 0.96,
-      studRadius,
-      studHeight,
-      quality === 'low' ? 10 : quality === 'medium' ? 14 : 18
-    );
-    const studMat = new THREE.MeshPhysicalMaterial({
-      color: new THREE.Color(accentHex),
-      roughness: 0.12,
-      metalness: 0.04,
-      clearcoat: 0.98,
-      clearcoatRoughness: 0.05,
-      envMapIntensity: 0.45,
-    });
-
-    const studCount = rows * cols;
-    const studInstanced = new THREE.InstancedMesh(studGeo, studMat, studCount);
-    const studMatrix = new THREE.Matrix4();
-    const spanX = (width - chamfer * 2) * 0.68;
-    const spanZ = (depth - chamfer * 2) * 0.64;
-    let idx = 0;
-    for (let r = 0; r < rows; r++) {
-      for (let c = 0; c < cols; c++) {
-        const sx = -spanX * 0.5 + (c / (cols - 1)) * spanX;
-        const sz = -spanZ * 0.5 + (r / (rows - 1)) * spanZ;
-        studMatrix.makeTranslation(sx, studHeight * 0.5, sz);
-        studInstanced.setMatrixAt(idx++, studMatrix);
-      }
-    }
-    studInstanced.instanceMatrix.needsUpdate = true;
-    studInstanced.castShadow = true;
-    studInstanced.receiveShadow = true;
-    topAssembly.add(studInstanced);
-    disposables.push(studGeo, studMat, studInstanced);
   }
 
   return {

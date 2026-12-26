@@ -6,11 +6,23 @@ import {
   DEFAULT_FIXED_STEP_UNITS,
   DEFAULT_FOOTPRINT_SCALE,
   DEFAULT_HEIGHT_EXAGGERATION,
+  DEFAULT_HEIGHT_MULTIPLIER,
   DEFAULT_MAX_HEIGHT,
   DEFAULT_MAX_HEIGHT_CAP,
   DEFAULT_MIN_HEIGHT,
   DEFAULT_MULTIPLIER_FACTOR,
+  DEFAULT_WIDTH_MULTIPLIER,
   DEFAULT_POWER_EXPONENT,
+  DEFAULT_REAL_COMPARISON_SLENDERNESS_TARGET,
+  DEFAULT_REAL_DATA_CURVE_EXPONENT,
+  DEFAULT_REAL_DATA_LOOK_BETA,
+  DEFAULT_REAL_DATA_LOOK_FINALE_BOOST_PCT,
+  DEFAULT_REAL_DATA_LOOK_SLENDERNESS_MAX,
+  DEFAULT_REAL_DATA_LOOK_SLENDERNESS_MIN,
+  DEFAULT_REAL_DATA_LOOK_VISIBLE_STEP_FACTOR,
+  DEFAULT_REAL_DATA_SLENDERNESS_MAX,
+  DEFAULT_REAL_DATA_SLENDERNESS_MIN,
+  DEFAULT_REAL_DATA_WIDTH_CONTRAST,
   DEFAULT_UNIT_CUBE_SIDE,
   HEIGHT_MODES,
   MAX_WIDTH_GROWTH_EXPONENT,
@@ -44,6 +56,18 @@ export const HeightModeSection: React.FC<HeightModeSectionProps> = ({
   const exagId = useId();
   const footId = useId();
   const capId = useId();
+  const rdExpId = useId();
+  const rdContrastId = useId();
+  const rdSMinId = useId();
+  const rdSMaxId = useId();
+  const rcSlenderId = useId();
+  const rdlBetaId = useId();
+  const rdlSMinId = useId();
+  const rdlSMaxId = useId();
+  const rdlBoostId = useId();
+  const rdlStepId = useId();
+  const heightMultId = useId();
+  const widthMultId = useId();
 
   const plan = useMemo(() => computeAllPillarHeightPlan(config), [config]);
   const modeDef = HEIGHT_MODES.find((m) => m.id === plan.mode) ?? HEIGHT_MODES[0];
@@ -273,7 +297,16 @@ export const HeightModeSection: React.FC<HeightModeSectionProps> = ({
             value={plan.mode}
             onChange={(e) => {
               const nextMode = e.target.value as ScaleCurve;
-              onPatchConfig({ scaleCurve: nextMode });
+              if (nextMode === 'realComparison') {
+                onPatchConfig({
+                  scaleCurve: nextMode,
+                  heightMultiplier: 1.0,
+                  widthMultiplier: 1.0,
+                  realDataLookVisibleStepFactor: 0,
+                });
+              } else {
+                onPatchConfig({ scaleCurve: nextMode });
+              }
             }}
             className="w-full bg-[#09090b] border border-zinc-800 rounded-lg px-2.5 py-2 text-zinc-100 text-xs focus:outline-none focus:border-zinc-500"
           >
@@ -319,8 +352,10 @@ export const HeightModeSection: React.FC<HeightModeSectionProps> = ({
         </div>
       </div>
 
-      {/* Compressed note for Real Comparison when bisection cannot fit [minH, maxH] with exact volume */}
-      {(plan.mode === 'realComparison' || plan.mode === 'blend') && plan.isCompressed && (
+      {/* Compressed note for Blend or opt-in Fit to range in Real Comparison */}
+      {((plan.mode === 'realComparison' && plan.realComparisonFitToRange) ||
+        plan.mode === 'blend') &&
+        plan.isCompressed && (
         <div
           data-testid="real-comparison-compressed-note"
           className="rounded-lg border border-amber-700/60 bg-amber-950/35 px-2.5 py-1.5 flex items-center gap-1.5 text-[10px] text-amber-200"
@@ -368,12 +403,237 @@ export const HeightModeSection: React.FC<HeightModeSectionProps> = ({
       )}
 
       {/* Mode-specific controls */}
+      {plan.mode === 'realDataLook' && (
+        <div
+          className="flex flex-col gap-2 bg-[#09090b] border border-zinc-800/80 rounded-lg p-2.5"
+          data-testid="real-data-look-controls"
+        >
+          <div className="flex flex-col gap-1">
+            <div className="flex items-center justify-between text-[10px]">
+              <label htmlFor={rdlBetaId} className="text-zinc-300 font-medium">
+                Baseline (β) <span className="text-zinc-500 font-normal">— height only</span>
+              </label>
+              <span className="text-sky-300 font-semibold tabular-nums" data-testid="real-data-look-beta-value">
+                {(plan.realDataLookBeta ?? DEFAULT_REAL_DATA_LOOK_BETA).toFixed(2)}
+              </span>
+            </div>
+            <input
+              id={rdlBetaId}
+              data-testid="real-data-look-beta-slider"
+              type="range"
+              min={0}
+              max={0.95}
+              step={0.01}
+              value={plan.realDataLookBeta ?? DEFAULT_REAL_DATA_LOOK_BETA}
+              onChange={(e) => onPatchConfig({ realDataLookBeta: parseFloat(e.target.value) })}
+              className="w-full accent-sky-400 cursor-pointer"
+            />
+          </div>
+
+          <div className="grid grid-cols-2 gap-2.5">
+            <div className="flex flex-col gap-1">
+              <div className="flex items-center justify-between text-[10px]">
+                <label htmlFor={rdlSMinId} className="text-zinc-300 font-medium">
+                  Min H/W (Smin)
+                </label>
+                <span className="text-zinc-200 font-semibold tabular-nums" data-testid="real-data-look-smin-value">
+                  {(plan.realDataLookSlendernessMin ?? DEFAULT_REAL_DATA_LOOK_SLENDERNESS_MIN).toFixed(1)}
+                </span>
+              </div>
+              <input
+                id={rdlSMinId}
+                data-testid="real-data-look-smin-slider"
+                type="range"
+                min={1.5}
+                max={8.0}
+                step={0.1}
+                value={plan.realDataLookSlendernessMin ?? DEFAULT_REAL_DATA_LOOK_SLENDERNESS_MIN}
+                onChange={(e) => onPatchConfig({ realDataLookSlendernessMin: parseFloat(e.target.value) })}
+                className="w-full accent-[#dc2626] cursor-pointer"
+              />
+            </div>
+
+            <div className="flex flex-col gap-1">
+              <div className="flex items-center justify-between text-[10px]">
+                <label htmlFor={rdlSMaxId} className="text-zinc-300 font-medium">
+                  Max H/W (Smax)
+                </label>
+                <span className="text-zinc-200 font-semibold tabular-nums" data-testid="real-data-look-smax-value">
+                  {(plan.realDataLookSlendernessMax ?? DEFAULT_REAL_DATA_LOOK_SLENDERNESS_MAX).toFixed(1)}
+                </span>
+              </div>
+              <input
+                id={rdlSMaxId}
+                data-testid="real-data-look-smax-slider"
+                type="range"
+                min={1.5}
+                max={8.0}
+                step={0.1}
+                value={plan.realDataLookSlendernessMax ?? DEFAULT_REAL_DATA_LOOK_SLENDERNESS_MAX}
+                onChange={(e) => onPatchConfig({ realDataLookSlendernessMax: parseFloat(e.target.value) })}
+                className="w-full accent-[#dc2626] cursor-pointer"
+              />
+            </div>
+          </div>
+
+          <div className="grid grid-cols-2 gap-2.5">
+            <div className="flex flex-col gap-1">
+              <div className="flex items-center justify-between text-[10px]">
+                <label htmlFor={rdlBoostId} className="text-zinc-300 font-medium">
+                  Finale boost
+                </label>
+                <span className="text-amber-300 font-semibold tabular-nums" data-testid="real-data-look-boost-value">
+                  {Math.round(plan.realDataLookFinaleBoostPct ?? DEFAULT_REAL_DATA_LOOK_FINALE_BOOST_PCT)}%
+                </span>
+              </div>
+              <input
+                id={rdlBoostId}
+                data-testid="real-data-look-boost-slider"
+                type="range"
+                min={0}
+                max={60}
+                step={1}
+                value={plan.realDataLookFinaleBoostPct ?? DEFAULT_REAL_DATA_LOOK_FINALE_BOOST_PCT}
+                onChange={(e) => onPatchConfig({ realDataLookFinaleBoostPct: parseFloat(e.target.value) })}
+                className="w-full accent-amber-400 cursor-pointer"
+              />
+            </div>
+
+            <div className="flex flex-col gap-1">
+              <div className="flex items-center justify-between text-[10px]">
+                <label htmlFor={rdlStepId} className="text-zinc-300 font-medium">
+                  Visible step
+                </label>
+                <span className="text-amber-300 font-semibold tabular-nums" data-testid="real-data-look-step-value">
+                  {(plan.realDataLookVisibleStepFactor ?? DEFAULT_REAL_DATA_LOOK_VISIBLE_STEP_FACTOR).toFixed(2)}× W̄
+                </span>
+              </div>
+              <input
+                id={rdlStepId}
+                data-testid="real-data-look-step-slider"
+                type="range"
+                min={0}
+                max={0.5}
+                step={0.01}
+                value={plan.realDataLookVisibleStepFactor ?? DEFAULT_REAL_DATA_LOOK_VISIBLE_STEP_FACTOR}
+                onChange={(e) => onPatchConfig({ realDataLookVisibleStepFactor: parseFloat(e.target.value) })}
+                className="w-full accent-amber-400 cursor-pointer"
+              />
+            </div>
+          </div>
+
+          <p className="text-[10px] text-zinc-500 leading-snug pt-0.5">
+            Heights compute first (Baseline + Height multiplier + Visible step), then square widths derive from final heights via Min/Max H/W.
+          </p>
+        </div>
+      )}
+
+      {plan.mode === 'realDataStyle' && (
+        <div
+          className="flex flex-col gap-2 bg-[#09090b] border border-zinc-800/80 rounded-lg p-2.5"
+          data-testid="real-data-style-controls"
+        >
+          <div className="grid grid-cols-2 gap-2.5">
+            <div className="flex flex-col gap-1">
+              <div className="flex items-center justify-between text-[10px]">
+                <label htmlFor={rdExpId} className="text-zinc-300 font-medium">
+                  Curve Exp
+                </label>
+                <span className="text-sky-300 font-semibold tabular-nums" data-testid="real-data-exp-value">
+                  {(plan.realDataCurveExponent ?? DEFAULT_REAL_DATA_CURVE_EXPONENT).toFixed(2)}
+                </span>
+              </div>
+              <input
+                id={rdExpId}
+                data-testid="real-data-exp-slider"
+                type="range"
+                min={0.2}
+                max={2.0}
+                step={0.05}
+                value={plan.realDataCurveExponent ?? DEFAULT_REAL_DATA_CURVE_EXPONENT}
+                onChange={(e) => onPatchConfig({ realDataCurveExponent: parseFloat(e.target.value) })}
+                className="w-full accent-sky-400 cursor-pointer"
+              />
+            </div>
+
+            <div className="flex flex-col gap-1">
+              <div className="flex items-center justify-between text-[10px]">
+                <label htmlFor={rdContrastId} className="text-zinc-300 font-medium">
+                  Width Contrast
+                </label>
+                <span className="text-sky-300 font-semibold tabular-nums" data-testid="real-data-contrast-value">
+                  {(plan.realDataWidthContrast ?? DEFAULT_REAL_DATA_WIDTH_CONTRAST).toFixed(2)}×
+                </span>
+              </div>
+              <input
+                id={rdContrastId}
+                data-testid="real-data-contrast-slider"
+                type="range"
+                min={1.0}
+                max={2.5}
+                step={0.05}
+                value={plan.realDataWidthContrast ?? DEFAULT_REAL_DATA_WIDTH_CONTRAST}
+                onChange={(e) => onPatchConfig({ realDataWidthContrast: parseFloat(e.target.value) })}
+                className="w-full accent-sky-400 cursor-pointer"
+              />
+            </div>
+          </div>
+
+          <div className="grid grid-cols-2 gap-2.5">
+            <div className="flex flex-col gap-1">
+              <div className="flex items-center justify-between text-[10px]">
+                <label htmlFor={rdSMinId} className="text-zinc-300 font-medium">
+                  Min H/W
+                </label>
+                <span className="text-zinc-200 font-semibold tabular-nums" data-testid="real-data-smin-value">
+                  {(plan.realDataSlendernessMin ?? DEFAULT_REAL_DATA_SLENDERNESS_MIN).toFixed(1)}
+                </span>
+              </div>
+              <input
+                id={rdSMinId}
+                data-testid="real-data-smin-slider"
+                type="range"
+                min={1.5}
+                max={8.0}
+                step={0.1}
+                value={plan.realDataSlendernessMin ?? DEFAULT_REAL_DATA_SLENDERNESS_MIN}
+                onChange={(e) => onPatchConfig({ realDataSlendernessMin: parseFloat(e.target.value) })}
+                className="w-full accent-[#dc2626] cursor-pointer"
+              />
+            </div>
+
+            <div className="flex flex-col gap-1">
+              <div className="flex items-center justify-between text-[10px]">
+                <label htmlFor={rdSMaxId} className="text-zinc-300 font-medium">
+                  Max H/W
+                </label>
+                <span className="text-zinc-200 font-semibold tabular-nums" data-testid="real-data-smax-value">
+                  {(plan.realDataSlendernessMax ?? DEFAULT_REAL_DATA_SLENDERNESS_MAX).toFixed(1)}
+                </span>
+              </div>
+              <input
+                id={rdSMaxId}
+                data-testid="real-data-smax-slider"
+                type="range"
+                min={1.5}
+                max={8.0}
+                step={0.1}
+                value={plan.realDataSlendernessMax ?? DEFAULT_REAL_DATA_SLENDERNESS_MAX}
+                onChange={(e) => onPatchConfig({ realDataSlendernessMax: parseFloat(e.target.value) })}
+                className="w-full accent-[#dc2626] cursor-pointer"
+              />
+            </div>
+          </div>
+        </div>
+      )}
+
       {(plan.mode === 'realComparison' || plan.mode === 'blend') && (
-        <div className="flex flex-col gap-1 bg-[#09090b] border border-zinc-800/80 rounded-lg p-2.5">
-          <div className="flex items-center justify-between text-[11px]">
-            <label htmlFor={widthGrowthId} className="text-zinc-300 font-medium">
-              Width growth (a)
-            </label>
+        <div className="flex flex-col gap-2 bg-[#09090b] border border-zinc-800/80 rounded-lg p-2.5">
+          <div className="flex flex-col gap-1">
+            <div className="flex items-center justify-between text-[11px]">
+              <label htmlFor={widthGrowthId} className="text-zinc-300 font-medium">
+                Width growth (a)
+              </label>
             <div className="flex items-center gap-2">
               <span
                 data-testid="width-growth-value"
@@ -416,6 +676,50 @@ export const HeightModeSection: React.FC<HeightModeSectionProps> = ({
             <span>0.000 (fixed width)</span>
             <span>0.333 (true cube)</span>
           </div>
+          </div>
+          {plan.mode === 'realComparison' && (
+            <div className="flex flex-col gap-1.5 pt-1 border-t border-zinc-800/60">
+              <div className="flex flex-col gap-1">
+                <div className="flex items-center justify-between text-[10px]">
+                  <label htmlFor={rcSlenderId} className="text-zinc-300 font-medium">
+                    Slenderness target
+                  </label>
+                  <span className="text-sky-300 font-semibold tabular-nums" data-testid="slenderness-target-value">
+                    {(plan.realComparisonSlendernessTarget ?? DEFAULT_REAL_COMPARISON_SLENDERNESS_TARGET).toFixed(1)}
+                  </span>
+                </div>
+                <input
+                  id={rcSlenderId}
+                  data-testid="slenderness-target-slider"
+                  type="range"
+                  min={1.5}
+                  max={6.0}
+                  step={0.1}
+                  value={plan.realComparisonSlendernessTarget ?? DEFAULT_REAL_COMPARISON_SLENDERNESS_TARGET}
+                  onChange={(e) =>
+                    onPatchConfig({ realComparisonSlendernessTarget: parseFloat(e.target.value) })
+                  }
+                  className="w-full accent-sky-400 cursor-pointer"
+                />
+              </div>
+              <div className="flex items-center justify-between gap-2 pt-0.5 text-[10px]">
+                <label htmlFor="tpl-rc-fit-range" className="text-zinc-300 cursor-pointer">
+                  Fit to range <span className="text-zinc-500">(compresses, not to scale)</span>
+                </label>
+                <input
+                  id="tpl-rc-fit-range"
+                  data-testid="real-comparison-fit-to-range-toggle"
+                  type="checkbox"
+                  checked={plan.realComparisonFitToRange}
+                  onChange={(e) => onPatchConfig({ realComparisonFitToRange: e.target.checked })}
+                  className="w-3.5 h-3.5 accent-amber-400 cursor-pointer"
+                />
+              </div>
+              <p className="text-[9.5px] text-zinc-500 leading-snug">
+                AUTO solves a via bisection (clamped 0.12–0.30) so the median pillar matches Slenderness target. Volume stays exact: h × w² = r × s₀³.
+              </p>
+            </div>
+          )}
         </div>
       )}
 
@@ -543,7 +847,119 @@ export const HeightModeSection: React.FC<HeightModeSectionProps> = ({
         </div>
       )}
 
-      {/* Common Height / Footprint controls */}
+      {/* Difference Multipliers (available for ALL height modes, no Min/Max clamp) */}
+      <div
+        className="bg-[#09090b] border border-zinc-800/80 rounded-lg p-2.5 flex flex-col gap-2.5"
+        data-testid="pillar-multipliers-controls"
+      >
+        {/* Height multiplier */}
+        <div className="flex flex-col gap-1">
+          <div className="flex items-center justify-between gap-2 text-[11px]">
+            <label htmlFor={heightMultId} className="text-zinc-200 font-medium">
+              Height multiplier
+            </label>
+            <div className="flex items-center gap-1.5">
+              <span
+                data-testid="height-multiplier-value"
+                className="text-amber-300 font-semibold tabular-nums"
+              >
+                {plan.heightMultiplier.toFixed(1)}×
+              </span>
+              <button
+                type="button"
+                data-testid="height-multiplier-reset-btn"
+                onClick={() => onPatchConfig({ heightMultiplier: DEFAULT_HEIGHT_MULTIPLIER })}
+                className={`px-1.5 py-0.5 rounded border text-[10px] transition-colors ${
+                  Math.abs(plan.heightMultiplier - DEFAULT_HEIGHT_MULTIPLIER) > 1e-4
+                    ? 'border-zinc-600 bg-zinc-800 text-zinc-100 hover:bg-zinc-700'
+                    : 'border-zinc-800 bg-[#09090b] text-zinc-500 hover:text-zinc-300'
+                }`}
+              >
+                Reset
+              </button>
+            </div>
+          </div>
+          <input
+            id={heightMultId}
+            data-testid="height-multiplier-slider"
+            type="range"
+            min={1}
+            max={10}
+            step={0.1}
+            value={plan.heightMultiplier}
+            onChange={(e) => onPatchConfig({ heightMultiplier: parseFloat(e.target.value) })}
+            className="w-full accent-amber-400 cursor-pointer"
+          />
+          <div className="flex justify-between text-[9px] text-zinc-500 tabular-nums">
+            <span>1× (mode default)</span>
+            <span>10×</span>
+          </div>
+        </div>
+
+        {/* Width multiplier */}
+        <div className="flex flex-col gap-1">
+          <div className="flex items-center justify-between gap-2 text-[11px]">
+            <label htmlFor={widthMultId} className="text-zinc-200 font-medium">
+              Width multiplier
+            </label>
+            <div className="flex items-center gap-1.5">
+              <span
+                data-testid="width-multiplier-value"
+                className="text-sky-300 font-semibold tabular-nums"
+              >
+                {plan.widthMultiplier.toFixed(1)}×
+              </span>
+              <button
+                type="button"
+                data-testid="width-multiplier-reset-btn"
+                onClick={() => onPatchConfig({ widthMultiplier: DEFAULT_WIDTH_MULTIPLIER })}
+                className={`px-1.5 py-0.5 rounded border text-[10px] transition-colors ${
+                  Math.abs(plan.widthMultiplier - DEFAULT_WIDTH_MULTIPLIER) > 1e-4
+                    ? 'border-zinc-600 bg-zinc-800 text-zinc-100 hover:bg-zinc-700'
+                    : 'border-zinc-800 bg-[#09090b] text-zinc-500 hover:text-zinc-300'
+                }`}
+              >
+                Reset
+              </button>
+            </div>
+          </div>
+          <input
+            id={widthMultId}
+            data-testid="width-multiplier-slider"
+            type="range"
+            min={1}
+            max={5}
+            step={0.1}
+            value={plan.widthMultiplier}
+            onChange={(e) => onPatchConfig({ widthMultiplier: parseFloat(e.target.value) })}
+            className="w-full accent-sky-400 cursor-pointer"
+          />
+          <div className="flex justify-between text-[9px] text-zinc-500 tabular-nums">
+            <span>1× (mode default)</span>
+            <span>5×</span>
+          </div>
+        </div>
+
+        {plan.slenderTallestWarning && (
+          <div
+            data-testid="slender-pillar-warning"
+            className="rounded-md border border-amber-700/60 bg-amber-950/35 px-2 py-1.5 flex items-start gap-1.5 text-[10px] text-amber-200"
+          >
+            <AlertTriangle className="w-3.5 h-3.5 text-amber-400 shrink-0 mt-0.5" />
+            <span>
+              Tallest pillar exceeds max H/W ({plan.tallestSlenderness.toFixed(1)} &gt;{' '}
+              {plan.mode === 'realDataLook'
+                ? plan.realDataLookSlendernessMax.toFixed(1)
+                : '12'}
+              ). Increase Width multiplier or lower Height multiplier for better readability.
+            </span>
+          </div>
+        )}
+      </div>
+
+      {/* Common Height / Footprint controls (hidden in Real Data Look and unclamped Real Comparison) */}
+      {plan.mode !== 'realDataLook' &&
+        !(plan.mode === 'realComparison' && !plan.realComparisonFitToRange) && (
       <div className="bg-[#09090b] border border-zinc-800/80 rounded-lg p-2.5 flex flex-col gap-2">
         <div className="grid grid-cols-2 gap-2.5">
           <div className="flex flex-col gap-1">
@@ -637,6 +1053,7 @@ export const HeightModeSection: React.FC<HeightModeSectionProps> = ({
           </div>
         </div>
       </div>
+      )}
 
       {/* Show step line toggle */}
       <div className="flex items-center justify-between gap-2 text-[11px]">
@@ -668,7 +1085,9 @@ export const HeightModeSection: React.FC<HeightModeSectionProps> = ({
         />
       </div>
 
-      {/* Max height cap + broken pillar effect */}
+      {/* Max height cap + broken pillar effect (hidden in Real Data Look and unclamped Real Comparison) */}
+      {plan.mode !== 'realDataLook' &&
+        !(plan.mode === 'realComparison' && !plan.realComparisonFitToRange) && (
       <div className="flex flex-col gap-1.5 bg-[#09090b] border border-zinc-800/80 rounded-lg p-2.5">
         <div className="flex items-center justify-between gap-2 text-[11px]">
           <label htmlFor="tpl-cap-toggle" className="text-zinc-300 font-medium cursor-pointer">
@@ -724,22 +1143,39 @@ export const HeightModeSection: React.FC<HeightModeSectionProps> = ({
           </>
         )}
       </div>
+      )}
 
-      {/* On-screen "Not to scale" tag toggle */}
-      <div className="flex items-center justify-between gap-2 text-[11px]">
-        <label htmlFor="tpl-not-to-scale" className="text-zinc-300 cursor-pointer">
-          Show &ldquo;Not to scale&rdquo; on-screen tag
-          {!plan.isNotToScale && <span className="text-zinc-500"> (True scale active)</span>}
-        </label>
-        <input
-          id="tpl-not-to-scale"
-          data-testid="not-to-scale-toggle"
-          type="checkbox"
-          checked={plan.showNotToScaleTag}
-          onChange={(e) => onPatchConfig({ showNotToScaleTag: e.target.checked })}
-          className="w-3.5 h-3.5 accent-[#dc2626] cursor-pointer"
-        />
-      </div>
+      {/* On-screen scale tag toggle */}
+      {plan.isNotToScale ? (
+        <div className="flex items-center justify-between gap-2 text-[11px]">
+          <label htmlFor="tpl-not-to-scale" className="text-zinc-300 cursor-pointer">
+            Show &ldquo;Not to scale&rdquo; on-screen tag
+          </label>
+          <input
+            id="tpl-not-to-scale"
+            data-testid="not-to-scale-toggle"
+            type="checkbox"
+            checked={plan.showNotToScaleTag}
+            onChange={(e) => onPatchConfig({ showNotToScaleTag: e.target.checked })}
+            className="w-3.5 h-3.5 accent-[#dc2626] cursor-pointer"
+          />
+        </div>
+      ) : (
+        <div className="flex items-center justify-between gap-2 text-[11px]">
+          <label htmlFor="tpl-true-scale" className="text-zinc-300 cursor-pointer">
+            Show &ldquo;True scale&rdquo; on-screen tag
+            <span className="text-emerald-400/80"> (True scale active)</span>
+          </label>
+          <input
+            id="tpl-true-scale"
+            data-testid="true-scale-tag-toggle"
+            type="checkbox"
+            checked={plan.showTrueScaleTag}
+            onChange={(e) => onPatchConfig({ showTrueScaleTag: e.target.checked })}
+            className="w-3.5 h-3.5 accent-emerald-500 cursor-pointer"
+          />
+        </div>
+      )}
     </div>
   );
 };

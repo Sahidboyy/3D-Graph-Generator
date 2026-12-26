@@ -16,9 +16,23 @@ export interface HeightModeDef {
 }
 
 /**
- * The 8 Height Modes shown in the dropdown, with Real Comparison (volume) as default.
+ * Height Modes shown in the dropdown, with Real Data Look as default.
  */
 export const HEIGHT_MODES: readonly HeightModeDef[] = [
+  {
+    id: 'realDataLook',
+    label: 'REAL DATA LOOK',
+    shortLabel: 'Real Data Look',
+    description: 'Global baseline sizing with bold finale boost and guaranteed visible steps.',
+    isTrueScale: false,
+  },
+  {
+    id: 'realDataStyle',
+    label: 'REAL DATA STYLE',
+    shortLabel: 'Real Data Style',
+    description: 'Progressive width contrast & slenderness (H/W) from #N up to #1.',
+    isTrueScale: false,
+  },
   {
     id: 'realComparison',
     label: 'Real Comparison (volume)',
@@ -80,13 +94,30 @@ export const HEIGHT_MODES: readonly HeightModeDef[] = [
 export const DEFAULT_HEIGHT_MODE: ScaleCurve = 'realComparison';
 export const DEFAULT_UNIT_CUBE_SIDE = 2.0;
 export const DEFAULT_MIN_HEIGHT = 6.0;
-export const DEFAULT_MAX_HEIGHT = 40.0;
+export const DEFAULT_MAX_HEIGHT = 28.0;
+export const REAL_DATA_LOOK_WBASE = 4.0;
+export const DEFAULT_REAL_DATA_LOOK_BETA = 0.7;
+export const DEFAULT_REAL_DATA_LOOK_WIDTH_RANGE = 2.6;
+export const DEFAULT_REAL_DATA_LOOK_SLENDERNESS_MIN = 2.4;
+export const DEFAULT_REAL_DATA_LOOK_SLENDERNESS_MAX = 4.5;
+export const DEFAULT_REAL_DATA_LOOK_FINALE_BOOST_PCT = 25;
+export const DEFAULT_REAL_DATA_LOOK_VISIBLE_STEP_FACTOR = 0.12;
+export const DEFAULT_REAL_DATA_CURVE_EXPONENT = 0.9;
+export const DEFAULT_REAL_DATA_WIDTH_CONTRAST = 1.5;
+export const DEFAULT_REAL_DATA_SLENDERNESS_MIN = 2.4;
+export const DEFAULT_REAL_DATA_SLENDERNESS_MAX = 4.2;
+export const DEFAULT_REAL_COMPARISON_SLENDERNESS_TARGET = 3.0;
+export const REAL_COMPARISON_AUTO_A_MIN = 0.12;
+export const REAL_COMPARISON_AUTO_A_MAX = 0.30;
 export const DEFAULT_POWER_EXPONENT = 0.42;
 export const DEFAULT_FIXED_STEP_UNITS = 1.0;
 export const DEFAULT_MULTIPLIER_FACTOR = 1.25;
 export const DEFAULT_MAX_HEIGHT_CAP = 26;
 export const DEFAULT_HEIGHT_EXAGGERATION = 1.0;
 export const DEFAULT_FOOTPRINT_SCALE = 1.0;
+export const DEFAULT_HEIGHT_MULTIPLIER = 1.0;
+export const DEFAULT_WIDTH_MULTIPLIER = 1.0;
+export const TALLEST_SLENDERNESS_WARNING_THRESHOLD = 12;
 export const DEFAULT_BLEND_PERCENT = 50;
 export const MAX_WIDTH_GROWTH_EXPONENT = 1 / 3; // 0.3333... (true scaled cube)
 
@@ -145,8 +176,22 @@ export interface ResolvedHeightPlan {
   widthGrowthExponent: number; // solved/chosen a in [0, 0.3333]
   minHeight: number;
   maxHeight: number;
+  realDataLookBeta: number;
+  realDataLookWidthRange: number;
+  realDataLookSlendernessMin: number;
+  realDataLookSlendernessMax: number;
+  realDataLookFinaleBoostPct: number;
+  realDataLookVisibleStepFactor: number;
+  realDataCurveExponent: number;
+  realDataWidthContrast: number;
+  realDataSlendernessMin: number;
+  realDataSlendernessMax: number;
+  realComparisonSlendernessTarget: number;
+  realComparisonFitToRange: boolean;
   heightExaggeration: number;
   footprintScale: number;
+  heightMultiplier: number;
+  widthMultiplier: number;
   blendPercent: number;
   isCompressed: boolean;
   compressionExponent: number; // p in (0, 1]; 1 = uncompressed
@@ -158,6 +203,7 @@ export interface ResolvedHeightPlan {
   maxHeightCap: number;
   brokenPillarCap: boolean;
   showNotToScaleTag: boolean;
+  showTrueScaleTag: boolean;
   dims: PillarDimensions[];
   uncappedHeights: number[];
   isCapped: boolean[];
@@ -169,15 +215,20 @@ export interface ResolvedHeightPlan {
   validationWarnings: HeightValidationWarning[];
   tallestHeight: number;
   smallestHeight: number;
+  tallestWidth: number;
+  tallestSlenderness: number; // H / W of tallest pillar
+  slenderTallestWarning: boolean; // true if tallestSlenderness > 12 (or > max H/W in realDataLook)
   heightRatio: number; // tallestHeight / smallestHeight
   valueRatio: number; // maxVal / minPositiveVal
   smallestPctOfTallest: number; // 0..100 for linear check
   tinySmallestLinearWarning: boolean;
   isNotToScale: boolean;
+  isTrueScale: boolean;
 }
 
 export function normalizeScaleCurve(curve?: ScaleCurve): ScaleCurve {
-  if (!curve || curve === 'realRatio') return 'realComparison';
+  if (!curve) return 'realComparison';
+  if (curve === 'realRatio') return 'realComparison';
   return curve;
 }
 
@@ -359,7 +410,10 @@ export function solveRealComparisonParams(
   minH: number,
   maxH: number,
   widthGrowthAuto: boolean,
-  manualA: number
+  manualA: number,
+  rMedian?: number,
+  slendernessTarget?: number,
+  fitToRange = false
 ): {
   a: number;
   isCompressed: boolean;
@@ -373,29 +427,98 @@ export function solveRealComparisonParams(
   const evalH = (r: number, a: number) => s0 * Math.pow(r, 1 - 2 * a);
   const evalW = (r: number, a: number) => s0 * Math.pow(r, a);
 
+  // Exact unclamped true-scale mode (default in Real Comparison):
+  // AUTO solves a via bisection so the median pillar's H/W matches slendernessTarget,
+  // then clamps a to [0.12, 0.30]. Never lands on 0.333 and never compresses.
+  if (!fitToRange) {
+    let chosenA: number;
+    if (widthGrowthAuto) {
+      if (
+        typeof rMedian === 'number' &&
+        rMedian > 1.001 &&
+        typeof slendernessTarget === 'number' &&
+        Number.isFinite(slendernessTarget) &&
+        slendernessTarget > 0.1
+      ) {
+        let lo = 0;
+        let hi = MAX_WIDTH_GROWTH_EXPONENT;
+        const hwAt = (a: number) => evalH(rMedian, a) / Math.max(1e-9, evalW(rMedian, a));
+        if (hwAt(lo) <= slendernessTarget) {
+          chosenA = lo;
+        } else if (hwAt(hi) >= slendernessTarget) {
+          chosenA = hi;
+        } else {
+          for (let iter = 0; iter < 64; iter++) {
+            const mid = (lo + hi) * 0.5;
+            if (hwAt(mid) > slendernessTarget) {
+              lo = mid;
+            } else {
+              hi = mid;
+            }
+          }
+          chosenA = (lo + hi) * 0.5;
+        }
+        chosenA = clamp(chosenA, REAL_COMPARISON_AUTO_A_MIN, REAL_COMPARISON_AUTO_A_MAX);
+      } else {
+        chosenA = clamp(manualA, REAL_COMPARISON_AUTO_A_MIN, REAL_COMPARISON_AUTO_A_MAX);
+      }
+    } else {
+      chosenA = clamp(manualA, 0, MAX_WIDTH_GROWTH_EXPONENT);
+    }
+
+    return {
+      a: chosenA,
+      isCompressed: false,
+      compressionExponent: 1.0,
+      hForRatio: (r) => evalH(r, chosenA),
+      wForRatio: (r) => evalW(r, chosenA),
+    };
+  }
+
   let chosenA = clamp(manualA, 0, MAX_WIDTH_GROWTH_EXPONENT);
 
   if (widthGrowthAuto) {
-    if (evalH(safeMaxR, 0) <= maxH && evalH(safeMinR, 0) >= minH) {
-      chosenA = 0;
-    } else if (safeMaxR <= 1) {
-      chosenA = 0;
-    } else {
-      // Find smallest a in [0, 1/3] where h(rMax, a) <= maxH
-      let lo = 0;
-      let hi = MAX_WIDTH_GROWTH_EXPONENT;
-      if (evalH(safeMaxR, hi) > maxH) {
-        chosenA = hi;
+    let resolvedViaTarget = false;
+    if (
+      typeof rMedian === 'number' &&
+      rMedian > 1.001 &&
+      typeof slendernessTarget === 'number' &&
+      Number.isFinite(slendernessTarget) &&
+      slendernessTarget > 0.5
+    ) {
+      // Solve h(rMed) / w(rMed) = rMed^(1 - 3a) = slendernessTarget via bisection
+      const targetA = clamp(
+        (1 - Math.log(slendernessTarget) / Math.log(rMedian)) / 3,
+        0,
+        MAX_WIDTH_GROWTH_EXPONENT
+      );
+      if (evalH(safeMaxR, targetA) <= maxH + 1e-4 && evalH(safeMinR, targetA) >= minH - 1e-4) {
+        chosenA = targetA;
+        resolvedViaTarget = true;
+      }
+    }
+    if (!resolvedViaTarget) {
+      if (evalH(safeMaxR, 0) <= maxH && evalH(safeMinR, 0) >= minH) {
+        chosenA = 0;
+      } else if (safeMaxR <= 1) {
+        chosenA = 0;
       } else {
-        for (let iter = 0; iter < 60; iter++) {
-          const mid = (lo + hi) * 0.5;
-          if (evalH(safeMaxR, mid) <= maxH) {
-            hi = mid;
-          } else {
-            lo = mid;
+        // Find smallest a in [0, 1/3] where h(rMax, a) <= maxH
+        let lo = 0;
+        let hi = MAX_WIDTH_GROWTH_EXPONENT;
+        if (evalH(safeMaxR, hi) > maxH) {
+          chosenA = hi;
+        } else {
+          for (let iter = 0; iter < 60; iter++) {
+            const mid = (lo + hi) * 0.5;
+            if (evalH(safeMaxR, mid) <= maxH) {
+              hi = mid;
+            } else {
+              lo = mid;
+            }
           }
+          chosenA = hi;
         }
-        chosenA = hi;
       }
     }
   }
@@ -509,16 +632,16 @@ export function computeAllPillarHeightPlan(config: VideoTemplateConfig): Resolve
     1.0,
     30.0
   );
-  const minHeight = mode === 'realComparison' || mode === 'blend'
-    ? Math.max(rawMinH, unitCubeSide * 3.0)
-    : rawMinH;
+  const realComparisonFitToRange = Boolean(config.realComparisonFitToRange);
+  const minHeight =
+    (mode === 'realComparison' && realComparisonFitToRange) || mode === 'blend'
+      ? Math.max(rawMinH, unitCubeSide * 3.0)
+      : rawMinH;
   const isBoldTilesEarly = config.theme === 'boldTiles';
   const defaultMaxHForMode =
-    mode === 'realComparison' || mode === 'blend'
-      ? DEFAULT_MAX_HEIGHT
-      : isBoldTilesEarly && mode === 'power'
-        ? 14.5
-        : 28.0;
+    isBoldTilesEarly && mode === 'power'
+      ? 14.5
+      : DEFAULT_MAX_HEIGHT;
   const maxHeight = Math.max(
     minHeight + 1.0,
     clamp(
@@ -528,6 +651,92 @@ export function computeAllPillarHeightPlan(config: VideoTemplateConfig): Resolve
       8.0,
       100.0
     )
+  );
+  const realDataLookBeta = clamp(
+    typeof config.realDataLookBeta === 'number' && Number.isFinite(config.realDataLookBeta)
+      ? config.realDataLookBeta
+      : DEFAULT_REAL_DATA_LOOK_BETA,
+    0,
+    0.95
+  );
+  const realDataLookWidthRange = clamp(
+    typeof config.realDataLookWidthRange === 'number' && Number.isFinite(config.realDataLookWidthRange)
+      ? config.realDataLookWidthRange
+      : DEFAULT_REAL_DATA_LOOK_WIDTH_RANGE,
+    1.0,
+    4.0
+  );
+  const rawLookSMin = clamp(
+    typeof config.realDataLookSlendernessMin === 'number' &&
+      Number.isFinite(config.realDataLookSlendernessMin)
+      ? config.realDataLookSlendernessMin
+      : DEFAULT_REAL_DATA_LOOK_SLENDERNESS_MIN,
+    1.5,
+    8.0
+  );
+  const rawLookSMax = clamp(
+    typeof config.realDataLookSlendernessMax === 'number' &&
+      Number.isFinite(config.realDataLookSlendernessMax)
+      ? config.realDataLookSlendernessMax
+      : DEFAULT_REAL_DATA_LOOK_SLENDERNESS_MAX,
+    1.5,
+    8.0
+  );
+  const realDataLookSlendernessMin = Math.min(rawLookSMin, rawLookSMax);
+  const realDataLookSlendernessMax = Math.max(rawLookSMin, rawLookSMax);
+  const realDataLookFinaleBoostPct = clamp(
+    typeof config.realDataLookFinaleBoostPct === 'number' &&
+      Number.isFinite(config.realDataLookFinaleBoostPct)
+      ? config.realDataLookFinaleBoostPct
+      : DEFAULT_REAL_DATA_LOOK_FINALE_BOOST_PCT,
+    0,
+    60
+  );
+  const realDataLookVisibleStepFactor = clamp(
+    typeof config.realDataLookVisibleStepFactor === 'number' &&
+      Number.isFinite(config.realDataLookVisibleStepFactor)
+      ? config.realDataLookVisibleStepFactor
+      : DEFAULT_REAL_DATA_LOOK_VISIBLE_STEP_FACTOR,
+    0,
+    0.5
+  );
+  const realDataCurveExponent = clamp(
+    typeof config.realDataCurveExponent === 'number' && !Number.isNaN(config.realDataCurveExponent)
+      ? config.realDataCurveExponent
+      : DEFAULT_REAL_DATA_CURVE_EXPONENT,
+    0.2,
+    3.0
+  );
+  const realDataWidthContrast = clamp(
+    typeof config.realDataWidthContrast === 'number' && !Number.isNaN(config.realDataWidthContrast)
+      ? config.realDataWidthContrast
+      : DEFAULT_REAL_DATA_WIDTH_CONTRAST,
+    1.0,
+    2.5
+  );
+  const rawSMin = clamp(
+    typeof config.realDataSlendernessMin === 'number' && !Number.isNaN(config.realDataSlendernessMin)
+      ? config.realDataSlendernessMin
+      : DEFAULT_REAL_DATA_SLENDERNESS_MIN,
+    1.5,
+    8.0
+  );
+  const rawSMax = clamp(
+    typeof config.realDataSlendernessMax === 'number' && !Number.isNaN(config.realDataSlendernessMax)
+      ? config.realDataSlendernessMax
+      : DEFAULT_REAL_DATA_SLENDERNESS_MAX,
+    1.5,
+    8.0
+  );
+  const realDataSlendernessMin = Math.min(rawSMin, rawSMax);
+  const realDataSlendernessMax = Math.max(rawSMin, rawSMax);
+  const realComparisonSlendernessTarget = clamp(
+    typeof config.realComparisonSlendernessTarget === 'number' &&
+      !Number.isNaN(config.realComparisonSlendernessTarget)
+      ? config.realComparisonSlendernessTarget
+      : DEFAULT_REAL_COMPARISON_SLENDERNESS_TARGET,
+    1.5,
+    6.0
   );
   const heightExaggeration = clamp(
     typeof config.heightExaggeration === 'number' && !Number.isNaN(config.heightExaggeration)
@@ -542,6 +751,20 @@ export function computeAllPillarHeightPlan(config: VideoTemplateConfig): Resolve
       : DEFAULT_FOOTPRINT_SCALE,
     0.6,
     1.6
+  );
+  const heightMultiplier = clamp(
+    typeof config.heightMultiplier === 'number' && Number.isFinite(config.heightMultiplier)
+      ? config.heightMultiplier
+      : DEFAULT_HEIGHT_MULTIPLIER,
+    1.0,
+    10.0
+  );
+  const widthMultiplier = clamp(
+    typeof config.widthMultiplier === 'number' && Number.isFinite(config.widthMultiplier)
+      ? config.widthMultiplier
+      : DEFAULT_WIDTH_MULTIPLIER,
+    1.0,
+    5.0
   );
   const blendPercent = clamp(
     typeof config.blendPercent === 'number' && !Number.isNaN(config.blendPercent)
@@ -582,6 +805,7 @@ export function computeAllPillarHeightPlan(config: VideoTemplateConfig): Resolve
   );
   const brokenPillarCap = config.brokenPillarCap ?? true;
   const showNotToScaleTag = config.showNotToScaleTag ?? true;
+  const showTrueScaleTag = config.showTrueScaleTag ?? false;
 
   if (count === 0) {
     return {
@@ -596,8 +820,22 @@ export function computeAllPillarHeightPlan(config: VideoTemplateConfig): Resolve
       widthGrowthExponent: manualWidthGrowth,
       minHeight,
       maxHeight,
+      realDataLookBeta,
+      realDataLookWidthRange,
+      realDataLookSlendernessMin,
+      realDataLookSlendernessMax,
+      realDataLookFinaleBoostPct,
+      realDataLookVisibleStepFactor,
+      realDataCurveExponent,
+      realDataWidthContrast,
+      realDataSlendernessMin,
+      realDataSlendernessMax,
+      realComparisonSlendernessTarget,
+      realComparisonFitToRange,
       heightExaggeration,
       footprintScale,
+      heightMultiplier,
+      widthMultiplier,
       blendPercent,
       isCompressed: false,
       compressionExponent: 1.0,
@@ -609,6 +847,7 @@ export function computeAllPillarHeightPlan(config: VideoTemplateConfig): Resolve
       maxHeightCap,
       brokenPillarCap,
       showNotToScaleTag,
+      showTrueScaleTag,
       dims: [],
       uncappedHeights: [],
       isCapped: [],
@@ -620,11 +859,15 @@ export function computeAllPillarHeightPlan(config: VideoTemplateConfig): Resolve
       validationWarnings: [],
       tallestHeight: 0,
       smallestHeight: 0,
+      tallestWidth: 0,
+      tallestSlenderness: 0,
+      slenderTallestWarning: false,
       heightRatio: 1,
       valueRatio: 1,
       smallestPctOfTallest: 100,
       tinySmallestLinearWarning: false,
       isNotToScale: false,
+      isTrueScale: mode === 'realComparison' && !realComparisonFitToRange,
     };
   }
 
@@ -645,7 +888,15 @@ export function computeAllPillarHeightPlan(config: VideoTemplateConfig): Resolve
   const rMin = Math.min(...ratiosR);
   const rMax = Math.max(...ratiosR);
 
+  const sortedRatios = [...ratiosR].sort((a, b) => a - b);
+  const midIdx = Math.floor(sortedRatios.length / 2);
+  const rMedian =
+    sortedRatios.length % 2 === 1
+      ? sortedRatios[midIdx]
+      : Math.sqrt(sortedRatios[Math.max(0, midIdx - 1)] * sortedRatios[midIdx]);
+
   // Pre-solve Real Comparison parameters (used by 'realComparison' and 'blend')
+  const useRangeFitForReal = mode === 'blend' || realComparisonFitToRange;
   const realSolver = solveRealComparisonParams(
     rMin,
     rMax,
@@ -653,7 +904,10 @@ export function computeAllPillarHeightPlan(config: VideoTemplateConfig): Resolve
     minHeight,
     maxHeight,
     widthGrowthAuto,
-    manualWidthGrowth
+    manualWidthGrowth,
+    mode === 'realComparison' ? rMedian : undefined,
+    mode === 'realComparison' ? realComparisonSlendernessTarget : undefined,
+    useRangeFitForReal
   );
 
   // Pre-compute raw dimensions before common exaggeration / footprint scaling / max height cap
@@ -664,6 +918,15 @@ export function computeAllPillarHeightPlan(config: VideoTemplateConfig): Resolve
     0.18,
     4.8
   );
+
+  // Real Data Style base width puts #1 right at maxHeight
+  const realDataWBase =
+    maxHeight / Math.max(0.1, realDataWidthContrast * realDataSlendernessMax);
+
+  // Pre-compute global Real Data Look dimensions over ALL pillars (no per-row normalization, no min/max clamps)
+  const lookBaselineC = realDataLookBeta * minVal;
+  const lookDenom = Math.max(1e-9, maxVal - lookBaselineC);
+  const lookBoostFrac = realDataLookFinaleBoostPct / 100;
 
   for (let i = 0; i < count; i++) {
     const val = values[i];
@@ -676,10 +939,59 @@ export function computeAllPillarHeightPlan(config: VideoTemplateConfig): Resolve
     let d = baseD;
     let h = minHeight;
 
-    if (mode === 'realComparison') {
+    if (mode === 'realDataLook') {
+      const sRaw = (val - lookBaselineC) / lookDenom;
+      const s = maxVal > lookBaselineC ? clamp(sRaw, 1e-4, 1) : 1;
+      w = REAL_DATA_LOOK_WBASE * (1 + (realDataLookWidthRange - 1) * Math.pow(s, 0.7));
+      const slenderness =
+        realDataLookSlendernessMin +
+        (realDataLookSlendernessMax - realDataLookSlendernessMin) * s;
+      h = w * slenderness;
+      // Finale boost on #3, #2, #1: 1 + boost/3, 1 + 2*boost/3, 1 + boost
+      const finaleMult =
+        rank === 1
+          ? 1 + lookBoostFrac
+          : rank === 2
+            ? 1 + (2 * lookBoostFrac) / 3
+            : rank === 3
+              ? 1 + lookBoostFrac / 3
+              : 1;
+      if (finaleMult !== 1) {
+        w *= finaleMult;
+        h *= finaleMult;
+      }
+      d = w; // square footprint
+    } else if (mode === 'realDataStyle') {
+      const t = Math.pow(norm, realDataCurveExponent);
+      w = realDataWBase * (1 + (realDataWidthContrast - 1) * t);
+      const slenderness =
+        realDataSlendernessMin + (realDataSlendernessMax - realDataSlendernessMin) * t;
+      h = w * slenderness;
+      d = w; // square footprint
+    } else if (mode === 'realComparison') {
       w = realSolver.wForRatio(r);
-      d = w; // square footprint: width = depth
       h = realSolver.hForRatio(r);
+      if (realComparisonFitToRange && widthGrowthAuto) {
+        if (realSolver.isCompressed) {
+          // Keep h within [minH, maxH] and clamp footprint so H/W stays inside [2.2, 4.5]
+          h = clamp(h, minHeight, maxHeight);
+          w = clamp(w, h / 4.5, h / 2.2);
+        } else {
+          // Exact volume fit: solve balanced w/h keeping h*w^2 constant if H/W is outside [2.2, 4.5]
+          const hw = h / Math.max(0.01, w);
+          if (hw < 2.2 || hw > 4.5) {
+            const targetHW = clamp(hw, 2.2, 4.5);
+            const vol = h * w * w;
+            const nextW = Math.cbrt(vol / targetHW);
+            const nextH = nextW * targetHW;
+            if (nextH <= maxHeight + 1e-3 && nextH >= minHeight - 1e-3) {
+              w = nextW;
+              h = nextH;
+            }
+          }
+        }
+      }
+      d = w; // square footprint: width = depth
     } else if (mode === 'linear') {
       // Strictly proportional height with same footprint, clamped to [minHeight, maxHeight]
       const propH = maxVal > 0 ? (val / maxVal) * maxHeight : minHeight;
@@ -728,42 +1040,191 @@ export function computeAllPillarHeightPlan(config: VideoTemplateConfig): Resolve
     rawDims.push({
       width: w,
       depth: d,
-      height: Math.max(0.25, h),
+      height:
+        mode === 'realComparison' && !realComparisonFitToRange
+          ? Math.max(0.01, h)
+          : Math.max(0.25, h),
       widthScale: w / baseW,
       depthScale: d / baseD,
     });
   }
 
-  // Apply common Height Exaggeration (scales height differences around mean height)
+  // Order of calculation:
+  // 1. Height mode (+ existing exaggeration/footprint/cap for non-realDataLook / non-unclamped-realComparison modes)
+  // 2. Height & width multipliers anchored to the smallest-value pillar (no Min/Max clamp)
+  // 3. "Visible step" rule (if on in Real Data Look)
+  const isUnclampedRealComparison = mode === 'realComparison' && !realComparisonFitToRange;
+  const skipCommonHeightControls = mode === 'realDataLook' || isUnclampedRealComparison;
+  const hasHeightMult = Math.abs(heightMultiplier - 1) > 1e-4;
+  const hasWidthMult = Math.abs(widthMultiplier - 1) > 1e-4;
   const meanH = rawDims.reduce((acc, dm) => acc + dm.height, 0) / Math.max(1, count);
 
   const dims: PillarDimensions[] = [];
   const uncappedHeights: number[] = [];
   const isCapped: boolean[] = [];
+
+  for (let i = 0; i < count; i++) {
+    const raw = rawDims[i];
+    const exagH = skipCommonHeightControls
+      ? raw.height
+      : Math.max(0.25, meanH + (raw.height - meanH) * heightExaggeration);
+    const baseModeW = skipCommonHeightControls ? raw.width : raw.width * footprintScale;
+    const baseModeD = skipCommonHeightControls ? raw.depth : raw.depth * footprintScale;
+    uncappedHeights.push(exagH);
+
+    const capped =
+      !skipCommonHeightControls &&
+      !hasHeightMult &&
+      maxHeightCapEnabled &&
+      exagH > maxHeightCap + 0.01;
+    isCapped.push(capped);
+    const baseModeH = capped ? maxHeightCap : exagH;
+
+    dims.push({
+      width: baseModeW,
+      depth: baseModeD,
+      height: baseModeH,
+      widthScale: baseModeW / baseW,
+      depthScale: baseModeD / baseD,
+    });
+  }
+
+  // Anchor multipliers to the smallest-value pillar (break ties by smallest height)
+  let smallestValIdx = 0;
+  for (let i = 1; i < count; i++) {
+    if (
+      values[i] < values[smallestValIdx] - 1e-9 ||
+      (Math.abs(values[i] - values[smallestValIdx]) <= 1e-9 &&
+        dims[i].height < dims[smallestValIdx].height)
+    ) {
+      smallestValIdx = i;
+    }
+  }
+  const anchorH = dims[smallestValIdx].height;
+  const anchorW = dims[smallestValIdx].width;
+
+  if (mode === 'realDataLook') {
+    // 1. Heights first: mode -> Height multiplier -> Visible step (using initial value-based widths; NO recompute afterwards)
+    if (hasHeightMult) {
+      for (let i = 0; i < count; i++) {
+        const nextH = Math.max(0.25, anchorH + heightMultiplier * (dims[i].height - anchorH));
+        dims[i].height = nextH;
+        uncappedHeights[i] = Math.max(
+          0.25,
+          anchorH + heightMultiplier * (uncappedHeights[i] - anchorH)
+        );
+      }
+    }
+
+    if (count > 1 && realDataLookVisibleStepFactor > 0) {
+      const avgW = dims.reduce((acc, dm) => acc + dm.width, 0) / count;
+      const visibleStep = realDataLookVisibleStepFactor * avgW;
+      const sortedByVal = Array.from({ length: count }, (_, idx) => idx).sort((a, b) => {
+        if (values[a] !== values[b]) return values[a] - values[b];
+        return a - b;
+      });
+      for (let k = 1; k < sortedByVal.length; k++) {
+        const prevIdx = sortedByVal[k - 1];
+        const curIdx = sortedByVal[k];
+        if (values[curIdx] > values[prevIdx] + 1e-9) {
+          if (dims[curIdx].height < dims[prevIdx].height + visibleStep) {
+            dims[curIdx].height = dims[prevIdx].height + visibleStep;
+            uncappedHeights[curIdx] = Math.max(uncappedHeights[curIdx], dims[curIdx].height);
+          }
+        } else if (dims[curIdx].height < dims[prevIdx].height) {
+          dims[curIdx].height = dims[prevIdx].height;
+          uncappedHeights[curIdx] = Math.max(uncappedHeights[curIdx], dims[curIdx].height);
+        }
+      }
+    }
+
+    // 2. Derive square width from FINAL height: t = (H - H_smallest)/(H_largest - H_smallest), S = Smin + (Smax - Smin)*t, W = H / S
+    let hMin = dims[0].height;
+    let hMax = dims[0].height;
+    for (let i = 1; i < count; i++) {
+      if (dims[i].height < hMin) hMin = dims[i].height;
+      if (dims[i].height > hMax) hMax = dims[i].height;
+    }
+    const hSpan = hMax - hMin;
+    for (let i = 0; i < count; i++) {
+      const t = hSpan > 1e-9 ? clamp((dims[i].height - hMin) / hSpan, 0, 1) : 0;
+      const slenderness =
+        realDataLookSlendernessMin +
+        (realDataLookSlendernessMax - realDataLookSlendernessMin) * t;
+      const derivedW = Math.max(0.25, dims[i].height / Math.max(0.1, slenderness));
+      dims[i].width = derivedW;
+      dims[i].depth = derivedW; // Square footprint
+    }
+
+    // 3. Enforce non-decreasing widths as height increases: W(i) >= W(i-1)
+    const sortedByHeight = Array.from({ length: count }, (_, idx) => idx).sort((a, b) => {
+      if (Math.abs(dims[a].height - dims[b].height) > 1e-9) return dims[a].height - dims[b].height;
+      if (values[a] !== values[b]) return values[a] - values[b];
+      return a - b;
+    });
+    for (let k = 1; k < sortedByHeight.length; k++) {
+      const prevIdx = sortedByHeight[k - 1];
+      const curIdx = sortedByHeight[k];
+      if (dims[curIdx].width < dims[prevIdx].width) {
+        dims[curIdx].width = dims[prevIdx].width;
+        dims[curIdx].depth = dims[prevIdx].width;
+      }
+    }
+
+    // 4. Apply Width multiplier (anchored to smallest-value pillar) and Finale boost to the width of #3, #2 and #1
+    const derivedAnchorW = dims[smallestValIdx].width;
+    for (let i = 0; i < count; i++) {
+      let nextW = dims[i].width;
+      if (hasWidthMult) {
+        nextW = Math.max(0.25, derivedAnchorW + widthMultiplier * (nextW - derivedAnchorW));
+      }
+      const rank = ranks[i] ?? count - i;
+      const finaleMult =
+        rank === 1
+          ? 1 + lookBoostFrac
+          : rank === 2
+            ? 1 + (2 * lookBoostFrac) / 3
+            : rank === 3
+              ? 1 + lookBoostFrac / 3
+              : 1;
+      if (finaleMult !== 1) {
+        nextW *= finaleMult;
+      }
+      dims[i].width = nextW;
+      dims[i].depth = nextW; // Square footprint
+      dims[i].widthScale = nextW / baseW;
+      dims[i].depthScale = nextW / baseD;
+    }
+  } else if (hasHeightMult || hasWidthMult) {
+    for (let i = 0; i < count; i++) {
+      if (hasHeightMult) {
+        const nextH = Math.max(0.25, anchorH + heightMultiplier * (dims[i].height - anchorH));
+        dims[i].height = nextH;
+        uncappedHeights[i] = Math.max(
+          0.25,
+          anchorH + heightMultiplier * (uncappedHeights[i] - anchorH)
+        );
+      }
+      if (hasWidthMult) {
+        const nextW = Math.max(0.25, anchorW + widthMultiplier * (dims[i].width - anchorW));
+        dims[i].width = nextW;
+        dims[i].depth = nextW; // Square footprint
+        dims[i].widthScale = nextW / baseW;
+        dims[i].depthScale = nextW / baseD;
+      }
+    }
+  }
+
   const ratioLabels: string[] = [];
   const cubeCountLabels: string[] = [];
   const stepDeltaLabels: string[] = [];
   const debugRows: DebugRow[] = [];
 
   for (let i = 0; i < count; i++) {
-    const raw = rawDims[i];
-    const exagH = Math.max(0.25, meanH + (raw.height - meanH) * heightExaggeration);
-    const finalW = raw.width * footprintScale;
-    const finalD = raw.depth * footprintScale;
-    uncappedHeights.push(exagH);
-
-    const capped = maxHeightCapEnabled && exagH > maxHeightCap + 0.01;
-    isCapped.push(capped);
-    const finalH = capped ? maxHeightCap : exagH;
-
-    const finalDim: PillarDimensions = {
-      width: finalW,
-      depth: finalD,
-      height: finalH,
-      widthScale: finalW / baseW,
-      depthScale: finalD / baseD,
-    };
-    dims.push(finalDim);
+    const finalDim = dims[i];
+    const finalW = finalDim.width;
+    const finalD = finalDim.depth;
+    const finalH = finalDim.height;
 
     const prevVal = i > 0 ? values[i - 1] : null;
     const rank = ranks[i] ?? count - i;
@@ -796,9 +1257,26 @@ export function computeAllPillarHeightPlan(config: VideoTemplateConfig): Resolve
     });
   }
 
-  const finalHeights = dims.map((d) => d.height);
-  const tallestHeight = Math.max(...finalHeights, 0.01);
-  const smallestHeight = Math.min(...finalHeights, tallestHeight);
+  let tallestIdx = 0;
+  let smallestHeight = dims[0].height;
+  for (let i = 1; i < count; i++) {
+    if (
+      dims[i].height > dims[tallestIdx].height + 1e-9 ||
+      (Math.abs(dims[i].height - dims[tallestIdx].height) <= 1e-9 &&
+        dims[i].width < dims[tallestIdx].width)
+    ) {
+      tallestIdx = i;
+    }
+    if (dims[i].height < smallestHeight) {
+      smallestHeight = dims[i].height;
+    }
+  }
+  const tallestHeight = Math.max(dims[tallestIdx].height, 0.01);
+  const tallestWidth = Math.max(dims[tallestIdx].width, 0.01);
+  const tallestSlenderness = tallestHeight / tallestWidth;
+  const maxAllowedSlenderness =
+    mode === 'realDataLook' ? realDataLookSlendernessMax : TALLEST_SLENDERNESS_WARNING_THRESHOLD;
+  const slenderTallestWarning = tallestSlenderness > maxAllowedSlenderness + 1e-4;
   const heightRatio = tallestHeight / Math.max(0.01, smallestHeight);
 
   const positiveVals = values.filter((v) => v > 0);
@@ -807,16 +1285,19 @@ export function computeAllPillarHeightPlan(config: VideoTemplateConfig): Resolve
   const smallestPctOfTallest =
     maxVal > 0 ? clamp((Math.max(0, minVal) / maxVal) * 100, 0, 100) : 100;
 
-  const isTrueLinear = mode === 'linear';
+  const isTrueLinear = mode === 'linear' && !hasHeightMult && !hasWidthMult;
   const isTrueVolume =
     mode === 'realComparison' &&
+    !realComparisonFitToRange &&
     !realSolver.isCompressed &&
-    Math.abs(heightExaggeration - 1) < 0.01 &&
-    Math.abs(footprintScale - 1) < 0.01;
+    !hasHeightMult &&
+    !hasWidthMult;
+  const isTrueScale = isTrueLinear || isTrueVolume;
   const tinySmallestLinearWarning =
     isTrueLinear && maxVal > 0 && smallestPctOfTallest < 3.0;
   const anyCapped = isCapped.some(Boolean);
-  const isNotToScale = (!isTrueLinear && !isTrueVolume) || anyCapped;
+  const isNotToScale =
+    !isTrueScale || anyCapped || hasHeightMult || hasWidthMult;
 
   const validationWarnings = computeHeightValidationWarnings(items, dims);
 
@@ -832,8 +1313,22 @@ export function computeAllPillarHeightPlan(config: VideoTemplateConfig): Resolve
     widthGrowthExponent: realSolver.a,
     minHeight,
     maxHeight,
+    realDataLookBeta,
+    realDataLookWidthRange,
+    realDataLookSlendernessMin,
+    realDataLookSlendernessMax,
+    realDataLookFinaleBoostPct,
+    realDataLookVisibleStepFactor,
+    realDataCurveExponent,
+    realDataWidthContrast,
+    realDataSlendernessMin,
+    realDataSlendernessMax,
+    realComparisonSlendernessTarget,
+    realComparisonFitToRange,
     heightExaggeration,
     footprintScale,
+    heightMultiplier,
+    widthMultiplier,
     blendPercent,
     isCompressed: realSolver.isCompressed,
     compressionExponent: realSolver.compressionExponent,
@@ -845,6 +1340,7 @@ export function computeAllPillarHeightPlan(config: VideoTemplateConfig): Resolve
     maxHeightCap,
     brokenPillarCap,
     showNotToScaleTag,
+    showTrueScaleTag,
     dims,
     uncappedHeights,
     isCapped,
@@ -856,10 +1352,14 @@ export function computeAllPillarHeightPlan(config: VideoTemplateConfig): Resolve
     validationWarnings,
     tallestHeight,
     smallestHeight,
+    tallestWidth,
+    tallestSlenderness,
+    slenderTallestWarning,
     heightRatio,
     valueRatio,
     smallestPctOfTallest,
     tinySmallestLinearWarning,
     isNotToScale,
+    isTrueScale,
   };
 }

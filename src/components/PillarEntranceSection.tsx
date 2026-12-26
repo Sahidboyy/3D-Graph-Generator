@@ -8,6 +8,7 @@ import type {
   VideoTemplateConfig,
 } from '../types/template';
 import {
+  PILLAR_ENTRANCE_EASINGS,
   PILLAR_ENTRANCE_MODES,
   PILLAR_ENTRANCE_MODE_MAP,
   resolvePillarEntranceSettings,
@@ -24,13 +25,6 @@ const APPLY_TO_OPTIONS: Array<{ id: PillarEntranceApplyTo; label: string }> = [
   { id: 'range', label: 'Rank range' },
 ];
 
-const EASING_OPTIONS: Array<{ id: PillarEntranceEasing; label: string }> = [
-  { id: 'easeOut', label: 'Ease Out' },
-  { id: 'easeOutBack', label: 'Ease Out Back' },
-  { id: 'spring', label: 'Spring' },
-  { id: 'linear', label: 'Linear' },
-];
-
 const SLIDE_DIR_OPTIONS: Array<{ id: PillarEntranceSlideDir; label: string }> = [
   { id: 'left', label: 'Left' },
   { id: 'right', label: 'Right' },
@@ -42,28 +36,20 @@ export const PillarEntranceSection: React.FC<PillarEntranceSectionProps> = ({
   onPatchConfig,
 }) => {
   const modeId = useId();
-  const durId = useId();
   const easingId = useId();
+  const durId = useId();
   const leadId = useId();
   const staggerId = useId();
   const startHId = useId();
-  const shakeId = useId();
-  const shakeAmtId = useId();
   const rankMinId = useId();
   const rankMaxId = useId();
+  const shakeAmtId = useId();
 
   const settings = resolvePillarEntranceSettings(config);
-  const modeDef = PILLAR_ENTRANCE_MODE_MAP[settings.mode];
+  const modeDef = PILLAR_ENTRANCE_MODE_MAP[settings.mode] ?? PILLAR_ENTRANCE_MODES[0];
+  const isAutoStartHeight = settings.startHeightPct === undefined;
+  const manualStartPct = settings.startHeightPct ?? 40;
   const totalItems = Math.max(2, config.items.length);
-
-  const handleModeChange = (nextMode: PillarEntranceMode) => {
-    const nextDef = PILLAR_ENTRANCE_MODE_MAP[nextMode];
-    onPatchConfig({
-      pillarEntranceMode: nextMode,
-      pillarEntranceDuration: nextDef.defaultDuration,
-      pillarEntranceEasing: nextDef.defaultEasing,
-    });
-  };
 
   return (
     <div
@@ -75,32 +61,113 @@ export const PillarEntranceSection: React.FC<PillarEntranceSectionProps> = ({
           <Play className="w-3.5 h-3.5 text-amber-400" />
           <span>Pillar Entrance</span>
         </div>
-        <span className="text-[10px] font-medium text-amber-300/90 bg-amber-950/50 border border-amber-800/50 px-1.5 py-0.5 rounded">
-          {modeDef.isDefault ? 'Default' : `${settings.duration.toFixed(2)}s`}
+        <span className="text-[10px] font-medium text-amber-300/90 bg-amber-950/50 border border-amber-800/50 px-1.5 py-0.5 rounded tabular-nums">
+          {settings.duration.toFixed(2)}s
         </span>
       </div>
 
-      {/* Mode dropdown */}
-      <div>
-        <label htmlFor={modeId} className="text-zinc-400 font-medium block mb-1">
-          Entrance Animation
+      {/* Mode Dropdown */}
+      <div className="flex flex-col gap-1">
+        <label htmlFor={modeId} className="text-zinc-400 font-medium text-[11px]">
+          Entrance Mode
         </label>
         <select
           id={modeId}
-          data-testid="pillar-entrance-mode-select"
+          data-testid="entrance-mode-select"
           value={settings.mode}
-          onChange={(e) => handleModeChange(e.target.value as PillarEntranceMode)}
-          className="w-full bg-[#09090b] border border-zinc-800 rounded-lg px-2.5 py-1.5 text-zinc-100 text-xs focus:outline-none focus:border-zinc-500"
+          onChange={(e) => {
+            const nextMode = e.target.value as PillarEntranceMode;
+            const nextDef = PILLAR_ENTRANCE_MODE_MAP[nextMode];
+            onPatchConfig({
+              pillarEntranceMode: nextMode,
+              ...(nextMode === 'growFromSetHeight' && settings.startHeightPct === undefined
+                ? { pillarEntranceStartHeightPct: 40 }
+                : {}),
+              ...(nextDef && config.pillarEntranceDuration === undefined
+                ? { pillarEntranceDuration: nextDef.defaultDuration }
+                : {}),
+            });
+          }}
+          className="w-full bg-[#09090b] border border-zinc-800 rounded-lg px-2.5 py-2 text-zinc-100 text-xs focus:outline-none focus:border-zinc-500"
         >
           {PILLAR_ENTRANCE_MODES.map((m) => (
             <option key={m.id} value={m.id}>
               {m.label}
-              {m.isDefault ? ' (Default)' : ''}
             </option>
           ))}
         </select>
-        <p className="text-[10px] text-zinc-500 mt-1 leading-snug">{modeDef.subtitle}</p>
+        <p className="text-[10px] text-zinc-500 leading-snug">{modeDef.subtitle}</p>
       </div>
+
+      {/* Slide direction (Slide In only) */}
+      {settings.mode === 'slideIn' && (
+        <div>
+          <span className="text-zinc-400 font-medium block mb-1 text-[11px]">Slide direction</span>
+          <div className="grid grid-cols-3 gap-1 bg-zinc-950 p-0.5 rounded-md border border-zinc-800/80 text-[10px]">
+            {SLIDE_DIR_OPTIONS.map((opt) => (
+              <button
+                key={opt.id}
+                type="button"
+                data-testid={`entrance-slide-${opt.id}`}
+                onClick={() => onPatchConfig({ pillarEntranceSlideDir: opt.id })}
+                className={`py-1 rounded font-medium transition-colors ${
+                  settings.slideDir === opt.id
+                    ? 'bg-zinc-800 text-zinc-100'
+                    : 'text-zinc-400 hover:text-zinc-200'
+                }`}
+              >
+                {opt.label}
+              </button>
+            ))}
+          </div>
+        </div>
+      )}
+
+      {/* Optional camera shake (Drop from Above only) */}
+      {settings.mode === 'dropFromAbove' && (
+        <div className="bg-[#09090b] border border-zinc-800/80 rounded-lg p-2.5 flex flex-col gap-2">
+          <div className="flex items-center justify-between gap-2 text-[11px]">
+            <label htmlFor="entrance-shake-toggle" className="text-zinc-300 cursor-pointer">
+              Micro camera shake on impact
+            </label>
+            <input
+              id="entrance-shake-toggle"
+              data-testid="entrance-shake-toggle"
+              type="checkbox"
+              checked={settings.shakeEnabled}
+              onChange={(e) =>
+                onPatchConfig({ pillarEntranceShakeEnabled: e.target.checked })
+              }
+              className="w-3.5 h-3.5 accent-amber-400 cursor-pointer"
+            />
+          </div>
+          {settings.shakeEnabled && (
+            <div>
+              <div className="flex justify-between text-[10px] mb-1">
+                <label htmlFor={shakeAmtId} className="text-zinc-400">
+                  Shake amount
+                </label>
+                <span className="text-zinc-200 tabular-nums">
+                  {settings.shakeAmountDeg.toFixed(2)}°
+                </span>
+              </div>
+              <input
+                id={shakeAmtId}
+                data-testid="entrance-shake-slider"
+                type="range"
+                min={0}
+                max={0.4}
+                step={0.02}
+                value={settings.shakeAmountDeg}
+                onChange={(e) =>
+                  onPatchConfig({ pillarEntranceShakeAmount: parseFloat(e.target.value) })
+                }
+                className="w-full accent-amber-400"
+              />
+            </div>
+          )}
+        </div>
+      )}
 
       {/* Apply To */}
       <div>
@@ -167,145 +234,93 @@ export const PillarEntranceSection: React.FC<PillarEntranceSectionProps> = ({
         )}
       </div>
 
-      {/* Mode-specific controls */}
-      {settings.mode === 'growFromSetHeight' && (
-        <div>
-          <div className="flex justify-between text-[11px] mb-1">
-            <label htmlFor={startHId} className="text-zinc-400 font-medium">
-              Start height
-            </label>
-            <span className="text-zinc-200 tabular-nums">{settings.startHeightPct}%</span>
-          </div>
-          <input
-            id={startHId}
-            data-testid="entrance-start-height-slider"
-            type="range"
-            min={10}
-            max={90}
-            step={5}
-            value={settings.startHeightPct}
-            onChange={(e) =>
-              onPatchConfig({ pillarEntranceStartHeightPct: parseFloat(e.target.value) })
-            }
-            className="w-full accent-amber-400"
-          />
-        </div>
-      )}
+      {/* Easing */}
+      <div>
+        <label htmlFor={easingId} className="text-zinc-400 font-medium block mb-1 text-[11px]">
+          Easing
+        </label>
+        <select
+          id={easingId}
+          data-testid="entrance-easing-select"
+          value={settings.easing}
+          onChange={(e) =>
+            onPatchConfig({ pillarEntranceEasing: e.target.value as PillarEntranceEasing })
+          }
+          className="w-full bg-[#09090b] border border-zinc-800 rounded-lg px-2.5 py-1.5 text-zinc-100 text-xs focus:outline-none focus:border-zinc-500"
+        >
+          {PILLAR_ENTRANCE_EASINGS.map((opt) => (
+            <option key={opt.id} value={opt.id}>
+              {opt.label}
+            </option>
+          ))}
+        </select>
+      </div>
 
-      {settings.mode === 'slideIn' && (
-        <div>
-          <span className="text-zinc-400 font-medium block mb-1">Slide direction</span>
-          <div className="grid grid-cols-3 gap-1 bg-zinc-950 p-0.5 rounded-md border border-zinc-800/80 text-[10px]">
-            {SLIDE_DIR_OPTIONS.map((opt) => (
-              <button
-                key={opt.id}
-                type="button"
-                data-testid={`entrance-slide-${opt.id}`}
-                onClick={() => onPatchConfig({ pillarEntranceSlideDir: opt.id })}
-                className={`py-1 rounded font-medium transition-colors ${
-                  settings.slideDir === opt.id
-                    ? 'bg-zinc-800 text-zinc-100'
-                    : 'text-zinc-400 hover:text-zinc-200'
-                }`}
-              >
-                {opt.label}
-              </button>
-            ))}
-          </div>
-        </div>
-      )}
-
-      {settings.mode === 'dropFromAbove' && (
-        <div className="rounded-lg border border-zinc-800/80 bg-[#09090b] p-2 flex flex-col gap-2">
-          <label
-            htmlFor={shakeId}
-            className="flex items-center justify-between cursor-pointer text-[11px] text-zinc-300"
-          >
-            <span>Impact micro camera shake</span>
-            <input
-              id={shakeId}
-              data-testid="entrance-shake-toggle"
-              type="checkbox"
-              checked={settings.shakeEnabled}
-              onChange={(e) => onPatchConfig({ pillarEntranceShakeEnabled: e.target.checked })}
-              className="accent-amber-400"
-            />
+      {/* Start height (Auto or manual 0–90%) */}
+      <div className="flex flex-col gap-1.5">
+        <div className="flex items-center justify-between text-[11px]">
+          <label htmlFor={startHId} className="text-zinc-400 font-medium">
+            Start height
           </label>
-          {settings.shakeEnabled && (
-            <div>
-              <div className="flex justify-between text-[10px] mb-1">
-                <label htmlFor={shakeAmtId} className="text-zinc-400">
-                  Shake amount
-                </label>
-                <span className="text-zinc-200 tabular-nums">
-                  {settings.shakeAmountDeg.toFixed(2)}°
-                </span>
-              </div>
-              <input
-                id={shakeAmtId}
-                data-testid="entrance-shake-amount"
-                type="range"
-                min={0}
-                max={0.4}
-                step={0.02}
-                value={settings.shakeAmountDeg}
-                onChange={(e) =>
-                  onPatchConfig({ pillarEntranceShakeAmount: parseFloat(e.target.value) })
-                }
-                className="w-full accent-amber-400"
-              />
-            </div>
-          )}
-        </div>
-      )}
-
-      {/* Duration & Easing */}
-      {settings.mode !== 'preRendered' && (
-        <div className="flex flex-col gap-2.5">
-          <div>
-            <div className="flex justify-between text-[11px] mb-1">
-              <label htmlFor={durId} className="text-zinc-400 font-medium">
-                Duration
-              </label>
-              <span className="text-zinc-200 tabular-nums">{settings.duration.toFixed(2)} s</span>
-            </div>
-            <input
-              id={durId}
-              data-testid="entrance-duration-slider"
-              type="range"
-              min={0.4}
-              max={3.0}
-              step={0.05}
-              value={settings.duration}
-              onChange={(e) =>
-                onPatchConfig({ pillarEntranceDuration: parseFloat(e.target.value) })
+          <div className="flex items-center gap-1.5">
+            <button
+              type="button"
+              data-testid="entrance-start-height-auto"
+              onClick={() =>
+                onPatchConfig({
+                  pillarEntranceStartHeightPct: isAutoStartHeight ? 40 : undefined,
+                })
               }
-              className="w-full accent-amber-400"
-            />
-          </div>
-
-          <div>
-            <label htmlFor={easingId} className="text-zinc-400 font-medium block mb-1">
-              Easing
-            </label>
-            <select
-              id={easingId}
-              data-testid="entrance-easing-select"
-              value={settings.easing}
-              onChange={(e) =>
-                onPatchConfig({ pillarEntranceEasing: e.target.value as PillarEntranceEasing })
-              }
-              className="w-full bg-[#09090b] border border-zinc-800 rounded-lg px-2.5 py-1.5 text-zinc-100 text-xs focus:outline-none focus:border-zinc-500"
+              className={`px-1.5 py-0.5 rounded text-[10px] font-medium border transition-colors ${
+                isAutoStartHeight
+                  ? 'bg-amber-950/60 border-amber-700/70 text-amber-300'
+                  : 'bg-zinc-950 border-zinc-800 text-zinc-400 hover:text-zinc-200'
+              }`}
             >
-              {EASING_OPTIONS.map((opt) => (
-                <option key={opt.id} value={opt.id}>
-                  {opt.label}
-                </option>
-              ))}
-            </select>
+              Auto
+            </button>
+            <span className="text-zinc-200 tabular-nums w-9 text-right">
+              {isAutoStartHeight ? 'Auto' : `${manualStartPct}%`}
+            </span>
           </div>
         </div>
-      )}
+        <input
+          id={startHId}
+          data-testid="entrance-start-height-slider"
+          type="range"
+          min={0}
+          max={90}
+          step={1}
+          value={manualStartPct}
+          onChange={(e) =>
+            onPatchConfig({ pillarEntranceStartHeightPct: parseFloat(e.target.value) })
+          }
+          className="w-full accent-amber-400"
+        />
+      </div>
+
+      {/* Duration */}
+      <div>
+        <div className="flex justify-between text-[11px] mb-1">
+          <label htmlFor={durId} className="text-zinc-400 font-medium">
+            Duration
+          </label>
+          <span className="text-zinc-200 tabular-nums">{settings.duration.toFixed(2)} s</span>
+        </div>
+        <input
+          id={durId}
+          data-testid="entrance-duration-slider"
+          type="range"
+          min={0.4}
+          max={3.0}
+          step={0.05}
+          value={settings.duration}
+          onChange={(e) =>
+            onPatchConfig({ pillarEntranceDuration: parseFloat(e.target.value) })
+          }
+          className="w-full accent-amber-400"
+        />
+      </div>
 
       {/* Trigger Timing & Group Stagger */}
       <div className="flex flex-col gap-2.5">

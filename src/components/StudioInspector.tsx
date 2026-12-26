@@ -35,6 +35,7 @@ import { SkyModeSection } from './SkyModeSection';
 import { HeightModeSection } from './HeightModeSection';
 import { PillarEntranceSection } from './PillarEntranceSection';
 import { FlagStyleSection } from './FlagStyleSection';
+import { LabelStyleSection } from './LabelStyleSection';
 import { RankStyleSection } from './RankStyleSection';
 import { TitleOverlaySection } from './TitleOverlaySection';
 import { CameraModeSection } from './CameraModeSection';
@@ -308,6 +309,8 @@ export const StudioInspector: React.FC<StudioInspectorProps> = ({
             <PillarEntranceSection config={config} onPatchConfig={patchConfig} />
 
             <FlagStyleSection config={config} onPatchConfig={patchConfig} />
+
+            <LabelStyleSection config={config} onPatchConfig={patchConfig} />
 
             <RankStyleSection config={config} onPatchConfig={patchConfig} />
 
@@ -715,7 +718,7 @@ export const StudioInspector: React.FC<StudioInspectorProps> = ({
                             updateItem(idx, { callout: e.target.value || undefined })
                           }
                           className="flex-1 min-w-0 bg-[#121215] border border-zinc-800 rounded px-2 py-1 text-zinc-300 focus:outline-none focus:border-zinc-500"
-                          placeholder="Fact card text (optional)"
+                          placeholder="Info card text (optional)"
                         />
                         {(config.theme === 'trophy' || typeof item.trophyCount === 'number') && (
                           <input

@@ -9,6 +9,10 @@ import {
   resolveEffectiveLook,
   resolvePillarColorPairs,
 } from '../engine/lookStyles';
+import {
+  applyStudioDefaultToProject,
+  type StudioDefaultProfile,
+} from './projectDefaults';
 import { computeTimeline, validateTemplateConfig } from './timeline';
 
 export interface StudioProject {
@@ -46,6 +50,7 @@ export const INITIAL_PROJECT_PRESETS: ReadonlyArray<{ key: string; name: string 
   { key: 'mostValuableFootballers2026', name: 'Most Valuable Footballers (2026)' },
   { key: 'highestPaidFootballers2026', name: 'Top 30 Highest Paid Footballers' },
   { key: 'topFootballTransfers2026', name: 'Top 30 Football Transfers' },
+  { key: 'techGiants2026', name: 'Top 50 Tech Giants (2026)' },
 ];
 
 export const PROJECTS_STORAGE_KEY = 'monolith_studio_projects_v1';
@@ -72,7 +77,8 @@ export function createInitialProjects(now = Date.now()): StudioProject[] {
 
 export function createBlankProject(
   existing: StudioProject[],
-  now = Date.now()
+  now = Date.now(),
+  defaultProfile?: StudioDefaultProfile | null
 ): StudioProject {
   const existingNames = new Set(existing.map((p) => p.name.trim().toLowerCase()));
   let name = 'Untitled Project';
@@ -82,7 +88,7 @@ export function createBlankProject(
     counter += 1;
   }
 
-  return {
+  const baseProject: StudioProject = {
     id: `proj-${now}-${Math.random().toString(36).slice(2, 7)}`,
     name,
     config: {
@@ -91,6 +97,9 @@ export function createBlankProject(
       theme: 'boldTiles',
       cameraLayout: 'linear',
       scaleCurve: 'realComparison',
+      heightMultiplier: 1.0,
+      widthMultiplier: 1.0,
+      realDataLookVisibleStepFactor: 0,
       secondsPerItem: 2,
       unitPrefix: '',
       unitSuffix: 'POINTS',
@@ -135,6 +144,8 @@ export function createBlankProject(
     pinned: false,
     lastEditedAt: now,
   };
+
+  return defaultProfile ? applyStudioDefaultToProject(baseProject, defaultProfile, now) : baseProject;
 }
 
 export function duplicateProject(
@@ -300,13 +311,15 @@ export function buildProjectThumbnailSvgDataUrl(project: StudioProject): string 
       const srcIdx = topItems.length - 1 - idx;
       const fallbackColor = colorPairs[srcIdx]?.primaryHex || it.accentColor || '#dc2626';
       const color =
-        look.usesCustomLook && look.pillarStyle === 'goldBars' && look.pillarColorMode === 'perItem'
+        look.usesCustomLook && look.pillarStyle === 'polishedMetal' && look.pillarMetalVariant === 'gold'
           ? '#eab308'
-          : look.usesCustomLook && look.pillarStyle === 'neonWireframe'
-            ? '#0f172a'
-            : fallbackColor;
+          : look.usesCustomLook && look.pillarStyle === 'neonGrid'
+            ? '#0c1220'
+            : look.usesCustomLook && look.pillarStyle === 'moneyStack'
+              ? '#4d7c59'
+              : fallbackColor;
       const strokeAttr =
-        look.usesCustomLook && look.pillarStyle === 'neonWireframe'
+        look.usesCustomLook && look.pillarStyle === 'neonGrid'
           ? ` stroke="${escapeXml(fallbackColor)}" stroke-width="1"`
           : '';
       return `<rect x="${x}" y="${y}" width="10" height="${h}" rx="1.5" fill="${escapeXml(color)}"${strokeAttr} />`;
@@ -384,7 +397,11 @@ export function loadProjectsState(storage?: Pick<Storage, 'getItem'>): ProjectsS
           const isIsraelName = /^israel$/i.test(it.name.trim());
           const isIsraelCountry = /^israel$/i.test(it.country.trim());
           let nextUrl = it.imageUrl;
-          if (nextUrl && nextUrl.startsWith('/assets/clubs/') && nextUrl.endsWith('.svg')) {
+          if (
+            nextUrl &&
+            (nextUrl.startsWith('/assets/clubs/') || nextUrl.startsWith('/assets/tech/')) &&
+            nextUrl.endsWith('.svg')
+          ) {
             nextUrl = nextUrl.replace(/\.svg$/, '.png');
           }
           if (nextUrl === '/assets/flags/il.svg') {
@@ -424,7 +441,11 @@ export function loadProjectsState(storage?: Pick<Storage, 'getItem'>): ProjectsS
           const sp = checked.data.spotlight;
           const isIsraelSp = /^israel$/i.test(sp.name.trim());
           let spUrl = sp.imageUrl;
-          if (spUrl && spUrl.startsWith('/assets/clubs/') && spUrl.endsWith('.svg')) {
+          if (
+            spUrl &&
+            (spUrl.startsWith('/assets/clubs/') || spUrl.startsWith('/assets/tech/')) &&
+            spUrl.endsWith('.svg')
+          ) {
             spUrl = spUrl.replace(/\.svg$/, '.png');
           }
           if (spUrl === '/assets/flags/il.svg') {

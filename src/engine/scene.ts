@@ -8,7 +8,12 @@ import type {
   VideoTemplateConfig,
 } from '../types/template';
 import { DEFAULT_CAMERA_CONTROL } from '../types/template';
-import { createFlagClothSim, updateClothSimAtTime, type ClothSim } from '../utils/cloth';
+import {
+  createFlagClothSim,
+  resizeFlagClothSim,
+  updateClothSimAtTime,
+  type ClothSim,
+} from '../utils/cloth';
 import {
   BOLD_TILES_FOV_DEG,
   buildPlacementOptionsFromConfig,
@@ -37,8 +42,10 @@ import {
 } from '../utils/timeline';
 import {
   addRooftopArchitecturalDetails,
-  createBeveledPillarShaftGeometry,
+  createDynamicBeveledPillarShaftGeometry,
   createRooftopSharedResources,
+  DEFAULT_PILLAR_CHAMFER,
+  type DynamicPillarShaftData,
 } from './architecture';
 import { createCinematicEnvironment } from './environment';
 import {
@@ -47,9 +54,22 @@ import {
   createPillarStyleBasePool,
   createStyledPillarMaterials,
   createUnifiedFloorReflectorShader,
+  resolvePillarMaterialSpec,
   type PillarBaseTexturePool,
   type PillarMaterialInstanceSet,
 } from './lookMaterials';
+import {
+  applyFloorFadeUniforms,
+  attachFloorReflUniforms,
+  createFloorReflUniforms,
+  type FloorReflUniforms,
+} from './floorReflUniforms';
+import {
+  computeFlagPanelDimensions,
+  DEFAULT_FLAG_ASPECT_RATIO,
+  isFlagImageUrl,
+  isLogoImageUrl,
+} from './flagUtils';
 import {
   computeTightShadowBounds,
   resolveSceneLighting,
@@ -58,7 +78,6 @@ import {
 } from './lightingEffects';
 import { computeAllPillarHeightPlan } from './heightModes';
 import {
-  ENTRANCE_DUST_DURATION_SEC,
   computeAllPillarTriggerTimes,
   evaluateEntranceCameraMicroShake,
   evaluatePillarEntranceAtTime,
@@ -84,8 +103,11 @@ import {
 } from './pillarVideo';
 import { resolveEffectiveSky, SKY_MODE_MAP } from './skyModes';
 import {
+  computeTopRankNumberPlacement,
+  MAX_TOP_RANK_NUMBER_HEIGHT,
   resolvePillarRankPalette,
   resolveRankStyleSettings,
+  TOP_RANK_NUMBER_MAX_WIDTH_FRAC,
   type ResolvedPillarRankPalette,
 } from './rankColors';
 import {
@@ -131,13 +153,21 @@ import {
   updateBoldTilesFlagPanelCanvas,
   updateBoldTilesTextStripCanvas,
   updateCashPillarTopTexture,
-  updateCalloutCanvas,
   updateFlagTextureFromImage,
   updateHeaderCanvas,
   updateMysteryFlagPanelCanvas,
   updateRatioBadgeCanvas,
   updateScaleBadgeCanvas,
 } from './textures';
+import {
+  compute3DNameLineLayout,
+  computePillarLabelLayout,
+  evaluateInfoCardState,
+  normalizeInfoCardCorner,
+  normalizePillarLabelLayout,
+  resolveInfoCardPlacement,
+  type ScreenRect,
+} from './pillarLabels';
 
 const _vec3A = new THREE.Vector3();
 const _vec3B = new THREE.Vector3();
@@ -238,17 +268,23 @@ export function createVideoStudioEngine(
   const skyCfg = resolveEffectiveSky(config, useCustomLook ? look.floorDef : undefined);
   const useSkyOverride = skyCfg.isExplicitSky || useCustomLook;
   const effectiveEnvIntensity = (useCustomLook
-    ? look.pillarStyle === 'goldBars'
+    ? look.pillarStyle === 'polishedMetal'
       ? skyCfg.nightMode
-        ? 1.08
-        : 0.9
-      : look.pillarStyle === 'glassSkyscraper'
-        ? 0.92
-        : look.pillarStyle === 'holographic'
-          ? 0.64
-          : isBoldTiles
-            ? 0.28
-            : 0.72
+        ? 1.15
+        : 1.05
+      : look.pillarStyle === 'brushedSteel'
+        ? 0.78
+        : look.pillarStyle === 'carbonFibre'
+          ? 0.72
+          : look.pillarStyle === 'frostedGlass'
+            ? 0.68
+            : look.pillarStyle === 'marble'
+              ? 0.48
+              : look.pillarStyle === 'neonGrid'
+                ? 0.42
+                : look.pillarStyle === 'solidColor'
+                  ? 0.38
+                  : 0.28
     : isBoldTiles
       ? 0.28
       : config.theme === 'cyber'
@@ -315,7 +351,7 @@ export function createVideoStudioEngine(
     camSettings.baseFov,
     aspect,
     0.1,
-    Math.max(2600, Math.ceil(layoutBounds.maxSpan * 5 + 1400))
+    Math.max(2600, Math.ceil(Math.max(layoutBounds.maxSpan, layoutBounds.maxH) * 5 + 1400))
   );
   camera.layers.enableAll();
 
@@ -400,7 +436,10 @@ export function createVideoStudioEngine(
   scene.add(rimLight);
 
   // 4. Primary Sun DirectionalLight (#FFD9A0, 3.2, azimuth 300°, elevation 32°, ONLY shadow-casting light)
-  const shadowSunDist = Math.max(195, Math.ceil(layoutBounds.maxSpan * 0.9 + 120));
+  const shadowSunDist = Math.max(
+    195,
+    Math.ceil(Math.max(layoutBounds.maxSpan, layoutBounds.maxH) * 0.9 + 120)
+  );
   const dirLight = new THREE.DirectionalLight(sceneLighting.sunColorHex, sceneLighting.sunIntensity);
   dirLight.position.copy(SUN_DIR).multiplyScalar(shadowSunDist);
   dirLight.castShadow = sceneLighting.castShadowsEnabled;
@@ -438,24 +477,37 @@ export function createVideoStudioEngine(
   }
 
   const styleBasePool: PillarBaseTexturePool | null = useCustomLook
-    ? createPillarStyleBasePool(look.pillarStyle, maxAniso)
+    ? createPillarStyleBasePool(look.pillarStyle, maxAniso, activeTier, {
+        metalVariant: look.pillarMetalVariant,
+        marbleVariant: look.pillarMarbleVariant,
+        graniteVariant: look.pillarGraniteVariant,
+      })
     : null;
   if (styleBasePool) disposables.push(styleBasePool);
 
+  const legacyTexMaxSize = activeTier === 'low' ? 512 : 1024;
   const pillarBaseSet = styleBasePool
     ? styleBasePool.surfaceSet
-    : createThemePillarTextures(config.theme, maxAniso);
+    : createThemePillarTextures(
+        config.theme,
+        maxAniso,
+        undefined,
+        legacyTexMaxSize
+      );
   const pillarTopTex = styleBasePool
     ? styleBasePool.topCapTex
     : isBoldTiles
-      ? createBoldTilesTopCapTexture(maxAniso)
+      ? createBoldTilesTopCapTexture(maxAniso, legacyTexMaxSize)
       : createPillarTopTexture(config.theme, maxAniso);
   const bundleMaps = createBundleSurfaceMaps(config.theme, maxAniso);
   const strapTex = createDollarStrapTexture(maxAniso);
   const rooftopRes = createRooftopSharedResources(config.theme);
   const roofTextures: THREE.CanvasTexture[] = [pillarTopTex];
   const BASE_FLOOR_TILE_REPEATS = isBoldTiles || useCustomLook ? 800 : 220;
-  const FLOOR_SIZE = Math.max(3200, Math.ceil((layoutBounds.maxSpan * 3.5 + 2400) / 400) * 400);
+  const FLOOR_SIZE = Math.max(
+    3200,
+    Math.ceil((Math.max(layoutBounds.maxSpan, layoutBounds.maxH) * 3.5 + 2400) / 400) * 400
+  );
   const FLOOR_TILE_REPEATS = Math.round(FLOOR_SIZE / (3200 / BASE_FLOOR_TILE_REPEATS));
   const FLOOR_TILE_STEP = FLOOR_SIZE / FLOOR_TILE_REPEATS;
   if (!styleBasePool) {
@@ -488,25 +540,18 @@ export function createVideoStudioEngine(
       : config.theme === 'gold' || config.theme === 'trophy'
         ? new THREE.Color(0.026, 0.028, 0.036)
         : new THREE.Color(0.02, 0.032, 0.055);
+  const floorReflUniforms: FloorReflUniforms = createFloorReflUniforms({
+    baseColor: floorBaseLinear,
+    horizonColor: skyFogTint,
+    sunDir: SUN_DIR,
+    sunColor: sceneLighting.sunColorHex,
+    sunSpecIntensity: 0.62,
+    aspect,
+    isBoldTiles,
+  });
   const FloorReflectorShader = {
     name: 'FloorReflectorShader',
-    uniforms: {
-      color: { value: new THREE.Color(0xffffff) },
-      tDiffuse: { value: null as THREE.Texture | null },
-      textureMatrix: { value: new THREE.Matrix4() },
-      uBaseColor: { value: floorBaseLinear },
-      uHorizonColor: { value: skyFogTint.clone() },
-      uSunDir: { value: SUN_DIR.clone() },
-      uSunColor: { value: new THREE.Color(sceneLighting.sunColorHex) },
-      uSunSpecIntensity: { value: 0.62 },
-      uAspect: { value: aspect },
-      uReflFadeStart: { value: isBoldTiles ? 26.0 : 45.0 },
-      uReflFadeEnd: { value: isBoldTiles ? 110.0 : 220.0 },
-      uHorizonFadeStart: { value: isBoldTiles ? 120.0 : 150.0 },
-      uHorizonFadeEnd: { value: isBoldTiles ? 520.0 : 560.0 },
-      uBoldTiles: { value: isBoldTiles ? 1.0 : 0.0 },
-      uBloomExtract: { value: 0.0 },
-    },
+    uniforms: floorReflUniforms,
     vertexShader: /* glsl */ `
       uniform mat4 textureMatrix;
       varying vec4 vUv;
@@ -670,7 +715,6 @@ export function createVideoStudioEngine(
 
   const floorGeo = new THREE.PlaneGeometry(FLOOR_SIZE, FLOOR_SIZE);
   let floorObject: THREE.Object3D;
-  let floorReflUniforms: Record<string, { value: unknown }>;
   let currentVisibleHeightChecksum = 0;
   let sceneVisualDirtyVersion = 0;
   let reflPlayingFlag = false;
@@ -726,6 +770,7 @@ export function createVideoStudioEngine(
 
   if (isQuickTest) {
     // Fast flat matte floor for Quick Test Export (no planar reflector pass)
+    // Keep the single shared floorReflUniforms initialized with all defaults.
     const quickFloorMat = new THREE.MeshBasicMaterial({
       color: keepSkyOverride ? 0x131b2c : 0xdbe4ef,
     });
@@ -734,7 +779,6 @@ export function createVideoStudioEngine(
     quickFloorMesh.renderOrder = 0;
     scene.add(quickFloorMesh);
     floorObject = quickFloorMesh;
-    floorReflUniforms = {};
     disposables.push(quickFloorMat);
   } else if (useCustomLook) {
     const unifiedShader = createUnifiedFloorReflectorShader(
@@ -750,12 +794,12 @@ export function createVideoStudioEngine(
         vertexShader: unifiedShader.vertexShader,
         fragmentShader: unifiedShader.fragmentShader,
       });
+      attachFloorReflUniforms(staticFloorMat, floorReflUniforms);
       const floorMesh = new THREE.Mesh(floorGeo, staticFloorMat);
       floorMesh.rotation.x = -Math.PI / 2;
       floorMesh.renderOrder = 0;
       scene.add(floorMesh);
       floorObject = floorMesh;
-      floorReflUniforms = staticFloorMat.uniforms;
       disposables.push(staticFloorMat);
     } else {
       const floorReflector = new Reflector(floorGeo, {
@@ -768,10 +812,13 @@ export function createVideoStudioEngine(
       });
       floorReflector.rotation.x = -Math.PI / 2;
       floorReflector.renderOrder = 0;
+      attachFloorReflUniforms(
+        floorReflector.material as THREE.ShaderMaterial,
+        floorReflUniforms
+      );
       attachReflectorSkipGuard(floorReflector, floorReflector.onBeforeRender);
       scene.add(floorReflector);
       floorObject = floorReflector;
-      floorReflUniforms = (floorReflector.material as THREE.ShaderMaterial).uniforms;
       disposables.push(floorReflector);
     }
   } else {
@@ -785,23 +832,24 @@ export function createVideoStudioEngine(
     });
     floorReflector.rotation.x = -Math.PI / 2;
     floorReflector.renderOrder = 0;
+    attachFloorReflUniforms(
+      floorReflector.material as THREE.ShaderMaterial,
+      floorReflUniforms
+    );
     attachReflectorSkipGuard(floorReflector, floorReflector.onBeforeRender);
     scene.add(floorReflector);
     floorObject = floorReflector;
-    floorReflUniforms = (floorReflector.material as THREE.ShaderMaterial).uniforms;
     disposables.push(floorReflector);
   }
 
-  if (floorReflUniforms) {
-    if (floorReflUniforms.uHorizonColor && floorReflUniforms.uHorizonColor.value instanceof THREE.Color) {
-      applyFloorHorizonColor(floorReflUniforms.uHorizonColor.value, skyFogTint, keepSkyOverride);
-    }
-    if (floorReflUniforms.uSunDir && floorReflUniforms.uSunDir.value instanceof THREE.Vector3) {
-      floorReflUniforms.uSunDir.value.copy(SUN_DIR);
-    }
-    if (floorReflUniforms.uSunColor && floorReflUniforms.uSunColor.value instanceof THREE.Color) {
-      floorReflUniforms.uSunColor.value.set(sceneLighting.sunColorHex);
-    }
+  if (floorReflUniforms?.uHorizonColor?.value instanceof THREE.Color) {
+    applyFloorHorizonColor(floorReflUniforms.uHorizonColor.value, skyFogTint, keepSkyOverride);
+  }
+  if (floorReflUniforms?.uSunDir?.value instanceof THREE.Vector3) {
+    floorReflUniforms.uSunDir.value.copy(SUN_DIR);
+  }
+  if (floorReflUniforms?.uSunColor?.value instanceof THREE.Color) {
+    floorReflUniforms.uSunColor.value.set(sceneLighting.sunColorHex);
   }
 
   // Load Custom 360 Image or .HDR sky if selected
@@ -1505,10 +1553,11 @@ export function createVideoStudioEngine(
     numPedestalAccentMat
   );
 
-  // Bold Tiles golden extruded 3D digits (#FFD21F + #09090b) & crisp white extruded 3D names (#FFFFFF + #09090b)
+  // Bold Tiles extruded 3D text pipeline shared by golden value (#FFD21F) and white name (#FFFFFF)
   const boldGlyphCache = isBoldTiles ? createText3DGlyphCache(0.18, 0.022, 0.016) : null;
   const boldOutlineGlyphCache = isBoldTiles ? createText3DGlyphCache(0.14, 0.02, 0.068) : null;
-  const boldNameOutlineGlyphCache = isBoldTiles ? createText3DGlyphCache(0.14, 0.02, 0.036) : null;
+  // Slightly wider outline bevel for smaller 0.115 W name text so outline thickness matches ~0.012 W visually
+  const boldNameOutlineGlyphCache = isBoldTiles ? createText3DGlyphCache(0.14, 0.02, 0.102) : null;
   const boldNumCapMat = isBoldTiles
     ? new THREE.MeshBasicMaterial({ color: '#ffd21f', toneMapped: false })
     : null;
@@ -1614,6 +1663,56 @@ export function createVideoStudioEngine(
   const maxVal = Math.max(...config.items.map((d) => d.value));
   const cashWorldScale = computeCashWorldScale(maxVal, config.unitSuffix);
 
+  const styleColorPairs = useCustomLook
+    ? resolvePillarColorPairs(
+        config.items,
+        look.pillarColorMode,
+        look.pillarAccentColor,
+        look.pillarSecondaryColor
+      )
+    : null;
+
+  const refMatSpec = useCustomLook
+    ? resolvePillarMaterialSpec({
+        styleId: look.pillarStyle,
+        primaryHex: styleColorPairs?.[0]?.primaryHex ?? '#2563eb',
+        bottomHex: styleColorPairs?.[0]?.bottomHex ?? '#1d4ed8',
+        colorMode: look.pillarColorMode,
+        quality: activeTier,
+        maxAnisotropy: maxAniso,
+        roughnessOffset: look.pillarRoughnessOffset,
+        metalnessOffset: look.pillarMetalnessOffset,
+        textureScale: look.pillarTextureScale,
+        solidFinish: look.pillarSolidFinish,
+        metalVariant: look.pillarMetalVariant,
+        marbleVariant: look.pillarMarbleVariant,
+        graniteVariant: look.pillarGraniteVariant,
+        brushedTopBand: look.pillarBrushedTopBand,
+      })
+    : null;
+  const unitCubeMatOpts = refMatSpec
+    ? {
+        baseHex: refMatSpec.baseHex,
+        roughness: refMatSpec.roughness,
+        metalness: refMatSpec.metalness,
+        clearcoat: refMatSpec.clearcoat,
+        clearcoatRoughness: refMatSpec.clearcoatRoughness,
+        envMapIntensity: refMatSpec.envMapIntensity,
+        normalScale: refMatSpec.normalScale,
+        transparent: refMatSpec.transparent,
+        opacity: refMatSpec.opacity,
+        emissiveHex: refMatSpec.emissiveHex ?? undefined,
+        emissiveMap: pillarBaseSet.emissiveMap,
+        emissiveIntensity: refMatSpec.emissiveIntensity,
+        tintPaletteStacks:
+          look.pillarStyle === 'boldTiles' ||
+          look.pillarStyle === 'solidColor' ||
+          look.pillarStyle === 'grayTiles' ||
+          look.pillarStyle === 'frostedGlass' ||
+          look.pillarStyle === 'neonGrid',
+      }
+    : undefined;
+
   const UNIT_CUBE_INTRO_ORIGIN_X = 14.0;
   const shouldBuildUnitIntro =
     !hasPopOpening &&
@@ -1630,7 +1729,8 @@ export function createVideoStudioEngine(
         shadowDiscGeo,
         shadowDiscMat,
         maxAniso,
-        disposables
+        disposables,
+        unitCubeMatOpts
       )
     : null;
   if (unitCubeIntro) {
@@ -1648,7 +1748,8 @@ export function createVideoStudioEngine(
           shadowDiscGeo,
           shadowDiscMat,
           maxAniso,
-          disposables
+          disposables,
+          unitCubeMatOpts
         )
       : null;
   const refPlacement =
@@ -1668,14 +1769,6 @@ export function createVideoStudioEngine(
     : null;
   if (mysteryFlagTex) disposables.push(mysteryFlagTex);
   const boldTileColors = isBoldTiles ? resolveBoldTileColors(config.items) : null;
-  const styleColorPairs = useCustomLook
-    ? resolvePillarColorPairs(
-        config.items,
-        look.pillarColorMode,
-        look.pillarAccentColor,
-        look.pillarSecondaryColor
-      )
-    : null;
   const TILE_WORLD_SPAN = 1.6;
   const flagSizeScale = clamp(config.flagSizeScale ?? 1.0, 0.5, 3.0);
   const flagStyle = config.flagStyle === 'flatBanner' ? 'flatBanner' : 'wavingCloth';
@@ -1703,18 +1796,49 @@ export function createVideoStudioEngine(
     return sharedBackPlateMat;
   };
 
-  const flagTexPool = new Map<string, THREE.CanvasTexture>();
-  const acquirePooledFlagTexture = (country: string, flagUrl: string | null | undefined): THREE.CanvasTexture => {
+  interface FlagTexturePoolEntry {
+    tex: THREE.CanvasTexture;
+    aspectRatio: number;
+    hasTransparentCutout: boolean;
+    listeners: Array<(meta: { aspectRatio: number; hasTransparentCutout: boolean }) => void>;
+  }
+  const flagTexPool = new Map<string, FlagTexturePoolEntry>();
+  const acquirePooledFlagTexture = (
+    country: string,
+    flagUrl: string | null | undefined,
+    onMetaReady?: (meta: { aspectRatio: number; hasTransparentCutout: boolean }) => void
+  ): {
+    tex: THREE.CanvasTexture;
+    aspectRatio: number;
+    hasTransparentCutout: boolean;
+  } => {
     const key = flagUrl ? `url:${flagUrl}` : `proc:${country.trim().toLowerCase()}`;
     const existing = flagTexPool.get(key);
-    if (existing) return existing;
+    if (existing) {
+      if (onMetaReady) {
+        existing.listeners.push(onMetaReady);
+      }
+      return {
+        tex: existing.tex,
+        aspectRatio: existing.aspectRatio,
+        hasTransparentCutout: existing.hasTransparentCutout,
+      };
+    }
     const tex = createFlagTexture(country, maxAniso);
-    flagTexPool.set(key, tex);
+    const poolEntry: FlagTexturePoolEntry = {
+      tex,
+      aspectRatio: DEFAULT_FLAG_ASPECT_RATIO,
+      hasTransparentCutout: country.trim().toLowerCase().includes('nepal'),
+      listeners: onMetaReady ? [onMetaReady] : [],
+    };
+    flagTexPool.set(key, poolEntry);
     disposables.push(tex);
     if (flagUrl) {
       const cachedFlagImg = imageCache.get(flagUrl);
       if (cachedFlagImg && cachedFlagImg.complete && cachedFlagImg.naturalWidth > 0) {
-        updateFlagTextureFromImage(tex, cachedFlagImg);
+        const res = updateFlagTextureFromImage(tex, cachedFlagImg);
+        poolEntry.aspectRatio = res.aspectRatio;
+        poolEntry.hasTransparentCutout = res.hasTransparentCutout;
       } else {
         const flagImg = cachedFlagImg ?? new Image();
         if (!cachedFlagImg) {
@@ -1726,7 +1850,15 @@ export function createVideoStudioEngine(
           'load',
           () => {
             if (!disposedEngine) {
-              updateFlagTextureFromImage(tex, flagImg);
+              const res = updateFlagTextureFromImage(tex, flagImg);
+              poolEntry.aspectRatio = res.aspectRatio;
+              poolEntry.hasTransparentCutout = res.hasTransparentCutout;
+              for (const listener of poolEntry.listeners) {
+                listener({
+                  aspectRatio: res.aspectRatio,
+                  hasTransparentCutout: res.hasTransparentCutout,
+                });
+              }
               sceneVisualDirtyVersion++;
             }
           },
@@ -1734,7 +1866,11 @@ export function createVideoStudioEngine(
         );
       }
     }
-    return tex;
+    return {
+      tex: poolEntry.tex,
+      aspectRatio: poolEntry.aspectRatio,
+      hasTransparentCutout: poolEntry.hasTransparentCutout,
+    };
   };
 
   interface PillarRecord {
@@ -1751,6 +1887,8 @@ export function createVideoStudioEngine(
     lastShadowOpacityScale: number;
     lastShadowVisible: boolean;
     bodyMesh: THREE.Mesh;
+    shaftData: DynamicPillarShaftData;
+    labelStackHeight: number;
     clonedTex: THREE.CanvasTexture;
     clonedNormal: THREE.CanvasTexture;
     clonedRough: THREE.CanvasTexture;
@@ -1772,6 +1910,8 @@ export function createVideoStudioEngine(
     };
     flagMat: THREE.MeshStandardMaterial | THREE.MeshPhysicalMaterial;
     realFlagTex: THREE.CanvasTexture;
+    applyRoofFlagLayout?: (meta: { aspectRatio: number; hasTransparentCutout: boolean }) => void;
+    realFlagMeta?: { aspectRatio: number; hasTransparentCutout: boolean };
     baseFlagEmissive: number;
     baseFrontEmissiveColor: THREE.Color;
     baseFrontEmissiveIntensity: number;
@@ -1787,15 +1927,29 @@ export function createVideoStudioEngine(
     stanchionGroup: THREE.Group;
     headerCanvas: HTMLCanvasElement;
     headerTex: THREE.CanvasTexture;
+    headerTexW: number;
+    headerTexH: number;
     number3DLine: Text3DLineController;
     unit3DLine: Text3DLineController | null;
     boldPanelData?: {
-      panel: ReturnType<typeof getBoldTilesPanelLayout>;
-      name3DLine: Text3DLineController;
-      nameMaxW: number;
+      panel: ReturnType<typeof computePillarLabelLayout>;
+      labelMountGroup: THREE.Group;
+      name3DLine1: Text3DLineController;
+      name3DLine2: Text3DLineController;
+      applyNameText: (rawName: string, layout?: ReturnType<typeof computePillarLabelLayout>) => 1 | 2;
       unitCanvas: HTMLCanvasElement;
       unitTex: THREE.CanvasTexture;
+      unitMesh: THREE.Mesh;
+      flagPanelMesh: THREE.Mesh;
+      flagShadowMesh: THREE.Mesh | null;
+      backPlateMesh: THREE.Mesh | null;
       numberMaxW: number;
+      isEntryFlagPanel: boolean;
+      flagAspectRatio: number;
+      hasTransparentCutout: boolean;
+      nameLineCount: 1 | 2;
+      applyFrontFlagLayout?: (aspectRatio: number, hasTransparentCutout: boolean) => void;
+      applyLabelVerticalLayout: (curH: number) => void;
     };
     clothSim: ClothSim | null;
     poleGroup: THREE.Group;
@@ -1805,22 +1959,19 @@ export function createVideoStudioEngine(
     mysteryTopGroup: THREE.Group | null;
     scaleBadgeMesh: THREE.Mesh | null;
     hasRankBadge: boolean;
+    rankPosX: number;
     rankBaseY: number;
+    rankPosZ: number;
     rankH: number;
     rankFaceMat: THREE.MeshPhysicalMaterial;
     rankBaseColor: THREE.Color;
     rankBaseEmissiveColor: THREE.Color;
     rankPal: ResolvedPillarRankPalette;
-    calloutGroup: THREE.Group | null;
-    calloutBaseOffsetY: number;
-    calloutCanvas: HTMLCanvasElement | null;
-    calloutTex: THREE.CanvasTexture | null;
     lastDisplayedVal: number;
     lastFormattedVal: string;
     lastUnitLine: string;
     mysteryMaskedState: boolean;
     portraitDirty: boolean;
-    lastCalloutChars: number;
     stepLineGroup?: THREE.Group | null;
     prevTargetHeight?: number;
   }
@@ -1904,12 +2055,17 @@ export function createVideoStudioEngine(
       bodyGroup.add(plinthLow, plinthHigh, baseReveal);
     }
 
-    // 3. Beveled Monolith shaft (pooled across pillars with identical footprint)
-    const chamferSize = isBoldTiles ? 0.065 : isCashTheme ? 0.065 : 0.095;
-    const pGeo = acquirePooledGeo(
-      `shaft_${shaftW.toFixed(3)}_${shaftD.toFixed(3)}_${chamferSize.toFixed(4)}`,
-      () => createBeveledPillarShaftGeometry(shaftW, shaftD, chamferSize)
+    // 3. Sharp-edged dynamic monolith shaft (bevel = 0, world-space UVs locked, bottom at y = 0)
+    const chamferSize = DEFAULT_PILLAR_CHAMFER;
+    const shaftData = createDynamicBeveledPillarShaftGeometry(
+      shaftW,
+      shaftD,
+      chamferSize,
+      targetHeight,
+      true
     );
+    const pGeo = shaftData.geometry;
+    disposables.push(pGeo);
 
     let bodyMesh: THREE.Mesh;
     let clonedTex: THREE.CanvasTexture;
@@ -1933,6 +2089,18 @@ export function createVideoStudioEngine(
         bottomHex: colorPair.bottomHex,
         colorMode: look.pillarColorMode,
         sideScale: 0.94,
+        quality: activeTier,
+        roughnessOffset: look.pillarRoughnessOffset,
+        metalnessOffset: look.pillarMetalnessOffset,
+        textureScale: look.pillarTextureScale,
+        solidFinish: look.pillarSolidFinish,
+        metalVariant: look.pillarMetalVariant,
+        marbleVariant: look.pillarMarbleVariant,
+        graniteVariant: look.pillarGraniteVariant,
+        brushedTopBand: look.pillarBrushedTopBand,
+        microDetail: look.pillarMicroDetail,
+        pillarIndex: idx,
+        worldSpaceUv: true,
       });
       tMat = styleMatSet.roofMat;
       bodyMesh = new THREE.Mesh(pGeo, styleMatSet.materialsArray);
@@ -2339,20 +2507,46 @@ export function createVideoStudioEngine(
 
     const hasCallout = Boolean(entry.callout && entry.callout.trim().length > 0);
     const hasBadge = Boolean(entry.subBadge && entry.subBadge.trim().length > 0);
-    const calloutLen = entry.callout?.trim().length ?? 0;
-    const boldPanel = isBoldTiles
-      ? getBoldTilesPanelLayout(
-          targetHeight,
-          dims.widthScale,
-          aspect,
-          hasCallout,
-          hasBadge,
+    const pillarLabelLayout = normalizePillarLabelLayout(config.pillarLabelLayout);
+    const hasExtraRatioBadge = Boolean(heightPlan.showRatioLabels && heightPlan.ratioLabels[idx]);
+    const hasCubeBadge = Boolean(heightPlan.showCubeCountBadge && heightPlan.cubeCountLabels[idx]);
+
+    // Nearest same-row neighbor distance clamps floating rank badge width so adjacent #N never overlap
+    let maxNeighborWidthSpan = shaftW * 1.35;
+    for (let j = 0; j < placements.length; j++) {
+      if (j === idx) continue;
+      if (placements[j].row !== placement.row) continue;
+      const distX = Math.abs(placements[j].x - placement.x);
+      if (distX > 0.5 && distX < maxNeighborWidthSpan) {
+        maxNeighborWidthSpan = distX;
+      }
+    }
+
+    const isEntryLogoPanel = isLogoImageUrl(entry.imageUrl);
+    const isEntryFlagPanel =
+      isFlagImageUrl(entry.imageUrl) ||
+      (!isEntryLogoPanel &&
+        config.unitSuffix.toUpperCase().includes('MILLION') &&
+        (config.unitPrefix ?? '').trim().length === 0);
+
+    let boldPanel = isBoldTiles
+      ? computePillarLabelLayout({
+          pillarWidth: shaftW,
+          pillarDepth: shaftD,
+          pillarHeight: targetHeight,
+          labelLayout: pillarLabelLayout,
+          nameLineCount: 1,
+          isFlag: isEntryFlagPanel,
+          isLogo: isEntryLogoPanel,
+          flagAspectRatio: DEFAULT_FLAG_ASPECT_RATIO,
           flagSizeScale,
-          rankStyleCfg.sizeScale,
-          calloutLen,
-          shaftW,
-          shaftD
-        )
+          rankSizeScale: rankStyleCfg.sizeScale,
+          dynamicMoneyScale: config.dynamicMoneyScaleUnits,
+          hasExtraRatioBadge,
+          hasCubeBadge,
+          maxNeighborWidthSpan,
+          uncappedRoofFlag: heightPlan.mode === 'realDataLook',
+        })
       : null;
 
     let headerW = isCashTheme ? 3.24 : 3.34;
@@ -2381,64 +2575,104 @@ export function createVideoStudioEngine(
       boldNameCapMat &&
       boldNumOutlineMat
     ) {
+      // 1. Render Flag/Logo uncropped in natural landscape ratio; 4:5 portrait crop only for people photos
+      const isLandscapePanel = isEntryFlagPanel || isEntryLogoPanel;
+      headerCanvas.width = isLandscapePanel ? 768 : 640;
+      headerCanvas.height = isEntryFlagPanel ? 576 : isEntryLogoPanel ? 512 : 800;
+      const initialPanelRes = updateBoldTilesFlagPanelCanvas(
+        headerCanvas,
+        entry,
+        config,
+        imageCache
+      );
+      headerTex = new THREE.CanvasTexture(headerCanvas);
+      headerTex.colorSpace = THREE.SRGBColorSpace;
+      headerTex.wrapS = THREE.ClampToEdgeWrapping;
+      headerTex.wrapT = THREE.ClampToEdgeWrapping;
+      headerTex.generateMipmaps = true;
+      headerTex.minFilter = THREE.LinearMipmapLinearFilter;
+      headerTex.magFilter = THREE.LinearFilter;
+      headerTex.anisotropy = Math.min(4, maxAniso);
+
+      // 2. Measure 2-line auto-fit 3D name using the exact same glyph cache metrics as the value text
+      const NAME_3D_TRACKING = 0.085;
+      const initialNameLayout = compute3DNameLineLayout(
+        entry.name,
+        shaftW * 0.86,
+        0.115 * shaftW,
+        (txt) => measureText3DWidth(txt, NAME_3D_TRACKING),
+        2
+      );
+
+      // 3. Recompute exact pillar label layout with actual flag aspect & name line count
+      let curFlagAspect = initialPanelRes.aspectRatio;
+      let curTransparentCutout = initialPanelRes.hasTransparentCutout;
+      let curNameLines: 1 | 2 = initialNameLayout.lineCount;
+      let curNameRaw = entry.name;
+
+      boldPanel = computePillarLabelLayout({
+        pillarWidth: shaftW,
+        pillarDepth: shaftD,
+        pillarHeight: targetHeight,
+        labelLayout: pillarLabelLayout,
+        nameLineCount: curNameLines,
+        isFlag: isEntryFlagPanel,
+        isLogo: isEntryLogoPanel,
+        flagAspectRatio: curFlagAspect,
+        flagSizeScale,
+        rankSizeScale: rankStyleCfg.sizeScale,
+        dynamicMoneyScale: config.dynamicMoneyScaleUnits,
+        hasExtraRatioBadge,
+        hasCubeBadge,
+        maxNeighborWidthSpan,
+        uncappedRoofFlag: heightPlan.mode === 'realDataLook',
+      });
+
       headerW = boldPanel.flagW;
       headerH = boldPanel.flagH;
       headScale = 1.0;
       maxHeaderScaleByWidth = 1.0;
 
-      // 85%-width 3:2 Flag/Picture panel with thin black frame, untinted & glare-free
-      headerCanvas.width = 720;
-      headerCanvas.height = 480;
-      updateBoldTilesFlagPanelCanvas(headerCanvas, entry, config, imageCache);
-      headerTex = new THREE.CanvasTexture(headerCanvas);
-      headerTex.colorSpace = THREE.SRGBColorSpace;
-      headerTex.anisotropy = maxAniso;
+      const labelMountGroup = new THREE.Group();
+      labelMountGroup.position.set(0, 0, boldPanel.labelZBase);
+      displayHeadGroup.add(labelMountGroup);
 
+      const unitPlaneGeo = acquirePooledGeo('unitLabelPlane_1x1', () => new THREE.PlaneGeometry(1, 1));
+      const flagBoxGeo = acquirePooledGeo('flagPanelPlane_1x1', () => new THREE.PlaneGeometry(1, 1));
+
+      let flagShadowMesh: THREE.Mesh | null = null;
       if (flagDropShadowMat) {
-        const flagShadowGeo = acquirePooledGeo(
-          `flagShadow_${boldPanel.flagW.toFixed(3)}_${boldPanel.flagH.toFixed(3)}`,
-          () => new THREE.PlaneGeometry(boldPanel.flagW + 0.36, boldPanel.flagH + 0.36)
-        );
-        const flagShadowMesh = new THREE.Mesh(flagShadowGeo, flagDropShadowMat);
-        flagShadowMesh.position.set(0.09, boldPanel.flagCenterOffsetY - 0.11, shaftD * 0.5 + 0.018);
+        flagShadowMesh = new THREE.Mesh(flagBoxGeo, flagDropShadowMat);
         flagShadowMesh.renderOrder = 1;
         markCrispOverlaySubtree(flagShadowMesh);
-        displayHeadGroup.add(flagShadowMesh);
+        labelMountGroup.add(flagShadowMesh);
       }
 
-      if (styleMatSet?.needsOpaqueBackingForPanel) {
-        const backPlateGeo = acquirePooledGeo(
-          `backPlate_${boldPanel.flagW.toFixed(3)}_${boldPanel.flagH.toFixed(3)}`,
-          () => new THREE.PlaneGeometry(boldPanel.flagW + 0.08, boldPanel.flagH + 0.08)
-        );
-        const backPlateMesh = new THREE.Mesh(backPlateGeo, acquireBackPlateMat());
-        backPlateMesh.position.set(0, boldPanel.flagCenterOffsetY, shaftD * 0.5 + 0.025);
+      let backPlateMesh: THREE.Mesh | null = null;
+      if (styleMatSet?.needsOpaqueBackingForPanel && isEntryFlagPanel) {
+        backPlateMesh = new THREE.Mesh(flagBoxGeo, acquireBackPlateMat());
         backPlateMesh.renderOrder = 2;
         markCrispOverlaySubtree(backPlateMesh);
-        displayHeadGroup.add(backPlateMesh);
+        labelMountGroup.add(backPlateMesh);
       }
 
-      const flagPanelGeo = acquirePooledGeo(
-        `flagPanel_${boldPanel.flagW.toFixed(3)}_${boldPanel.flagH.toFixed(3)}`,
-        () => new THREE.PlaneGeometry(boldPanel.flagW, boldPanel.flagH)
-      );
       const flagPanelMat = new THREE.MeshBasicMaterial({
         map: headerTex,
         toneMapped: false,
+        transparent: curTransparentCutout,
+        alphaTest: curTransparentCutout ? 0.45 : 0,
       });
-      const flagPanelMesh = new THREE.Mesh(flagPanelGeo, flagPanelMat);
-      flagPanelMesh.position.set(0, boldPanel.flagCenterOffsetY, shaftD * 0.5 + 0.038);
+      const flagPanelMesh = new THREE.Mesh(flagBoxGeo, flagPanelMat);
       flagPanelMesh.renderOrder = 2;
       markCrispOverlaySubtree(flagPanelMesh);
-      displayHeadGroup.add(flagPanelMesh);
+      labelMountGroup.add(flagPanelMesh);
 
-      // Country/Item Name directly below flag: extruded crisp pure white (#FFFFFF) 3D letters with dark outline
-      const nameMaxW = boldPanel.nameW * 0.95;
-      const name3DLine = createPooledText3DLine(
+      // Extruded white 3D name using the exact same text pipeline, material class, extrusion & outline as the value
+      const name3DLine1 = createPooledText3DLine(
         boldGlyphCache,
         [boldNameCapMat, boldNumOutlineMat],
-        36,
-        boldPanel.nameH * 0.96,
+        28,
+        boldPanel.nameFontH,
         {
           cache: boldNameOutlineGlyphCache,
           material: boldNumOutlineMat,
@@ -2446,12 +2680,22 @@ export function createVideoStudioEngine(
           verticalCenter: true,
         }
       );
-      name3DLine.setText(entry.name.toUpperCase(), nameMaxW, 0.055);
-      name3DLine.group.position.set(0, boldPanel.nameOffsetY, shaftD * 0.5 + 0.14);
-      markCrispOverlaySubtree(name3DLine.group);
-      displayHeadGroup.add(name3DLine.group);
+      const name3DLine2 = createPooledText3DLine(
+        boldGlyphCache,
+        [boldNameCapMat, boldNumOutlineMat],
+        28,
+        boldPanel.nameFontH,
+        {
+          cache: boldNameOutlineGlyphCache,
+          material: boldNumOutlineMat,
+          zOffset: -0.022,
+          verticalCenter: true,
+        }
+      );
+      labelMountGroup.add(name3DLine1.group);
+      labelMountGroup.add(name3DLine2.group);
 
-      // Extruded golden yellow (#FFD21F) 3D number with crisp dark outline below Name (Layer 0 for selective bloom)
+      // Extruded golden yellow (#FFD21F) 3D number with crisp thick black outline (0.26 W height)
       number3DLine = createPooledText3DLine(
         boldGlyphCache,
         [boldNumCapMat, boldNumOutlineMat],
@@ -2463,10 +2707,9 @@ export function createVideoStudioEngine(
           zOffset: -0.022,
         }
       );
-      number3DLine.group.position.set(0, boldPanel.numberBaselineOffsetY, shaftD * 0.5 + 0.14);
-      displayHeadGroup.add(number3DLine.group);
+      labelMountGroup.add(number3DLine.group);
 
-      // Smaller Unit directly under number (1024x96 = 10.67:1 unstretched canvas)
+      // Smaller Unit directly under number (0.09 W white with black outline)
       const unitCanvas = document.createElement('canvas');
       unitCanvas.width = 1024;
       unitCanvas.height = 96;
@@ -2482,44 +2725,20 @@ export function createVideoStudioEngine(
       const unitTex = new THREE.CanvasTexture(unitCanvas);
       unitTex.colorSpace = THREE.SRGBColorSpace;
       unitTex.anisotropy = maxAniso;
-      const unitGeo = acquirePooledGeo(
-        `unitPlane_${boldPanel.unitW.toFixed(3)}_${boldPanel.unitH.toFixed(3)}`,
-        () => new THREE.PlaneGeometry(boldPanel.unitW, boldPanel.unitH)
-      );
       const unitMat = new THREE.MeshBasicMaterial({
         map: unitTex,
         transparent: true,
         depthWrite: false,
         toneMapped: false,
       });
-      const unitMesh = new THREE.Mesh(unitGeo, unitMat);
-      if (config.dynamicMoneyScaleUnits) {
-        unitMesh.scale.set(1.24, 1.42, 1);
-        unitMesh.position.set(0, boldPanel.unitOffsetY - 0.05, shaftD * 0.5 + 0.04);
-      } else {
-        unitMesh.position.set(0, boldPanel.unitOffsetY, shaftD * 0.5 + 0.04);
-      }
+      const unitMesh = new THREE.Mesh(unitPlaneGeo, unitMat);
       unitMesh.renderOrder = 2;
       markCrispOverlaySubtree(unitMesh);
-      displayHeadGroup.add(unitMesh);
+      labelMountGroup.add(unitMesh);
 
-      boldPanelData = {
-        panel: boldPanel,
-        name3DLine,
-        nameMaxW,
-        unitCanvas,
-        unitTex,
-        numberMaxW: boldPanel.numberMaxW,
-      };
-      disposables.push(
-        headerTex,
-        flagPanelMat,
-        unitTex,
-        unitMat
-      );
-
-      let nextExtraBadgeY = boldPanel.unitOffsetY - boldPanel.unitH * 0.5;
-      if (heightPlan.showRatioLabels && heightPlan.ratioLabels[idx]) {
+      let ratioMesh: THREE.Mesh | null = null;
+      let cubeMesh: THREE.Mesh | null = null;
+      if (hasExtraRatioBadge) {
         const ratioCanvas = document.createElement('canvas');
         ratioCanvas.width = 512;
         ratioCanvas.height = 88;
@@ -2536,16 +2755,14 @@ export function createVideoStudioEngine(
           depthWrite: false,
           toneMapped: false,
         });
-        const ratioMesh = new THREE.Mesh(ratioGeo, ratioMat);
-        ratioMesh.position.set(0, nextExtraBadgeY - rH * 0.65, shaftD * 0.5 + 0.045);
+        ratioMesh = new THREE.Mesh(ratioGeo, ratioMat);
         ratioMesh.renderOrder = 3;
         markCrispOverlaySubtree(ratioMesh);
-        displayHeadGroup.add(ratioMesh);
+        labelMountGroup.add(ratioMesh);
         disposables.push(ratioTex, ratioGeo, ratioMat);
-        nextExtraBadgeY -= rH * 1.18 + 0.06;
       }
 
-      if (heightPlan.showCubeCountBadge && heightPlan.cubeCountLabels[idx]) {
+      if (hasCubeBadge) {
         const cubeTex = createUnitTagTexture(
           heightPlan.cubeCountLabels[idx],
           '#e0f2fe',
@@ -2561,13 +2778,196 @@ export function createVideoStudioEngine(
           depthWrite: false,
           toneMapped: false,
         });
-        const cubeMesh = new THREE.Mesh(cubeGeo, cubeMat);
-        cubeMesh.position.set(0, nextExtraBadgeY - cH * 0.6, shaftD * 0.5 + 0.048);
+        cubeMesh = new THREE.Mesh(cubeGeo, cubeMat);
         cubeMesh.renderOrder = 3;
         markCrispOverlaySubtree(cubeMesh);
-        displayHeadGroup.add(cubeMesh);
+        labelMountGroup.add(cubeMesh);
         disposables.push(cubeTex, cubeGeo, cubeMat);
       }
+
+      const applyNameText = (
+        rawName: string,
+        layoutArg?: ReturnType<typeof computePillarLabelLayout>
+      ): 1 | 2 => {
+        curNameRaw = rawName;
+        const activeLayout = layoutArg ?? boldPanel!;
+        const maxLineW = Math.min(shaftW * 0.86, activeLayout.nameW * 0.96);
+        const nl = compute3DNameLineLayout(
+          rawName,
+          maxLineW,
+          activeLayout.nameFontH,
+          (txt) => measureText3DWidth(txt, NAME_3D_TRACKING),
+          2
+        );
+        curNameLines = nl.lineCount;
+        if (boldPanelData) boldPanelData.nameLineCount = nl.lineCount;
+
+        if (nl.lines.length === 0) {
+          name3DLine1.setText('', maxLineW, NAME_3D_TRACKING);
+          name3DLine2.setText('', maxLineW, NAME_3D_TRACKING);
+          name3DLine1.group.visible = false;
+          name3DLine2.group.visible = false;
+        } else if (nl.lines.length === 1) {
+          name3DLine1.group.visible = true;
+          name3DLine1.setText(nl.lines[0], 1e6, NAME_3D_TRACKING);
+          name3DLine1.group.scale.setScalar(nl.fitScale);
+          name3DLine1.group.position.set(0, activeLayout.nameOffsetY, 0.14);
+          name3DLine2.setText('', maxLineW, NAME_3D_TRACKING);
+          name3DLine2.group.visible = false;
+        } else {
+          const halfStep = nl.lineSpacing * 0.5;
+          name3DLine1.group.visible = true;
+          name3DLine1.setText(nl.lines[0], 1e6, NAME_3D_TRACKING);
+          name3DLine1.group.scale.setScalar(nl.fitScale);
+          name3DLine1.group.position.set(0, activeLayout.nameOffsetY + halfStep, 0.14);
+
+          name3DLine2.group.visible = true;
+          name3DLine2.setText(nl.lines[1], 1e6, NAME_3D_TRACKING);
+          name3DLine2.group.scale.setScalar(nl.fitScale);
+          name3DLine2.group.position.set(0, activeLayout.nameOffsetY - halfStep, 0.14);
+        }
+        return nl.lineCount;
+      };
+
+      const applyLayoutPositions = (layout: ReturnType<typeof computePillarLabelLayout>) => {
+        boldPanel = layout;
+        if (boldPanelData) boldPanelData.panel = layout;
+
+        const isTopStackLayout = layout.labelLayout === 'topStack';
+        let visW = layout.flagW;
+        let visH = layout.flagH;
+        if ((isEntryFlagPanel || curTransparentCutout) && curTransparentCutout) {
+          const fitted = computeFlagPanelDimensions(
+            layout.portraitBoxSize,
+            layout.portraitBoxSize,
+            curFlagAspect
+          );
+          visW = fitted.width;
+          visH = fitted.height;
+        }
+        flagPanelMesh.scale.set(visW, visH, 1);
+        flagPanelMesh.position.set(0, layout.flagCenterOffsetY, isTopStackLayout ? 0.018 : 0.038);
+
+        if (flagShadowMesh) {
+          flagShadowMesh.visible = !isTopStackLayout && !curTransparentCutout && isEntryFlagPanel;
+          flagShadowMesh.scale.set(visW + 0.28, visH + 0.28, 1);
+          flagShadowMesh.position.set(0.06, layout.flagCenterOffsetY - 0.08, 0.018);
+        }
+        if (backPlateMesh) {
+          backPlateMesh.visible = !curTransparentCutout && isEntryFlagPanel;
+          const bpPad = isTopStackLayout ? 0 : 0.06;
+          backPlateMesh.scale.set(visW + bpPad, visH + bpPad, 1);
+          backPlateMesh.position.set(0, layout.flagCenterOffsetY, isTopStackLayout ? 0.01 : 0.025);
+        }
+
+        // Bold 1- or 2-line extruded 3D Name using identical text pipeline as value
+        applyNameText(curNameRaw, layout);
+
+        number3DLine.group.position.set(0, layout.numberBaselineOffsetY, 0.14);
+
+        const unitScaleMult = config.dynamicMoneyScaleUnits ? 1.18 : 1.0;
+        const unitPlaneW = layout.unitW * unitScaleMult;
+        const unitPlaneH = Math.max(layout.unitH * unitScaleMult, unitPlaneW * (96 / 1024));
+        unitMesh.scale.set(unitPlaneW, unitPlaneH, 1);
+        unitMesh.position.set(0, layout.unitOffsetY, 0.042);
+
+        let nextExtraY = layout.unitOffsetY - unitPlaneH * 0.5;
+        if (ratioMesh) {
+          const rH = Math.min(shaftW * 0.88, 4.1) * (88 / 512);
+          ratioMesh.position.set(0, nextExtraY - rH * 0.62, 0.046);
+          nextExtraY -= rH * 1.18 + 0.05;
+        }
+        if (cubeMesh) {
+          const cH = Math.min(shaftW * 0.84, 3.6) * (128 / 384);
+          cubeMesh.position.set(0, nextExtraY - cH * 0.58, 0.048);
+        }
+      };
+
+      const applyFrontFlagLayout = (aspectRatio: number, hasTransparentCutout: boolean) => {
+        curFlagAspect = aspectRatio;
+        curTransparentCutout = hasTransparentCutout;
+        if (boldPanelData) {
+          boldPanelData.flagAspectRatio = aspectRatio;
+          boldPanelData.hasTransparentCutout = hasTransparentCutout;
+        }
+        const wantTransparent = hasTransparentCutout;
+        const wantAlphaTest = hasTransparentCutout ? 0.45 : 0;
+        if (
+          flagPanelMat.transparent !== wantTransparent ||
+          flagPanelMat.alphaTest !== wantAlphaTest
+        ) {
+          flagPanelMat.transparent = wantTransparent;
+          flagPanelMat.alphaTest = wantAlphaTest;
+          flagPanelMat.needsUpdate = true;
+        }
+        const nextLayout = computePillarLabelLayout({
+          pillarWidth: shaftW,
+          pillarDepth: shaftD,
+          pillarHeight: targetHeight,
+          labelLayout: pillarLabelLayout,
+          nameLineCount: curNameLines,
+          isFlag: isEntryFlagPanel,
+          isLogo: isEntryLogoPanel,
+          flagAspectRatio: curFlagAspect,
+          flagSizeScale,
+          rankSizeScale: rankStyleCfg.sizeScale,
+          dynamicMoneyScale: config.dynamicMoneyScaleUnits,
+          hasExtraRatioBadge,
+          hasCubeBadge,
+          maxNeighborWidthSpan,
+          uncappedRoofFlag: heightPlan.mode === 'realDataLook',
+        });
+        applyLayoutPositions(nextLayout);
+      };
+
+      // Clamp live label scale inside rising/short pillars so labels never cross the floor (y = 0)
+      const labelStaticBottomAbs = Math.max(
+        0.5,
+        Math.abs(boldPanel.panelBottomOffset) +
+          (hasExtraRatioBadge ? 0.55 : 0) +
+          (hasCubeBadge ? 0.65 : 0) +
+          0.08
+      );
+      let lastAppliedLiveScale = -1;
+      const applyLabelVerticalLayout = (curH: number) => {
+        const safeAvail = Math.max(0.05, curH - 0.08);
+        const fitS = clamp(safeAvail / labelStaticBottomAbs, 0.001, 1.0);
+        if (Math.abs(fitS - lastAppliedLiveScale) > 0.005) {
+          lastAppliedLiveScale = fitS;
+          labelMountGroup.scale.set(fitS, fitS, 1);
+          labelMountGroup.visible = curH > 0.35;
+        }
+      };
+
+      applyLayoutPositions(boldPanel);
+      applyLabelVerticalLayout(targetHeight);
+
+      boldPanelData = {
+        panel: boldPanel,
+        labelMountGroup,
+        name3DLine1,
+        name3DLine2,
+        applyNameText,
+        unitCanvas,
+        unitTex,
+        unitMesh,
+        flagPanelMesh,
+        flagShadowMesh,
+        backPlateMesh,
+        numberMaxW: boldPanel.numberMaxW,
+        isEntryFlagPanel,
+        flagAspectRatio: curFlagAspect,
+        hasTransparentCutout: curTransparentCutout,
+        nameLineCount: curNameLines,
+        applyFrontFlagLayout,
+        applyLabelVerticalLayout,
+      };
+      disposables.push(
+        headerTex,
+        flagPanelMat,
+        unitTex,
+        unitMat
+      );
     } else {
       const headVisualGroup = new THREE.Group();
       headVisualGroup.scale.setScalar(headScale);
@@ -2804,12 +3204,6 @@ export function createVideoStudioEngine(
             const recRef = pillarRecords[idx];
             if (recRef) {
               recRef.portraitDirty = true;
-              if (isBoldTiles) {
-                updateBoldTilesFlagPanelCanvas(headerCanvas, entry, config, imageCache);
-              } else {
-                updateHeaderCanvas(headerCanvas, entry, config, recRef.lastDisplayedVal, imageCache);
-              }
-              headerTex.needsUpdate = true;
               sceneVisualDirtyVersion++;
             }
           },
@@ -2853,24 +3247,87 @@ export function createVideoStudioEngine(
     poleGroup.add(poleSocket, poleMesh, finialMesh);
 
     const flagUrl = getFlagAssetUrl(entry.country);
-    const flagTex = acquirePooledFlagTexture(entry.country, flagUrl);
-    const clothSim =
-      flagStyle === 'wavingCloth' ? createFlagClothSim(clothW, clothH, 20, 12, idx * 1.17) : null;
+    let clothSim: ClothSim | null = null;
     let flagGeo: THREE.BufferGeometry;
+    let flagMesh: THREE.Mesh;
+    let flagMat: THREE.MeshStandardMaterial | THREE.MeshPhysicalMaterial;
+    const maxRoofFlagH = Math.max(clothH, clothW / 1.2, actualPoleH * 0.78);
+
+    const applyRoofFlagLayout = (meta: { aspectRatio: number; hasTransparentCutout: boolean }) => {
+      const fitted = computeFlagPanelDimensions(clothW, maxRoofFlagH, meta.aspectRatio, true);
+      if (clothSim) {
+        resizeFlagClothSim(clothSim, fitted.width, fitted.height);
+      } else if (flagMesh) {
+        flagMesh.geometry = acquirePooledGeo(
+          `flatFlag_${fitted.width.toFixed(3)}_${fitted.height.toFixed(3)}`,
+          () => {
+            const flatGeo = new THREE.PlaneGeometry(fitted.width, fitted.height, 8, 4);
+            flatGeo.translate(fitted.width * 0.5, 0, 0);
+            return flatGeo;
+          }
+        );
+      }
+      if (flagMesh) {
+        flagMesh.position.set(0.02, actualPoleH - fitted.height * 0.52, 0);
+      }
+      if (flagMat) {
+        const wantAlpha = meta.hasTransparentCutout ? 0.45 : 0;
+        if (flagMat.transparent !== meta.hasTransparentCutout || flagMat.alphaTest !== wantAlpha) {
+          flagMat.transparent = meta.hasTransparentCutout;
+          flagMat.alphaTest = wantAlpha;
+          flagMat.needsUpdate = true;
+        }
+      }
+    };
+
+    const flagPoolEntry = acquirePooledFlagTexture(entry.country, flagUrl, (meta) => {
+      const recRef = pillarRecords[idx];
+      if (recRef) {
+        recRef.realFlagMeta = meta;
+        if (!(recRef.entry.isMysteryReveal && recRef.mysteryMaskedState)) {
+          applyRoofFlagLayout(meta);
+        }
+      } else {
+        applyRoofFlagLayout(meta);
+      }
+    });
+    const flagTex = flagPoolEntry.tex;
+    const initialRoofFitted = computeFlagPanelDimensions(
+      clothW,
+      maxRoofFlagH,
+      flagPoolEntry.aspectRatio,
+      true
+    );
+
+    clothSim =
+      flagStyle === 'wavingCloth'
+        ? createFlagClothSim(
+            initialRoofFitted.width,
+            initialRoofFitted.height,
+            20,
+            12,
+            idx * 1.17
+          )
+        : null;
     if (clothSim) {
       flagGeo = clothSim.geometry;
       disposables.push(flagGeo);
     } else {
       flagGeo = acquirePooledGeo(
-        `flatFlag_${clothW.toFixed(3)}_${clothH.toFixed(3)}`,
+        `flatFlag_${initialRoofFitted.width.toFixed(3)}_${initialRoofFitted.height.toFixed(3)}`,
         () => {
-          const flatGeo = new THREE.PlaneGeometry(clothW, clothH, 8, 4);
-          flatGeo.translate(clothW * 0.5, 0, 0);
+          const flatGeo = new THREE.PlaneGeometry(
+            initialRoofFitted.width,
+            initialRoofFitted.height,
+            8,
+            4
+          );
+          flatGeo.translate(initialRoofFitted.width * 0.5, 0, 0);
           return flatGeo;
         }
       );
     }
-    const flagMat = isBoldTiles
+    flagMat = isBoldTiles
       ? new THREE.MeshStandardMaterial({
           color: new THREE.Color('#ffffff'),
           map: flagTex,
@@ -2879,6 +3336,8 @@ export function createVideoStudioEngine(
           emissiveIntensity: 0.48,
           roughness: 0.72,
           metalness: 0.0,
+          transparent: flagPoolEntry.hasTransparentCutout,
+          alphaTest: flagPoolEntry.hasTransparentCutout ? 0.45 : 0,
           side: THREE.DoubleSide,
         })
       : new THREE.MeshPhysicalMaterial({
@@ -2892,11 +3351,13 @@ export function createVideoStudioEngine(
           sheen: 0.42,
           sheenRoughness: 0.58,
           sheenColor: new THREE.Color('#ffffff'),
+          transparent: flagPoolEntry.hasTransparentCutout,
+          alphaTest: flagPoolEntry.hasTransparentCutout ? 0.45 : 0,
           side: THREE.DoubleSide,
         });
     const baseFlagEmissive = flagMat.emissiveIntensity;
-    const flagMesh = new THREE.Mesh(flagGeo, flagMat);
-    flagMesh.position.set(0.02, actualPoleH - clothH * 0.52, 0);
+    flagMesh = new THREE.Mesh(flagGeo, flagMat);
+    flagMesh.position.set(0.02, actualPoleH - initialRoofFitted.height * 0.52, 0);
     // Point flag inward over its own pillar roof on Bold Tiles so adjacent flags never overlap
     if (isBoldTiles) {
       flagMesh.scale.x = poleSide > 0 ? -1 : 1;
@@ -2923,17 +3384,7 @@ export function createVideoStudioEngine(
       }
     }
 
-    // 7. Floating Extruded 3D Rank Number with high-contrast face, ~8% crisp outline & subtle drop shadow
-    const legacyCardLayout = getCalloutCardLayout(
-      hasCallout,
-      hasBadge,
-      aspect,
-      dims.widthScale,
-      headScale,
-      maxHeaderScaleByWidth,
-      flagSizeScale,
-      rankStyleCfg.sizeScale
-    );
+    // 7. Extruded 3D Rank Number ("#12") sitting upright ON the pillar top face (left-front corner, facing front)
     const displayRank = displayRanks[idx];
     const hasRankBadge = displayRank !== null;
     const rankNum = displayRank ?? config.items.length - idx;
@@ -2962,24 +3413,46 @@ export function createVideoStudioEngine(
     });
     disposables.push(rankFaceMat, rankSideMat);
 
-    const rankH = boldPanel ? boldPanel.rankHeight : legacyCardLayout.rankHeight;
-    const rankBaseY = boldPanel ? boldPanel.rankCenterOffset : legacyCardLayout.rankCenterY;
     const rankText = `#${rankNum}`;
-    const rankMaxW = shaftW * 0.78;
-    const trendLayout = computeRankTrendLayout(rankText, rankH, rankMaxW, entry.rankTrend, 0.055);
+    const rankTargetH = Math.min(rankStyleCfg.sizeFrac * shaftW, MAX_TOP_RANK_NUMBER_HEIGHT);
+    const rankMaxW = TOP_RANK_NUMBER_MAX_WIDTH_FRAC * shaftW;
+    const trendLayout = computeRankTrendLayout(rankText, rankTargetH, rankMaxW, entry.rankTrend, 0.055);
     const actualRankScale = trendLayout.actualRankScale;
     const rankTextFitW = trendLayout.hasTrend ? trendLayout.renderedRankW : rankMaxW;
+    const rawRankTotalW = trendLayout.hasTrend
+      ? measureText3DWidth(rankText, 0.055) + 0.16 + 0.54
+      : measureText3DWidth(rankText, 0.055);
+    const showRankOutline = Boolean(rankOutlineGlyphCache && rankPal.showOutline);
+    const topRankPos = computeTopRankNumberPlacement({
+      pillarWidth: shaftW,
+      pillarDepth: shaftD,
+      rawTextWidth: rawRankTotalW,
+      sizeFrac: rankStyleCfg.sizeFrac,
+      showOutline: showRankOutline,
+      faceBevelSize: 0.028,
+      outlineBevelSize: rankOutlineBevel,
+      poleX,
+      poleZ,
+    });
+    const rankZScale = topRankPos.extrusionDepth / 0.28;
+    const rankH = actualRankScale;
+    const rankPosX = topRankPos.posX;
+    const rankBaseY = topRankPos.posY;
+    const rankPosZ = topRankPos.posZ;
+
     const rank3DLine = createPooledText3DLine(
       rankGlyphCache,
       [rankFaceMat, rankSideMat],
       6,
-      rankH
+      rankTargetH
     );
     rank3DLine.setText(rankText, rankTextFitW, 0.055);
-    rank3DLine.group.position.set(trendLayout.rankOffsetX, -0.5 * actualRankScale, 0);
+    rank3DLine.group.scale.set(actualRankScale, actualRankScale, rankZScale);
+    rank3DLine.group.position.set(trendLayout.rankOffsetX, 0, 0);
 
     const rankFloatGroup = new THREE.Group();
-    rankFloatGroup.position.set(0, rankBaseY, isBoldTiles ? shaftD * 0.14 : 0.08);
+    rankFloatGroup.position.set(rankPosX, rankBaseY, rankPosZ);
+    rankFloatGroup.rotation.set(0, 0, 0);
     if (rankOutlineGlyphCache && rankPal.showOutline) {
       const rankOutlineMat = new THREE.MeshBasicMaterial({
         color: rankPal.outlineColor,
@@ -2989,56 +3462,37 @@ export function createVideoStudioEngine(
         rankOutlineGlyphCache,
         [rankOutlineMat, rankOutlineMat],
         6,
-        rankH
+        rankTargetH
       );
       rankOutlineLine.setText(rankText, rankTextFitW, 0.055);
-      rankOutlineLine.group.position.set(trendLayout.rankOffsetX, -0.5 * actualRankScale, -0.024);
+      rankOutlineLine.group.scale.set(actualRankScale, actualRankScale, rankZScale);
+      rankOutlineLine.group.position.set(
+        trendLayout.rankOffsetX,
+        0,
+        -0.008 * shaftW
+      );
       markCrispOverlaySubtree(rankOutlineLine.group);
 
-      const rankShadowMat = new THREE.MeshBasicMaterial({
-        color: '#000000',
-        transparent: true,
-        opacity: 0.34,
-        depthWrite: false,
-        toneMapped: false,
-      });
-      const rankShadowLine = createPooledText3DLine(
-        rankOutlineGlyphCache,
-        [rankShadowMat, rankShadowMat],
-        6,
-        rankH
-      );
-      rankShadowLine.setText(rankText, rankTextFitW, 0.055);
-      rankShadowLine.group.position.set(
-        trendLayout.rankOffsetX + 0.045,
-        -0.5 * actualRankScale - 0.055,
-        -0.048
-      );
-      markCrispOverlaySubtree(rankShadowLine.group);
-
-      rankFloatGroup.add(rankShadowLine.group, rankOutlineLine.group);
+      rankFloatGroup.add(rankOutlineLine.group);
       if (trendLayout.hasTrend && rankTrendGeos && (entry.rankTrend === 'up' || entry.rankTrend === 'down')) {
         const triOutlineGeo =
           entry.rankTrend === 'up' ? rankTrendGeos.upOutline : rankTrendGeos.downOutline;
         if (triOutlineGeo) {
-          const triShadowMesh = new THREE.Mesh(triOutlineGeo, rankShadowMat);
-          triShadowMesh.scale.setScalar(actualRankScale);
-          triShadowMesh.position.set(trendLayout.triCenterX + 0.045, -0.055, -0.048);
-          triShadowMesh.castShadow = false;
-          triShadowMesh.receiveShadow = false;
-          markCrispOverlaySubtree(triShadowMesh);
-
           const triOutlineMesh = new THREE.Mesh(triOutlineGeo, rankOutlineMat);
-          triOutlineMesh.scale.setScalar(actualRankScale);
-          triOutlineMesh.position.set(trendLayout.triCenterX, 0, -0.024);
+          triOutlineMesh.scale.set(actualRankScale, actualRankScale, rankZScale);
+          triOutlineMesh.position.set(
+            trendLayout.triCenterX,
+            0.5 * actualRankScale,
+            -0.008 * shaftW
+          );
           triOutlineMesh.castShadow = false;
           triOutlineMesh.receiveShadow = false;
           markCrispOverlaySubtree(triOutlineMesh);
 
-          rankFloatGroup.add(triShadowMesh, triOutlineMesh);
+          rankFloatGroup.add(triOutlineMesh);
         }
       }
-      disposables.push(rankOutlineMat, rankShadowMat);
+      disposables.push(rankOutlineMat);
     }
     rankFloatGroup.add(rank3DLine.group);
     if (
@@ -3051,8 +3505,8 @@ export function createVideoStudioEngine(
         entry.rankTrend === 'up' ? rankTrendGeos.up : rankTrendGeos.down,
         entry.rankTrend === 'up' ? rankTrendMats.up : rankTrendMats.down
       );
-      triMesh.scale.setScalar(actualRankScale);
-      triMesh.position.set(trendLayout.triCenterX, 0, 0);
+      triMesh.scale.set(actualRankScale, actualRankScale, rankZScale);
+      triMesh.position.set(trendLayout.triCenterX, 0.5 * actualRankScale, 0);
       triMesh.castShadow = true;
       triMesh.receiveShadow = true;
       markCrispOverlaySubtree(triMesh);
@@ -3061,13 +3515,27 @@ export function createVideoStudioEngine(
     if (rankStyleCfg.glowStrength <= 5 || (rankNum > 3 && rankStyleCfg.glowStrength < 40)) {
       markCrispOverlaySubtree(rank3DLine.group);
     }
-    rankFloatGroup.visible = hasRankBadge && !entry.isMysteryReveal;
+    rankFloatGroup.visible = rankStyleCfg.style === 'top3d' && hasRankBadge;
     displayHeadGroup.add(rankFloatGroup);
 
+    const legacyCardLayout = getCalloutCardLayout(
+      hasCallout,
+      hasBadge,
+      aspect,
+      dims.widthScale,
+      headScale,
+      maxHeaderScaleByWidth,
+      flagSizeScale,
+      rankStyleCfg.sizeScale
+    );
     let mysteryTopGroup: THREE.Group | null = null;
     if (entry.isMysteryReveal) {
       mysteryTopGroup = new THREE.Group();
-      mysteryTopGroup.position.copy(rankFloatGroup.position);
+      mysteryTopGroup.position.set(
+        0,
+        boldPanel ? boldPanel.rankCenterOffset : legacyCardLayout.rankCenterY,
+        isBoldTiles ? shaftD * 0.14 : 0.08
+      );
       const qMaxW = shaftW * 0.78;
       const qRawW = measureText3DWidth('?', 0.055);
       const qScale = Math.min(rankH * 1.15, qMaxW / Math.max(0.01, qRawW));
@@ -3127,87 +3595,7 @@ export function createVideoStudioEngine(
       disposables.push(sbTex, sbGeo, sbMat);
     }
 
-    // 8. Callout & Percentage Card mounted cleanly ABOVE the floating 3D rank number
-    let calloutGroup: THREE.Group | null = null;
-    let calloutCanvas: HTMLCanvasElement | null = null;
-    let calloutTex: THREE.CanvasTexture | null = null;
-    if (entry.callout || entry.subBadge) {
-      const cardW = boldPanel ? boldPanel.cardW : legacyCardLayout.cardW;
-      const cardH = boldPanel ? boldPanel.cardH : legacyCardLayout.cardH;
-      const cardBottomY = boldPanel ? boldPanel.cardBottomOffset : legacyCardLayout.cardBottomY;
-      const cardCenterY = boldPanel ? boldPanel.cardCenterOffset : legacyCardLayout.cardCenterY;
-
-      calloutCanvas = document.createElement('canvas');
-      const cardCanvasW = boldPanel && calloutLen > 48 ? 1024 : 768;
-      calloutCanvas.width = cardCanvasW;
-      calloutCanvas.height = boldPanel
-        ? Math.round(cardCanvasW * (cardH / cardW))
-        : hasCallout && hasBadge
-          ? 500
-          : hasBadge
-            ? 220
-            : 320;
-      updateCalloutCanvas(
-        calloutCanvas,
-        entry.callout,
-        entry.subBadge,
-        0,
-        config.theme
-      );
-      calloutTex = new THREE.CanvasTexture(calloutCanvas);
-      calloutTex.colorSpace = THREE.SRGBColorSpace;
-      calloutTex.anisotropy = maxAniso;
-
-      const cGeo = new THREE.PlaneGeometry(cardW, cardH);
-      const cMat = new THREE.MeshBasicMaterial({
-        map: calloutTex,
-        transparent: true,
-        alphaTest: 0.12,
-        depthWrite: false,
-        toneMapped: !isBoldTiles,
-      });
-      const calloutMesh = new THREE.Mesh(cGeo, cMat);
-      calloutMesh.castShadow = true;
-      calloutMesh.renderOrder = 3;
-      markCrispOverlaySubtree(calloutMesh);
-
-      const cardBackingGeo = new THREE.BoxGeometry(cardW - 0.08, cardH - 0.08, 0.036);
-      const cardBackingMat = new THREE.MeshStandardMaterial({
-        color: isBoldTiles ? '#991b1b' : '#0f172a',
-        roughness: 0.5,
-        metalness: 0.15,
-      });
-      const cardBackingMesh = new THREE.Mesh(cardBackingGeo, cardBackingMat);
-      cardBackingMesh.castShadow = true;
-      markCrispOverlaySubtree(cardBackingMesh);
-
-      const calloutBaseOffsetY = isBoldTiles ? 0.0 : 0.06;
-      calloutGroup = new THREE.Group();
-      calloutGroup.position.set(0, calloutBaseOffsetY, -shaftD * 0.22);
-      cardBackingMesh.position.set(0, cardCenterY, 0.012);
-      calloutMesh.position.set(0, cardCenterY, 0.042);
-
-      const strutH = Math.max(0.4, cardBottomY + cardH * 0.08);
-      const strutGeo = new THREE.BoxGeometry(0.065, strutH, 0.065);
-      const crossGeo = new THREE.BoxGeometry(cardW * 0.72, 0.065, 0.065);
-      const footGeo = new THREE.BoxGeometry(0.28, 0.05, 0.28);
-      const strutSpanX = Math.min(cardW * 0.4, Math.max(cardW * 0.34, shaftW * 0.34));
-      for (const sx of [-strutSpanX, strutSpanX]) {
-        const strut = new THREE.Mesh(strutGeo, poleMat);
-        strut.position.set(sx, strutH * 0.5, -0.02);
-        strut.castShadow = true;
-        const foot = new THREE.Mesh(footGeo, bezelMat);
-        foot.position.set(sx, 0.025, -0.02);
-        calloutGroup.add(strut, foot);
-      }
-      const crossBar = new THREE.Mesh(crossGeo, poleMat);
-      crossBar.position.set(0, cardBottomY + 0.04, -0.02);
-      crossBar.castShadow = true;
-      calloutGroup.add(crossBar, cardBackingMesh, calloutMesh);
-      disposables.push(strutGeo, crossGeo, footGeo, calloutTex, cGeo, cMat, cardBackingGeo, cardBackingMat);
-
-      displayHeadGroup.add(calloutGroup);
-    }
+    // Red context ribbon bar removed completely (replaced by optional Info Corner Card in 2D HUD)
 
     applyFloorClipToSubtree(bodyGroup);
 
@@ -3225,6 +3613,12 @@ export function createVideoStudioEngine(
       lastShadowOpacityScale: 1,
       lastShadowVisible: true,
       bodyMesh,
+      shaftData,
+      labelStackHeight: boldPanel
+        ? Math.abs(boldPanel.panelBottomOffset) +
+          (hasExtraRatioBadge ? 0.55 : 0) +
+          (hasCubeBadge ? 0.65 : 0)
+        : headerH * headScale,
       clonedTex,
       clonedNormal,
       clonedRough,
@@ -3237,6 +3631,11 @@ export function createVideoStudioEngine(
       legacyMats,
       flagMat,
       realFlagTex: flagTex,
+      applyRoofFlagLayout,
+      realFlagMeta: {
+        aspectRatio: flagPoolEntry.aspectRatio,
+        hasTransparentCutout: flagPoolEntry.hasTransparentCutout,
+      },
       baseFlagEmissive,
       baseFrontEmissiveColor,
       baseFrontEmissiveIntensity,
@@ -3252,6 +3651,8 @@ export function createVideoStudioEngine(
       stanchionGroup,
       headerCanvas,
       headerTex,
+      headerTexW: headerCanvas.width,
+      headerTexH: headerCanvas.height,
       number3DLine,
       unit3DLine,
       boldPanelData,
@@ -3263,22 +3664,19 @@ export function createVideoStudioEngine(
       mysteryTopGroup,
       scaleBadgeMesh,
       hasRankBadge,
+      rankPosX,
       rankBaseY,
+      rankPosZ,
       rankH,
       rankFaceMat,
       rankBaseColor: rankFaceMat.color.clone(),
       rankBaseEmissiveColor: rankFaceMat.emissive.clone(),
       rankPal,
-      calloutGroup,
-      calloutBaseOffsetY: isBoldTiles ? 0.0 : 0.06,
-      calloutCanvas,
-      calloutTex,
       lastDisplayedVal: initialDispVal,
       lastFormattedVal: '',
       lastUnitLine: '',
       mysteryMaskedState: false,
       portraitDirty: portraitState.dirty,
-      lastCalloutChars: -1,
       stepLineGroup,
       prevTargetHeight,
     };
@@ -3289,7 +3687,6 @@ export function createVideoStudioEngine(
       if (disposedEngine) return;
       for (const rec of pillarRecords) {
         rec.portraitDirty = true;
-        rec.lastCalloutChars = -1;
       }
     });
   }
@@ -3482,7 +3879,7 @@ export function createVideoStudioEngine(
   const prepareBloomExtract = (extracting: boolean) => {
     cameraPathOverlayGroup.visible = !extracting && !options?.isExport && showPathOverlay;
     cinematicEnv.skyUniforms.uBloomExtract.value = extracting ? 1.0 : 0.0;
-    if (floorReflUniforms.uBloomExtract) {
+    if (floorReflUniforms?.uBloomExtract) {
       floorReflUniforms.uBloomExtract.value = extracting ? 1.0 : 0.0;
     }
     for (let i = 0; i < pillarRecords.length; i++) {
@@ -4148,17 +4545,23 @@ export function createVideoStudioEngine(
     if (camFrame.roll && Math.abs(camFrame.roll) > 1e-5) {
       camera.rotateZ(camFrame.roll);
     }
-    const [shakeRx, shakeRy, shakeRz] = evaluateEntranceCameraMicroShake({
-      time: t,
-      slotStarts: activeTl.slotStarts,
-      totalCount: pillarRecords.length,
-      entryRanks: resolvedEntryRanks,
-      settings: entranceSettings,
-    });
-    if (shakeRx !== 0 || shakeRy !== 0 || shakeRz !== 0) {
-      camera.rotateX(shakeRx);
-      camera.rotateY(shakeRy);
-      camera.rotateZ(shakeRz);
+    if (
+      entranceSettings.mode === 'dropFromAbove' &&
+      entranceSettings.shakeEnabled &&
+      entranceSettings.shakeAmountDeg > 0
+    ) {
+      const [sPitch, sYaw, sRoll] = evaluateEntranceCameraMicroShake({
+        time: t,
+        slotStarts: activeTl.slotStarts,
+        totalCount: pillarRecords.length,
+        entryRanks: resolvedEntryRanks,
+        settings: entranceSettings,
+      });
+      if (Math.abs(sPitch) > 1e-7 || Math.abs(sYaw) > 1e-7 || Math.abs(sRoll) > 1e-7) {
+        camera.rotateX(sPitch);
+        camera.rotateY(sYaw);
+        camera.rotateZ(sRoll);
+      }
     }
 
     cinematicEnv.skyUniforms.uTime.value = skyCfg.cloudDrift ? t : 0;
@@ -4299,6 +4702,7 @@ export function createVideoStudioEngine(
         ),
         settings: entranceSettings,
         layoutMaxSpan: layoutBounds.maxSpan,
+        labelStackHeight: rec.labelStackHeight,
       })
     );
 
@@ -4336,9 +4740,9 @@ export function createVideoStudioEngine(
       box.halfD = heightPlan.unitCubeSide * 0.55;
       box.height = heightPlan.unitCubeSide + 1.2;
     }
-    const maxShadowDist = Math.max(175, layoutBounds.maxSpan * 2.2);
-    let nextFxSlotIdx = 0;
+    const maxShadowDist = Math.max(175, Math.max(layoutBounds.maxSpan, layoutBounds.maxH) * 2.2);
 
+    let usedEntranceFxCount = 0;
     for (let i = 0; i < pillarRecords.length; i++) {
       const rec = pillarRecords[i];
       const ev = entranceEvals[i];
@@ -4367,6 +4771,43 @@ export function createVideoStudioEngine(
       rec.pShadowMat.opacity = clamp(contactAoMat.opacity * rec.lastShadowOpacityScale, 0, 0.95);
       rec.pShadow.visible = contactAoMat.visible && rec.lastShadowVisible;
 
+      // Render floor aperture ring / dust puff FX only for riseFromUnderground and dropFromAbove
+      const needsFx =
+        ev.openingRingProgress > 0.01 || ev.impactDustAge >= 0 || ev.undergroundDustAge >= 0;
+      if (needsFx && usedEntranceFxCount < entranceFxSlots.length) {
+        const slot = entranceFxSlots[usedEntranceFxCount++];
+        slot.group.visible = true;
+        slot.group.position.set(rec.placement.x + ev.offsetX, 0, rec.placement.z + ev.offsetZ);
+        const fxSpan = Math.max(rec.dims.width, rec.dims.depth) * boost;
+        if (ev.openingRingProgress > 0.01) {
+          slot.apertureMesh.visible = true;
+          const apScale = fxSpan * (1.06 + 0.14 * ev.openingRingProgress);
+          slot.apertureMesh.scale.set(apScale, apScale, 1);
+          slot.apertureMat.opacity = clamp(ev.openingRingProgress * 0.88, 0, 0.9);
+        }
+        const dustAge = ev.impactDustAge >= 0 ? ev.impactDustAge : ev.undergroundDustAge;
+        if (dustAge >= 0 && dustAge <= 1) {
+          slot.impactRingMesh.visible = true;
+          const ringScale = fxSpan * (1.1 + dustAge * (ev.impactDustAge >= 0 ? 1.55 : 0.9));
+          slot.impactRingMesh.scale.set(ringScale, ringScale, 1);
+          slot.impactRingMat.opacity = clamp((1 - dustAge) * (ev.impactDustAge >= 0 ? 0.8 : 0.45), 0, 0.85);
+          for (let d = 0; d < slot.dustSprites.length; d++) {
+            const sp = slot.dustSprites[d];
+            const ang = (d / slot.dustSprites.length) * Math.PI * 2 + i * 0.7;
+            const rad = fxSpan * (0.52 + dustAge * (ev.impactDustAge >= 0 ? 0.85 : 0.48));
+            sp.visible = true;
+            sp.position.set(
+              Math.cos(ang) * rad,
+              0.22 + dustAge * (ev.impactDustAge >= 0 ? 0.85 : 0.45),
+              Math.sin(ang) * rad
+            );
+            const spSize = fxSpan * (0.28 + dustAge * 0.22);
+            sp.scale.set(spSize, spSize, 1);
+            slot.dustMats[d].opacity = clamp((1 - dustAge) * (ev.impactDustAge >= 0 ? 0.65 : 0.4), 0, 0.7);
+          }
+        }
+      }
+
       const curH = ev.curHeight;
       const startVal = ev.counterProgressOverride !== null ? 0 : baseValues[i];
 
@@ -4375,7 +4816,10 @@ export function createVideoStudioEngine(
         activeHeroH = Math.max(0.5, curH + ev.offsetY);
       }
 
-      const topWorldY = Math.max(0, (curH + ev.offsetY + 6.5) * boost);
+      const topWorldY = Math.max(
+        0,
+        (curH + ev.offsetY + Math.max(6.5, rec.dims.width * 1.3)) * boost
+      );
       const halfSpan = Math.max(rec.dims.width, rec.dims.depth) * boost * 0.65 + 0.9;
       _bbox.min.set(
         rec.placement.x + ev.offsetX - halfSpan,
@@ -4389,7 +4833,9 @@ export function createVideoStudioEngine(
       );
       const inFrustum = _frustum.intersectsBox(_bbox);
       const distCam = camera.position.distanceTo(rec.root.position);
-      const lodFull = inFrustum && (distCam < 105 || isOverview);
+      const lodFull =
+        inFrustum &&
+        (distCam < Math.max(105, maxShadowDist * 0.45) || isOverview || i === activeHeroIdx);
       const visibleAboveFloor = curH + ev.offsetY > 0.05;
       const shadowNeeded =
         visibleAboveFloor &&
@@ -4407,79 +4853,6 @@ export function createVideoStudioEngine(
         box.halfW = rec.dims.width * boost * 0.52 * ev.scaleXZ;
         box.halfD = rec.dims.depth * boost * 0.52 * ev.scaleXZ;
         box.height = Math.max(0.6, (curH + ev.offsetY + 4.2) * boost);
-      }
-
-      // Cheap pooled entrance FX (underground opening mask, dust puff, drop ring, tileBuild cascade chips)
-      const needsFx =
-        fxEnabled &&
-        nextFxSlotIdx < MAX_ENTRANCE_FX &&
-        (ev.openingRingProgress > 0.01 ||
-          ev.impactDustAge >= 0 ||
-          ev.undergroundDustAge >= 0 ||
-          (ev.tileBuildProgress >= 0 && ev.tileBuildProgress < 0.995));
-      if (needsFx) {
-        const slot = entranceFxSlots[nextFxSlotIdx++];
-        slot.group.visible = true;
-        slot.group.position.set(rec.placement.x + ev.offsetX, 0, rec.placement.z + ev.offsetZ);
-        slot.group.rotation.y = rec.placement.rotY;
-        slot.group.scale.setScalar(boost);
-
-        if (ev.openingRingProgress > 0.01) {
-          slot.apertureMesh.visible = true;
-          const rScale = 0.85 + 0.34 * ev.openingRingProgress;
-          slot.apertureMesh.scale.set(rec.dims.width * rScale, rec.dims.depth * rScale, 1);
-          slot.apertureMat.opacity = clamp(ev.openingRingProgress * 0.95, 0, 0.95);
-        }
-
-        const dustAge = ev.impactDustAge >= 0 ? ev.impactDustAge : ev.undergroundDustAge;
-        const isImpactDust = ev.impactDustAge >= 0;
-        if (dustAge >= 0) {
-          const dP = clamp(dustAge / ENTRANCE_DUST_DURATION_SEC, 0, 1);
-          if (isImpactDust) {
-            slot.impactRingMesh.visible = true;
-            const ringSpan = Math.max(rec.dims.width, rec.dims.depth) * (1.1 + dP * 1.45);
-            slot.impactRingMesh.scale.set(ringSpan, ringSpan, 1);
-            slot.impactRingMat.opacity = Math.pow(1 - dP, 1.5) * 0.72;
-          }
-          const numDust = isImpactDust ? 8 : 6;
-          for (let d = 0; d < numDust; d++) {
-            const ang = (d / numDust) * Math.PI * 2 + (i % 5) * 0.41;
-            const radial =
-              Math.max(rec.dims.width, rec.dims.depth) * 0.54 +
-              dP * (isImpactDust ? 4.4 : 2.3);
-            const sp = slot.dustSprites[d];
-            sp.visible = true;
-            sp.position.set(
-              Math.cos(ang) * radial,
-              0.24 + Math.sin(dP * Math.PI) * (isImpactDust ? 1.15 : 0.78),
-              Math.sin(ang) * radial
-            );
-            const puffScale = (isImpactDust ? 1.4 : 0.95) * (0.65 + dP * 1.35);
-            sp.scale.set(puffScale, puffScale, 1);
-            slot.dustMats[d].opacity = Math.pow(1 - dP, 1.65) * (isImpactDust ? 0.56 : 0.38);
-          }
-        }
-
-        if (ev.tileBuildProgress >= 0 && ev.tileBuildProgress < 0.995) {
-          const rowStep = ev.tileBuildProgress * ev.tileBuildRows;
-          const rowLocal = rowStep - Math.floor(rowStep);
-          const chipH = Math.min(0.55, Math.max(0.24, (rec.targetHeight / Math.max(4, ev.tileBuildRows)) * 0.52));
-          const chipW = Math.min(0.85, Math.max(0.36, rec.dims.width * 0.2));
-          const chipD = Math.min(0.85, Math.max(0.36, rec.dims.depth * 0.2));
-          for (let c = 0; c < 4; c++) {
-            const phase = clamp(rowLocal * 1.5 - c * 0.14, 0, 1);
-            if (phase <= 0 || phase >= 1) continue;
-            const cm = slot.tileChips[c];
-            cm.visible = true;
-            slot.tileChipMats[c].color.set(rec.entry.accentColor);
-            slot.tileChipMats[c].roughness = 0.22;
-            const cx = (c % 2 === 0 ? -1 : 1) * rec.dims.width * 0.32;
-            const cz = (c < 2 ? 1 : -1) * rec.dims.depth * 0.32;
-            const drop = (1 - phase) * (1.25 + c * 0.18);
-            cm.scale.set(chipW * (0.6 + 0.4 * phase), chipH, chipD * (0.6 + 0.4 * phase));
-            cm.position.set(cx, curH + drop, cz);
-          }
-        }
       }
 
       const mysteryRevealTime = rec.entry.isMysteryReveal
@@ -4501,13 +4874,19 @@ export function createVideoStudioEngine(
         revealGlow * 0.95
       );
       const hlScale = 1 + 0.048 * hlW;
-      rec.bodyMesh.scale.set(hlScale, curH, hlScale);
-      rec.bodyMesh.position.y = curH / 2;
+      // Animate real geometry height with bottom fixed at y = 0 and world-space UVs locked (never non-uniform scale.y)
+      rec.shaftData.updateHeight(curH);
+      rec.bodyMesh.scale.set(hlScale, 1, hlScale);
+      rec.bodyMesh.position.y = 0;
 
       if (hlW > 0.03) {
         rec.highlightEdgeMesh.visible = true;
-        rec.highlightEdgeMesh.scale.set(hlScale * 1.008, curH, hlScale * 1.008);
-        rec.highlightEdgeMesh.position.y = curH / 2;
+        rec.highlightEdgeMesh.scale.set(
+          hlScale * 1.008,
+          curH / Math.max(0.05, rec.targetHeight),
+          hlScale * 1.008
+        );
+        rec.highlightEdgeMesh.position.y = 0;
         rec.highlightEdgeMat.opacity = clamp(hlW * 0.96, 0, 1);
       } else {
         rec.highlightEdgeMesh.visible = false;
@@ -4533,8 +4912,7 @@ export function createVideoStudioEngine(
         rec.syncStyleHeight?.(curH);
         if (isBoldTiles) {
           rec.topAssembly.position.y = curH;
-          const headLift = Math.max(0, Math.abs(rec.boldPanelData?.panel.panelBottomOffset ?? 4.93) + 0.24 + ratioPad - curH);
-          rec.displayHeadGroup.position.y = headLift;
+          rec.displayHeadGroup.position.y = 0;
         } else {
           rec.topAssembly.position.y = curH - (isCashTheme ? 0.04 : 0.12);
           const headLift = Math.max(
@@ -4548,12 +4926,12 @@ export function createVideoStudioEngine(
           }
         }
       } else if (isBoldTiles) {
-        // Keep square ceramic/metal tiles undistorted on EVERY pillar height & side face
+        // World-space UVs keep uv.y in world units [0..curH], so repeat.y stays 1 / TILE_WORLD_SPAN
         const frontW = Math.max(0.5, rec.dims.width - 0.13);
         const sideD = Math.max(0.5, rec.dims.depth - 0.13);
         const repFrontX = frontW / TILE_WORLD_SPAN;
         const repSideX = sideD / TILE_WORLD_SPAN;
-        const repY = curH / TILE_WORLD_SPAN;
+        const repY = 1 / TILE_WORLD_SPAN;
         rec.clonedTex.repeat.set(repFrontX, repY);
         rec.clonedNormal.repeat.set(repFrontX, repY);
         rec.clonedRough.repeat.set(repFrontX, repY);
@@ -4563,17 +4941,16 @@ export function createVideoStudioEngine(
           rec.clonedSideRough.repeat.set(repSideX, repY);
         }
         rec.topAssembly.position.y = curH;
-        const headLift = Math.max(0, Math.abs(rec.boldPanelData?.panel.panelBottomOffset ?? 4.93) + 0.24 + ratioPad - curH);
-        rec.displayHeadGroup.position.y = headLift;
+        rec.displayHeadGroup.position.y = 0;
       } else {
         const repX = rec.dims.widthScale;
         const effectiveTileH =
           cashWorldScale < 0.999 ? CASH_TILE_WORLD_HEIGHT * 1.1 : CASH_TILE_WORLD_HEIGHT;
         const repY = isCashTheme
-          ? Math.max(0.08, curH / effectiveTileH)
+          ? 1 / effectiveTileH
           : config.theme === 'skyscraper'
-            ? Math.max(0.6, curH / 5.2)
-            : Math.max(1, curH / 3.2);
+            ? 1 / 5.2
+            : 1 / 3.2;
         rec.clonedTex.repeat.set(repX, repY);
         rec.clonedNormal.repeat.set(repX, repY);
         rec.clonedRough.repeat.set(repX, repY);
@@ -4598,8 +4975,8 @@ export function createVideoStudioEngine(
         }
       }
 
-      rec.displayHeadGroup.scale.set(ev.labelScale, ev.labelScale, 1);
-      rec.displayHeadGroup.visible = ev.labelScale > 0.02;
+      rec.displayHeadGroup.scale.set(1, 1, 1);
+      rec.displayHeadGroup.visible = true;
 
       if (rec.stepLineGroup) {
         rec.stepLineGroup.visible = curH >= (rec.prevTargetHeight ?? 0) - 0.04;
@@ -4613,29 +4990,20 @@ export function createVideoStudioEngine(
       rec.poleGroup.scale.setScalar(rec.basePoleScale * distBoost);
       const extraFlagClearanceY = (distBoost - 1) * rec.actualPoleH * rec.basePoleScale;
 
-      // Gentle slow float up/down + small focus pop for 3D rank number (shifts cleanly above magnified distant flag)
-      const floatY = Math.sin(t * 1.65 + i * 0.85) * 0.09;
-      const rankRevealT = rec.entry.isMysteryReveal ? mysteryRevealTime : start;
-      const popPhase = t < rankRevealT ? 0 : clamp((t - rankRevealT) / 0.55, 0, 1);
-      const focusPop =
-        t >= rankRevealT && popPhase < 1
-          ? 1 + Math.sin(popPhase * Math.PI) * Math.pow(1 - popPhase, 0.35) * (rec.entry.isMysteryReveal ? 0.32 : 0.2)
-          : 1;
-      rec.rankFloatGroup.visible = rec.hasRankBadge && !isMysteryMasked;
-      rec.rankFloatGroup.position.y = rec.rankBaseY + extraFlagClearanceY + floatY;
-      rec.rankFloatGroup.scale.setScalar(focusPop);
+      // 3D rank number sits fixed ON the pillar top face (no floating, fading, pop or bounce)
+      rec.rankFloatGroup.visible = rankStyleCfg.style === 'top3d' && rec.hasRankBadge;
+      rec.rankFloatGroup.position.set(rec.rankPosX, rec.rankBaseY, rec.rankPosZ);
+      rec.rankFloatGroup.rotation.set(0, 0, 0);
+      rec.rankFloatGroup.scale.setScalar(1);
       if (rec.mysteryTopGroup) {
         rec.mysteryTopGroup.visible = isMysteryMasked;
-        rec.mysteryTopGroup.position.y = rec.rankBaseY + extraFlagClearanceY + floatY;
+        rec.mysteryTopGroup.position.y = rec.rankBaseY + extraFlagClearanceY;
       }
       if (rec.scaleBadgeMesh) {
-        rec.scaleBadgeMesh.position.y = rec.rankBaseY + rec.rankH * 0.14 + extraFlagClearanceY + floatY * 0.5;
+        rec.scaleBadgeMesh.position.y = rec.rankBaseY + rec.rankH * 0.14 + extraFlagClearanceY;
       }
       if (rec.entry.isMysteryReveal) {
         rec.rankFaceMat.emissiveIntensity = rec.rankPal.emissiveIntensity + revealGlow * 1.45;
-      }
-      if (rec.calloutGroup) {
-        rec.calloutGroup.position.y = rec.calloutBaseOffsetY + extraFlagClearanceY;
       }
 
       if (mysteryFlagTex && rec.entry.isMysteryReveal) {
@@ -4644,6 +5012,14 @@ export function createVideoStudioEngine(
           rec.flagMat.map = wantMap;
           rec.flagMat.emissiveMap = wantMap;
           rec.flagMat.needsUpdate = true;
+          rec.applyRoofFlagLayout?.(
+            isMysteryMasked
+              ? { aspectRatio: DEFAULT_FLAG_ASPECT_RATIO, hasTransparentCutout: false }
+              : rec.realFlagMeta ?? {
+                  aspectRatio: DEFAULT_FLAG_ASPECT_RATIO,
+                  hasTransparentCutout: false,
+                }
+          );
         }
       }
 
@@ -4662,21 +5038,22 @@ export function createVideoStudioEngine(
         if (isBoldTiles) {
           if (isMysteryMasked) {
             updateMysteryFlagPanelCanvas(rec.headerCanvas);
+            rec.boldPanelData?.applyFrontFlagLayout?.(DEFAULT_FLAG_ASPECT_RATIO, false);
           } else {
-            updateBoldTilesFlagPanelCanvas(
+            const res = updateBoldTilesFlagPanelCanvas(
               rec.headerCanvas,
               rec.entry,
               config,
               imageCache,
               videoFrame
             );
+            rec.boldPanelData?.applyFrontFlagLayout?.(
+              res.aspectRatio,
+              res.hasTransparentCutout
+            );
           }
           if (rec.boldPanelData) {
-            rec.boldPanelData.name3DLine.setText(
-              isMysteryMasked ? 'MYSTERY #1' : rec.entry.name.toUpperCase(),
-              rec.boldPanelData.nameMaxW,
-              0.055
-            );
+            rec.boldPanelData.applyNameText(isMysteryMasked ? 'MYSTERY #1' : rec.entry.name);
             if (!config.dynamicMoneyScaleUnits) {
               updateBoldTilesTextStripCanvas(
                 rec.boldPanelData.unitCanvas,
@@ -4696,7 +5073,37 @@ export function createVideoStudioEngine(
             videoFrame
           );
         }
-        rec.headerTex.needsUpdate = true;
+        if (
+          rec.headerCanvas.width !== rec.headerTexW ||
+          rec.headerCanvas.height !== rec.headerTexH
+        ) {
+          const oldTex = rec.headerTex;
+          const nextTex = new THREE.CanvasTexture(rec.headerCanvas);
+          nextTex.colorSpace = THREE.SRGBColorSpace;
+          nextTex.wrapS = THREE.ClampToEdgeWrapping;
+          nextTex.wrapT = THREE.ClampToEdgeWrapping;
+          nextTex.generateMipmaps = oldTex.generateMipmaps;
+          nextTex.minFilter = oldTex.minFilter;
+          nextTex.magFilter = oldTex.magFilter;
+          nextTex.anisotropy = oldTex.anisotropy;
+          nextTex.needsUpdate = true;
+          rec.headerTex = nextTex;
+          rec.headerTexW = rec.headerCanvas.width;
+          rec.headerTexH = rec.headerCanvas.height;
+          if (rec.boldPanelData) {
+            const fMat = rec.boldPanelData.flagPanelMesh.material as THREE.MeshBasicMaterial;
+            fMat.map = nextTex;
+            fMat.needsUpdate = true;
+          } else if (rec.headerMatRef) {
+            rec.headerMatRef.map = nextTex;
+            rec.headerMatRef.emissiveMap = nextTex;
+            rec.headerMatRef.needsUpdate = true;
+          }
+          oldTex.dispose();
+          disposables.push(nextTex);
+        } else {
+          rec.headerTex.needsUpdate = true;
+        }
       }
 
       // Finish 3D number count-up strictly within <= 0.85s (or synced with countUpSync / mystery reveal / intro hook)
@@ -4737,7 +5144,12 @@ export function createVideoStudioEngine(
           }
         }
       } else if (config.dynamicMoneyScaleUnits) {
-        const curVal = computeDynamicMoneyStepValue(startVal, rec.entry.value, counterP);
+        const curVal = computeDynamicMoneyStepValue(
+          startVal,
+          rec.entry.value,
+          counterP,
+          ev.counterProgressOverride !== null
+        );
         const { numText, unitLine } = formatDynamicMoneyValue(curVal);
         const sig = `${numText}_${unitLine}`;
         if (rec.lastFormattedVal !== sig) {
@@ -4754,7 +5166,12 @@ export function createVideoStudioEngine(
           }
         }
       } else {
-        const curVal = computeCounterStepValue(startVal, rec.entry.value, counterP);
+        const curVal = computeCounterStepValue(
+          startVal,
+          rec.entry.value,
+          counterP,
+          ev.counterProgressOverride !== null
+        );
         const curFormatted = formatStableCounterValue(curVal, rec.entry.value);
         if (rec.lastFormattedVal !== curFormatted) {
           rec.lastDisplayedVal = curVal;
@@ -4764,35 +5181,6 @@ export function createVideoStudioEngine(
             : Math.min(rec.dims.width * 0.88, 4.15 * Math.max(1, rec.dims.widthScale * 0.76));
           const { numberSuffix } = splitDisplayUnitSuffix(config.unitSuffix);
           rec.number3DLine.setText(`${config.unitPrefix}${curFormatted}${numberSuffix}`, textMaxW, 0.055);
-        }
-      }
-
-      if (rec.calloutGroup && rec.calloutCanvas && rec.calloutTex && (rec.entry.callout || rec.entry.subBadge)) {
-        const callStart = rec.entry.isMysteryReveal
-          ? mysteryRevealTime + Math.max(3.0, rec.entry.revealHoldSec ?? 3.0)
-          : typeof rec.entry.durationSec === 'number'
-            ? start + Math.min(2.6, dur * 0.24)
-            : start + Math.min(0.45, dur * 0.2);
-        const cP = t < callStart ? 0 : clamp((t - callStart) / 0.34, 0, 1);
-        rec.calloutGroup.visible = lodFull && cP > 0.01;
-        rec.calloutGroup.scale.setScalar(cP <= 0.01 ? 0.001 : 1 - Math.pow(1 - cP, 3));
-        if (rec.calloutGroup.visible) {
-          const typeRatio = rec.entry.callout
-            ? clamp((t - callStart) / 0.55, 0.22, 1)
-            : 1;
-          const totalChars = rec.entry.callout ? rec.entry.callout.length : 1;
-          const chars = Math.round(totalChars * typeRatio);
-          if (chars !== rec.lastCalloutChars) {
-            rec.lastCalloutChars = chars;
-            updateCalloutCanvas(
-              rec.calloutCanvas,
-              rec.entry.callout,
-              rec.entry.subBadge,
-              typeRatio,
-              config.theme
-            );
-            rec.calloutTex.needsUpdate = true;
-          }
         }
       }
     }
@@ -4825,7 +5213,7 @@ export function createVideoStudioEngine(
           Math.abs(diff) > maxAngleAway
             ? relCamYaw - Math.sign(diff) * maxAngleAway
             : blendedYaw;
-        rec.rankFloatGroup.rotation.set(0, finalLocalYaw, 0);
+        rec.rankFloatGroup.rotation.set(0, 0, 0);
         if (rec.mysteryTopGroup) {
           rec.mysteryTopGroup.rotation.set(0, finalLocalYaw, 0);
         }
@@ -4834,13 +5222,12 @@ export function createVideoStudioEngine(
         }
       }
 
-      if (isBoldTiles && rec.calloutGroup && rec.calloutGroup.visible) {
-        // Keep every Bold Tiles fact card strictly level (yaw-only toward camera XZ, zero pitch/roll tilt)
+      if (isBoldTiles && rec.boldPanelData?.panel.isBillboard && rec.root.visible) {
         const targetYaw = Math.atan2(
           camera.position.x - rec.placement.x,
-          camera.position.z - (rec.placement.z - rec.dims.depth * 0.22)
+          camera.position.z - rec.placement.z
         );
-        rec.calloutGroup.rotation.set(0, targetYaw - rec.placement.rotY, 0);
+        rec.boldPanelData.labelMountGroup.rotation.set(0, targetYaw - rec.placement.rotY, 0);
       }
     }
 
@@ -4852,7 +5239,7 @@ export function createVideoStudioEngine(
     if (citySkyline) {
       citySkyline.group.position.set(snapX, 0, snapZ);
     }
-    if (floorReflUniforms.uTime) {
+    if (floorReflUniforms?.uTime) {
       floorReflUniforms.uTime.value = t;
     }
     const camDist = Math.hypot(pose.pos[0] - pose.look[0], pose.pos[1], pose.pos[2] - pose.look[2]);
@@ -4865,26 +5252,13 @@ export function createVideoStudioEngine(
       scene.fog.near = fb.near;
       scene.fog.far = fb.far;
     }
-    floorReflUniforms.uReflFadeStart.value = isBoldTiles || useCustomLook
-      ? Math.max(24, camDist * 0.72)
-      : Math.max(45, camDist * 0.95);
-    floorReflUniforms.uReflFadeEnd.value = isBoldTiles || useCustomLook
-      ? Math.max(92, camDist * 2.2)
-      : Math.max(195, camDist * 3.8);
-    floorReflUniforms.uHorizonFadeStart.value = useCustomLook
-      ? look.floorDef.id === 'studioCyc'
-        ? Math.max(48, camDist * 1.1)
-        : Math.max(115, camDist * 2.1)
-      : isBoldTiles
-        ? Math.max(115, camDist * 2.1)
-        : Math.max(145, camDist * 2.5);
-    floorReflUniforms.uHorizonFadeEnd.value = useCustomLook
-      ? look.floorDef.id === 'studioCyc'
-        ? Math.max(180, camDist * 3.2)
-        : Math.max(380, camDist * 5.6)
-      : isBoldTiles
-        ? Math.max(380, camDist * 5.6)
-        : Math.max(420, camDist * 6.5);
+    applyFloorFadeUniforms(
+      floorReflUniforms,
+      camDist,
+      isBoldTiles,
+      useCustomLook,
+      useCustomLook ? look.floorDef.id : undefined
+    );
 
     const activeRec = pillarRecords[activeHeroIdx];
     const tightBounds =
@@ -4995,9 +5369,9 @@ export function createVideoStudioEngine(
 
     const styleWantsSubtleBloom =
       useCustomLook &&
-      (look.pillarStyle === 'neonWireframe' ||
-        look.pillarStyle === 'goldBars' ||
-        look.pillarStyle === 'holographic');
+      (look.pillarStyle === 'neonGrid' ||
+        look.pillarStyle === 'polishedMetal' ||
+        look.pillarStyle === 'frostedGlass');
 
     const allowPostInPreset = !isQuickTest && (presetSpec.postEnabled || isFullExport);
     const activePostPipeline =
@@ -5260,9 +5634,6 @@ export function createVideoStudioEngine(
             const isHi = wordCounter === highlightIdx;
             if (isHi) {
               ctx2d.save();
-              ctx2d.shadowColor = 'rgba(0,0,0,0.45)';
-              ctx2d.shadowBlur = Math.round(10 * uiScale);
-              ctx2d.shadowOffsetY = Math.round(3 * uiScale);
               ctx2d.fillStyle = '#dc2626';
               ctx2d.beginPath();
               ctx2d.roundRect(
@@ -5277,14 +5648,9 @@ export function createVideoStudioEngine(
             }
 
             ctx2d.save();
-            ctx2d.shadowColor = 'rgba(0,0,0,0.55)';
-            ctx2d.shadowBlur = Math.round(10 * uiScale);
-            ctx2d.shadowOffsetY = Math.round(3 * uiScale);
             ctx2d.strokeStyle = '#09090b';
             ctx2d.lineWidth = outlineW;
             ctx2d.strokeText(word, curX, lineY);
-            ctx2d.shadowBlur = 0;
-            ctx2d.shadowOffsetY = 0;
             ctx2d.fillStyle = isHi ? '#ffffff' : titleCfg.textColor;
             ctx2d.fillText(word, curX, lineY);
             ctx2d.restore();
@@ -5331,9 +5697,6 @@ export function createVideoStudioEngine(
     if (titlePhase.pillAlpha > 0.01 && pillRect.lines.length > 0) {
       ctx2d.save();
       ctx2d.globalAlpha = clamp(titlePhase.pillAlpha, 0, 1);
-      ctx2d.shadowColor = 'rgba(0,0,0,0.42)';
-      ctx2d.shadowBlur = Math.round(12 * uiScale);
-      ctx2d.shadowOffsetY = Math.round(3 * uiScale);
       ctx2d.fillStyle = 'rgba(15, 23, 42, 0.80)';
       ctx2d.beginPath();
       ctx2d.roundRect(
@@ -5344,8 +5707,6 @@ export function createVideoStudioEngine(
         Math.round(10 * uiScale)
       );
       ctx2d.fill();
-      ctx2d.shadowBlur = 0;
-      ctx2d.shadowOffsetY = 0;
       ctx2d.strokeStyle = 'rgba(255, 255, 255, 0.16)';
       ctx2d.lineWidth = Math.max(1, uiScale);
       ctx2d.stroke();
@@ -5354,9 +5715,6 @@ export function createVideoStudioEngine(
       ctx2d.fillStyle = titleCfg.textColor;
       ctx2d.textAlign = 'left';
       ctx2d.textBaseline = 'middle';
-      ctx2d.shadowColor = 'rgba(0,0,0,0.55)';
-      ctx2d.shadowBlur = Math.round(4 * uiScale);
-      ctx2d.shadowOffsetY = Math.round(1 * uiScale);
 
       const contentH = pillRect.lines.length * pillRect.lineHeightPx;
       const startY = pillRect.y + (pillRect.height - contentH) * 0.5 + pillRect.lineHeightPx * 0.5;
@@ -5457,29 +5815,178 @@ export function createVideoStudioEngine(
       }
     }
 
-    // Subtle bottom-left "NOT TO SCALE" indicator whenever heights are non-linear or capped
-    if (heightPlan.isNotToScale && heightPlan.showNotToScaleTag && !popOpeningState.visible && !isOutro) {
+    // Subtle bottom-left "NOT TO SCALE" (when non-linear/capped) or optional "TRUE SCALE" tag (default OFF)
+    let ntsRect: ScreenRect | null = null;
+    const showNotToScale =
+      heightPlan.isNotToScale && heightPlan.showNotToScaleTag && !popOpeningState.visible && !isOutro;
+    const showTrueScale =
+      !heightPlan.isNotToScale &&
+      heightPlan.isTrueScale &&
+      heightPlan.showTrueScaleTag &&
+      !popOpeningState.visible &&
+      !isOutro;
+    if (showNotToScale || showTrueScale) {
       const ntsFontPx = Math.max(11, Math.round(12 * uiScale));
       ctx2d.save();
       ctx2d.font = `700 ${ntsFontPx}px ${STUDIO_FONT}`;
-      const label = 'NOT TO SCALE';
+      const label = showTrueScale ? 'TRUE SCALE' : 'NOT TO SCALE';
       const padX = Math.round(10 * uiScale);
       const boxH = Math.round(24 * uiScale);
       const boxW = Math.round(ctx2d.measureText(label).width) + padX * 2;
       const bx = safeX;
       const by = height - safeY - boxH;
-      ctx2d.fillStyle = 'rgba(9, 9, 11, 0.72)';
-      ctx2d.strokeStyle = 'rgba(255, 255, 255, 0.22)';
+      ntsRect = { x: bx, y: by, width: boxW, height: boxH };
+      ctx2d.fillStyle = showTrueScale ? 'rgba(6, 78, 59, 0.72)' : 'rgba(9, 9, 11, 0.72)';
+      ctx2d.strokeStyle = showTrueScale ? 'rgba(52, 211, 153, 0.45)' : 'rgba(255, 255, 255, 0.22)';
       ctx2d.lineWidth = Math.max(1, uiScale);
       ctx2d.beginPath();
       ctx2d.roundRect(bx, by, boxW, boxH, Math.round(6 * uiScale));
       ctx2d.fill();
       ctx2d.stroke();
-      ctx2d.fillStyle = 'rgba(244, 244, 245, 0.92)';
+      ctx2d.fillStyle = showTrueScale ? 'rgba(209, 250, 229, 0.95)' : 'rgba(244, 244, 245, 0.92)';
       ctx2d.textAlign = 'center';
       ctx2d.textBaseline = 'middle';
       ctx2d.fillText(label, bx + boxW * 0.5, by + boxH * 0.54);
       ctx2d.restore();
+    }
+
+    // Optional Info Corner Card (default OFF; 22% frame width, dark translucent, 1-2 lines, 3.5s slide-in)
+    if (
+      activeConfig.infoCardEnabled &&
+      isPillars &&
+      !isOverview &&
+      !isOutro &&
+      !popOpeningState.visible &&
+      activeHeroIdx >= 0
+    ) {
+      const infoEval = evaluateInfoCardState({
+        t,
+        timeline: activeTl,
+        items: activeConfig.items,
+        activeIdx: activeHeroIdx,
+        enabled: true,
+        uiScale,
+      });
+      if (infoEval.visible && infoEval.text) {
+        const cardW = Math.max(Math.round(170 * uiScale), Math.round(width * 0.22));
+        const padX = Math.round(14 * uiScale);
+        const padY = Math.round(10 * uiScale);
+        const fontPx = Math.max(12, Math.round((aspect < 1 ? 13 : 14) * uiScale));
+        const maxTextW = Math.max(80, cardW - padX * 2);
+
+        ctx2d.save();
+        ctx2d.font = `600 ${fontPx}px ${STUDIO_FONT}`;
+        const rawWords = infoEval.text.split(/\s+/);
+        const lines: string[] = [];
+        let curLine = '';
+        for (const w of rawWords) {
+          const test = curLine ? `${curLine} ${w}` : w;
+          if (ctx2d.measureText(test).width > maxTextW && curLine) {
+            lines.push(curLine);
+            curLine = w;
+            if (lines.length === 1) {
+              // Keep card strictly 1-2 lines; pack remaining neatly if needed
+            }
+          } else {
+            curLine = test;
+          }
+        }
+        if (curLine) lines.push(curLine);
+        const drawLines = lines.slice(0, 2);
+        const lineH = Math.round(fontPx * 1.32);
+        const cardH = padY * 2 + drawLines.length * lineH;
+
+        const hudReserved: ScreenRect[] = [watermarkBounds];
+        if (titlePhase.pillAlpha > 0.05 && pillRect.lines.length > 0) {
+          hudReserved.push({
+            x: pillRect.x,
+            y: pillRect.y,
+            width: pillRect.width,
+            height: pillRect.height,
+          });
+        }
+        if (ntsRect) hudReserved.push(ntsRect);
+
+        // Project focused pillar label bounding box to screen space to avoid ever covering it
+        let focusedLabelRect: ScreenRect | null = null;
+        if (activeRec && activeRec.root.visible) {
+          const bp = activeRec.boldPanelData?.panel;
+          const halfLblW = activeRec.dims.width * 0.52;
+          const topYWorld = activeRec.topAssembly.position.y + (bp ? bp.panelTopOffset : -0.1);
+          const botYWorld = Math.max(
+            0,
+            activeRec.topAssembly.position.y + (bp ? bp.panelBottomOffset : -4.2)
+          );
+          const frontZ = activeRec.dims.depth * 0.55;
+          camera.updateMatrixWorld();
+          let minSX = Infinity;
+          let maxSX = -Infinity;
+          let minSY = Infinity;
+          let maxSY = -Infinity;
+          for (const lx of [-halfLblW, halfLblW]) {
+            for (const ly of [botYWorld, topYWorld]) {
+              _vec3C
+                .set(lx, ly, frontZ)
+                .applyMatrix4(activeRec.root.matrixWorld)
+                .project(camera);
+              if (_vec3C.z >= -1 && _vec3C.z <= 1) {
+                const sx = (_vec3C.x * 0.5 + 0.5) * width;
+                const sy = (-_vec3C.y * 0.5 + 0.5) * height;
+                minSX = Math.min(minSX, sx);
+                maxSX = Math.max(maxSX, sx);
+                minSY = Math.min(minSY, sy);
+                maxSY = Math.max(maxSY, sy);
+              }
+            }
+          }
+          if (Number.isFinite(minSX) && maxSX > minSX && maxSY > minSY) {
+            focusedLabelRect = {
+              x: minSX,
+              y: minSY,
+              width: maxSX - minSX,
+              height: maxSY - minSY,
+            };
+          }
+        }
+
+        const infoPlacement = resolveInfoCardPlacement({
+          preferredCorner: normalizeInfoCardCorner(activeConfig.infoCardCorner),
+          canvasW: width,
+          canvasH: height,
+          safeX,
+          safeY,
+          uiScale,
+          cardW,
+          cardH,
+          hudReservedRects: hudReserved,
+          focusedLabelRect,
+        });
+
+        const drawX = infoPlacement.rect.x + infoPlacement.slideDirSign * infoEval.slideOffsetPx;
+        const drawY = infoPlacement.rect.y;
+        ctx2d.globalAlpha = infoEval.alpha;
+        ctx2d.shadowColor = 'rgba(0, 0, 0, 0.45)';
+        ctx2d.shadowBlur = Math.round(14 * uiScale);
+        ctx2d.shadowOffsetY = Math.round(4 * uiScale);
+        ctx2d.fillStyle = 'rgba(12, 14, 18, 0.84)';
+        ctx2d.beginPath();
+        ctx2d.roundRect(drawX, drawY, cardW, cardH, Math.round(10 * uiScale));
+        ctx2d.fill();
+        ctx2d.shadowBlur = 0;
+        ctx2d.shadowOffsetY = 0;
+        ctx2d.strokeStyle = 'rgba(255, 255, 255, 0.16)';
+        ctx2d.lineWidth = Math.max(1, uiScale);
+        ctx2d.stroke();
+
+        ctx2d.fillStyle = '#ffffff';
+        ctx2d.textAlign = 'left';
+        ctx2d.textBaseline = 'middle';
+        const firstLineY = drawY + padY + lineH * 0.5;
+        drawLines.forEach((ln, li) => {
+          ctx2d.fillText(ln, drawX + padX, firstLineY + li * lineH, maxTextW);
+        });
+        ctx2d.restore();
+      }
     }
 
     // Optional Closing Source attribution card during overview/outro

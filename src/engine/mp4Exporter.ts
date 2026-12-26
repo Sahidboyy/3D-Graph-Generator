@@ -99,205 +99,229 @@ export async function exportVideoToMP4(
     }
   };
 
+  let videoCodec: Awaited<ReturnType<typeof getFirstEncodableVideoCodec>> = null;
+  let audioCodec: Awaited<ReturnType<typeof getFirstEncodableAudioCodec>> = null;
+  let webCodecsUnavailableReason: string | null = null;
+  let renderedAudio: AudioBuffer | null = null;
+
   try {
     throwIfAborted();
-    let renderedAudio: AudioBuffer | null = null;
-    if (!isQuickTest && !muted) {
-      callbacks.onStatus(`Synthesizing synchronized audio track (${resTag} · ${fps}fps)...`);
-      renderedAudio = await renderOfflineAudioTrack(
-        config,
-        bgMusicBuffer,
-        muted,
-        musicVolume
+    if (typeof VideoEncoder !== 'function') {
+      webCodecsUnavailableReason = 'WebCodecs VideoEncoder unavailable in this browser';
+    } else {
+      const outputFormatProbe = new Mp4OutputFormat();
+      videoCodec = await getFirstEncodableVideoCodec(
+        outputFormatProbe.getSupportedVideoCodecs(),
+        { width, height }
       );
-      throwIfAborted();
-    }
-
-    const outputFormatProbe = new Mp4OutputFormat();
-    const videoCodec = await getFirstEncodableVideoCodec(
-      outputFormatProbe.getSupportedVideoCodecs(),
-      { width, height }
-    );
-    if (!videoCodec) {
-      throw new Error(`WebCodecs encoder unavailable for ${width}x${height}`);
-    }
-
-    const audioCodec = renderedAudio
-      ? await getFirstEncodableAudioCodec(outputFormatProbe.getSupportedAudioCodecs())
-      : null;
-    const isSoftGl = typeof document !== 'undefined' && detectSoftwareGl();
-    const segPlan = buildSegmentedExportPlan(exportDuration, fps, isQuickTest ? 1 : segments);
-    let totalSavedMb = 0;
-
-    for (let p = 0; p < segPlan.parts.length; p++) {
-      throwIfAborted();
-      const part = segPlan.parts[p];
-      const partName = isQuickTest
-        ? filename
-        : buildSegmentFileBaseName(
-            config.title,
-            aspectMode,
-            resolution,
-            fps,
-            part.partIndex,
-            part.totalParts
-          );
-
-      let outputFormat: Mp4OutputFormat | null = new Mp4OutputFormat();
-      let target: BufferTarget | null = new BufferTarget();
-      let output: Output | null = new Output({
-        format: outputFormat,
-        target,
-      });
-
-      const videoSource = new CanvasSource(canvas, {
-        codec: videoCodec,
-        quality: new Quality({ bitrate }),
-        latencyMode: isQuickTest || isSoftGl ? 'realtime' : 'quality',
-      });
-      output.addVideoTrack(videoSource);
-
-      let audioSource: AudioBufferSource | null = null;
-      if (audioCodec && renderedAudio) {
-        audioSource = new AudioBufferSource({
-          codec: audioCodec,
-          quality: new Quality({ bitrate: 192_000 }),
-        });
-        output.addAudioTrack(audioSource);
-      }
-
-      await output.start();
-      if (audioSource && renderedAudio) {
-        const sliceStart = startTime + part.startTime;
-        const partAudio =
-          part.totalParts > 1 || range
-            ? sliceAudioBuffer(renderedAudio, sliceStart, part.durationSec)
-            : renderedAudio;
-        await audioSource.add(partAudio);
-        audioSource.close();
-      }
-
-      const partTag = isQuickTest
-        ? 'Quick Test · '
-        : part.totalParts > 1
-          ? `Part ${p + 1}/${part.totalParts} · `
-          : '';
-      callbacks.onStatus(
-        `${partTag}Rendering ${isQuickTest ? 'Fast Preview' : 'Final quality'} · ${part.frameCount} frames (${width}x${height} ${fps}fps)...`
-      );
-
-      for (let localF = 0; localF < part.frameCount; localF++) {
-        throwIfAborted();
-        const globalF = part.startFrame + localF;
-        const sceneTime = startTime + globalF * segPlan.frameDuration;
-        const trackTime = localF * segPlan.frameDuration;
-        await renderAtTime(sceneTime);
-        await videoSource.add(trackTime, segPlan.frameDuration);
-        throwIfAborted();
-        callbacks.onProgress(Math.round(((globalF + 1) / segPlan.totalFrames) * 100));
-        await new Promise((r) => setTimeout(r, 0));
-      }
-
-      throwIfAborted();
-      videoSource.close();
-      await output.finalize();
-
-      const mp4Buffer = target.buffer;
-      if (!mp4Buffer) {
-        throw new Error(`Empty MP4 output buffer for ${partName}`);
-      }
-
-      const blob = new Blob([mp4Buffer], { type: 'video/mp4' });
-      totalSavedMb += blob.size / (1024 * 1024);
-      const url = URL.createObjectURL(blob);
-      const a = document.createElement('a');
-      a.href = url;
-      a.download = `${partName}.mp4`;
-      a.click();
-      setTimeout(() => URL.revokeObjectURL(url), 1000);
-
-      // Release references between parts so mobile browsers reclaim memory before next segment
-      target = null;
-      output = null;
-      outputFormat = null;
-      if (p < segPlan.parts.length - 1) {
-        callbacks.onStatus(`Saved ${partName}.mp4 — freeing memory before part ${p + 2}/${part.totalParts}...`);
-        await new Promise((r) => setTimeout(r, 120));
+      if (!videoCodec) {
+        webCodecsUnavailableReason = `WebCodecs encoder unavailable for ${width}x${height}`;
+      } else if (!isQuickTest && !muted) {
+        audioCodec = await getFirstEncodableAudioCodec(
+          outputFormatProbe.getSupportedAudioCodecs()
+        );
       }
     }
-    renderedAudio = null;
-
-    callbacks.onProgress(100);
-    callbacks.onStatus(
-      isQuickTest
-        ? `Quick Test MP4 ready (${width}×${height} · ${fps}fps, ${exportDuration.toFixed(1)}s, ${totalSavedMb.toFixed(1)} MB).`
-        : segPlan.parts.length > 1
-          ? `Exported ${segPlan.parts.length} MP4 parts (${resTag} · ${fps}fps, ${totalSavedMb.toFixed(1)} MB total).`
-          : `${resTag} ${fps}fps MP4 export complete (${totalSavedMb.toFixed(1)} MB).`
-    );
-  } catch (err) {
-    if (err instanceof DOMException && err.name === 'AbortError') {
+  } catch (probeErr) {
+    if (probeErr instanceof DOMException && probeErr.name === 'AbortError') {
       callbacks.onProgress(0);
       callbacks.onStatus('MP4 export cancelled.');
       return;
     }
+    webCodecsUnavailableReason =
+      probeErr instanceof Error ? probeErr.message : 'Unsupported WebCodecs';
+  }
 
-    const reason = err instanceof Error ? err.message : 'Unsupported WebCodecs';
-    callbacks.onStatus(`Using real-time ${fps}fps recorder fallback (${reason})...`);
-    callbacks.onFallbackPlaybackStart();
+  if (!webCodecsUnavailableReason && videoCodec) {
+    try {
+      throwIfAborted();
+      if (!isQuickTest && !muted) {
+        callbacks.onStatus(`Synthesizing synchronized audio track (${resTag} · ${fps}fps)...`);
+        renderedAudio = await renderOfflineAudioTrack(
+          config,
+          bgMusicBuffer,
+          muted,
+          musicVolume
+        );
+        throwIfAborted();
+      }
 
-    const stream = canvas.captureStream(fps);
-    const mime = MediaRecorder.isTypeSupported('video/mp4;codecs=avc1,opus')
-      ? 'video/mp4;codecs=avc1,opus'
-      : MediaRecorder.isTypeSupported('video/mp4')
-      ? 'video/mp4'
-      : 'video/webm';
-    const ext = mime.includes('mp4') ? 'mp4' : 'webm';
+      const isSoftGl = typeof document !== 'undefined' && detectSoftwareGl();
+      const segPlan = buildSegmentedExportPlan(exportDuration, fps, isQuickTest ? 1 : segments);
+      let totalSavedMb = 0;
 
-    await new Promise<void>((resolve) => {
-      const rec = new MediaRecorder(stream, {
-        mimeType: mime,
-        videoBitsPerSecond: bitrate,
-      });
-      const chunks: BlobPart[] = [];
-      let cancelled = false;
+      for (let p = 0; p < segPlan.parts.length; p++) {
+        throwIfAborted();
+        const part = segPlan.parts[p];
+        const partName = isQuickTest
+          ? filename
+          : buildSegmentFileBaseName(
+              config.title,
+              aspectMode,
+              resolution,
+              fps,
+              part.partIndex,
+              part.totalParts
+            );
 
-      rec.ondataavailable = (e) => {
-        if (e.data.size > 0) chunks.push(e.data);
-      };
-      rec.onstop = () => {
-        if (cancelled) {
-          callbacks.onProgress(0);
-          callbacks.onStatus('Export cancelled.');
-          resolve();
-          return;
+        let outputFormat: Mp4OutputFormat | null = new Mp4OutputFormat();
+        let target: BufferTarget | null = new BufferTarget();
+        let output: Output | null = new Output({
+          format: outputFormat,
+          target,
+        });
+
+        const videoSource = new CanvasSource(canvas, {
+          codec: videoCodec,
+          quality: new Quality({ bitrate }),
+          latencyMode: isQuickTest || isSoftGl ? 'realtime' : 'quality',
+        });
+        output.addVideoTrack(videoSource);
+
+        let audioSource: AudioBufferSource | null = null;
+        if (audioCodec && renderedAudio) {
+          audioSource = new AudioBufferSource({
+            codec: audioCodec,
+            quality: new Quality({ bitrate: 192_000 }),
+          });
+          output.addAudioTrack(audioSource);
         }
-        const blob = new Blob(chunks, { type: mime });
+
+        await output.start();
+        if (audioSource && renderedAudio) {
+          const sliceStart = startTime + part.startTime;
+          const partAudio =
+            part.totalParts > 1 || range
+              ? sliceAudioBuffer(renderedAudio, sliceStart, part.durationSec)
+              : renderedAudio;
+          await audioSource.add(partAudio);
+          audioSource.close();
+        }
+
+        const partTag = isQuickTest
+          ? 'Quick Test · '
+          : part.totalParts > 1
+            ? `Part ${p + 1}/${part.totalParts} · `
+            : '';
+        callbacks.onStatus(
+          `${partTag}Rendering ${isQuickTest ? 'Fast Preview' : 'Final quality'} · ${part.frameCount} frames (${width}x${height} ${fps}fps)...`
+        );
+
+        for (let localF = 0; localF < part.frameCount; localF++) {
+          throwIfAborted();
+          const globalF = part.startFrame + localF;
+          const sceneTime = startTime + globalF * segPlan.frameDuration;
+          const trackTime = localF * segPlan.frameDuration;
+          await renderAtTime(sceneTime);
+          await videoSource.add(trackTime, segPlan.frameDuration);
+          throwIfAborted();
+          callbacks.onProgress(Math.round(((globalF + 1) / segPlan.totalFrames) * 100));
+          await new Promise((r) => setTimeout(r, 0));
+        }
+
+        throwIfAborted();
+        videoSource.close();
+        await output.finalize();
+
+        const mp4Buffer = target.buffer;
+        if (!mp4Buffer) {
+          throw new Error(`Empty MP4 output buffer for ${partName}`);
+        }
+
+        const blob = new Blob([mp4Buffer], { type: 'video/mp4' });
+        totalSavedMb += blob.size / (1024 * 1024);
         const url = URL.createObjectURL(blob);
         const a = document.createElement('a');
         a.href = url;
-        a.download = `${filename}.${ext}`;
+        a.download = `${partName}.mp4`;
         a.click();
-        URL.revokeObjectURL(url);
-        callbacks.onProgress(100);
-        callbacks.onStatus(`Exported ${resTag} ${fps}fps .${ext} via fallback recorder.`);
-        resolve();
-      };
-      rec.start(250);
-      const timer = setInterval(() => {
-        if (signal?.aborted) {
-          cancelled = true;
-          clearInterval(timer);
-          if (rec.state !== 'inactive') rec.stop();
-          return;
+        setTimeout(() => URL.revokeObjectURL(url), 1000);
+
+        // Release references between parts so mobile browsers reclaim memory before next segment
+        target = null;
+        output = null;
+        outputFormat = null;
+        if (p < segPlan.parts.length - 1) {
+          callbacks.onStatus(`Saved ${partName}.mp4 — freeing memory before part ${p + 2}/${part.totalParts}...`);
+          await new Promise((r) => setTimeout(r, 120));
         }
-        const curT = callbacks.getCurrentPlaybackTime();
-        callbacks.onProgress(Math.round((curT / tl.totalDuration) * 100));
-        if (curT >= tl.totalDuration - 0.05) {
-          clearInterval(timer);
-          if (rec.state !== 'inactive') rec.stop();
-        }
-      }, 200);
-    });
+      }
+      renderedAudio = null;
+
+      callbacks.onProgress(100);
+      callbacks.onStatus(
+        isQuickTest
+          ? `Quick Test MP4 ready (${width}×${height} · ${fps}fps, ${segPlan.totalFrames} frames, ${exportDuration.toFixed(1)}s, ${totalSavedMb.toFixed(1)} MB).`
+          : segPlan.parts.length > 1
+            ? `Exported ${segPlan.parts.length} MP4 parts (${resTag} · ${fps}fps, ${segPlan.totalFrames} frames, ${totalSavedMb.toFixed(1)} MB total).`
+            : `${resTag} ${fps}fps MP4 export complete (${segPlan.totalFrames} frames, ${totalSavedMb.toFixed(1)} MB).`
+      );
+      return;
+    } catch (err) {
+      if (err instanceof DOMException && err.name === 'AbortError') {
+        callbacks.onProgress(0);
+        callbacks.onStatus('MP4 export cancelled.');
+        return;
+      }
+      throw err;
+    }
   }
+
+  const reason = webCodecsUnavailableReason ?? 'Unsupported WebCodecs';
+  callbacks.onStatus(`Using real-time ${fps}fps recorder fallback (${reason})...`);
+  callbacks.onFallbackPlaybackStart();
+
+  const stream = canvas.captureStream(fps);
+  const mime = MediaRecorder.isTypeSupported('video/mp4;codecs=avc1,opus')
+    ? 'video/mp4;codecs=avc1,opus'
+    : MediaRecorder.isTypeSupported('video/mp4')
+      ? 'video/mp4'
+      : 'video/webm';
+  const ext = mime.includes('mp4') ? 'mp4' : 'webm';
+
+  await new Promise<void>((resolve) => {
+    const rec = new MediaRecorder(stream, {
+      mimeType: mime,
+      videoBitsPerSecond: bitrate,
+    });
+    const chunks: BlobPart[] = [];
+    let cancelled = false;
+
+    rec.ondataavailable = (e) => {
+      if (e.data.size > 0) chunks.push(e.data);
+    };
+    rec.onstop = () => {
+      if (cancelled) {
+        callbacks.onProgress(0);
+        callbacks.onStatus('Export cancelled.');
+        resolve();
+        return;
+      }
+      const blob = new Blob(chunks, { type: mime });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `${filename}.${ext}`;
+      a.click();
+      URL.revokeObjectURL(url);
+      callbacks.onProgress(100);
+      callbacks.onStatus(`Exported ${resTag} ${fps}fps .${ext} via fallback recorder.`);
+      resolve();
+    };
+    rec.start(250);
+    const timer = setInterval(() => {
+      if (signal?.aborted) {
+        cancelled = true;
+        clearInterval(timer);
+        if (rec.state !== 'inactive') rec.stop();
+        return;
+      }
+      const curT = callbacks.getCurrentPlaybackTime();
+      callbacks.onProgress(Math.round((curT / tl.totalDuration) * 100));
+      if (curT >= tl.totalDuration - 0.05) {
+        clearInterval(timer);
+        if (rec.state !== 'inactive') rec.stop();
+      }
+    }, 200);
+  });
 }

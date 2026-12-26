@@ -3,7 +3,10 @@ import assert from 'node:assert/strict';
 import { PRESETS } from '../data/presets';
 import type { CameraStyleId, VideoTemplateConfig } from '../types/template';
 import {
+  applyCameraControlOverride,
+  buildPlacementOptionsFromConfig,
   computeAllPillarPlacements,
+  computeAllPillarsOverviewPose,
   computeTimeline,
 } from '../utils/timeline';
 import { computeAllPillarHeightPlan } from './heightModes';
@@ -11,9 +14,11 @@ import {
   buildCompiledCameraPath,
   CAMERA_STYLES,
   checkPillarInSafeMargin,
+  computePillarVisualBox,
   ensureSafePillarFraming,
   generateKeyframesFromStyle,
   getCameraCapabilities,
+  measurePosePillarNdcExtents,
   resolveCameraSettings,
   sampleCompiledCameraPath,
 } from './cameraModes';
@@ -264,7 +269,7 @@ test('Tall pillars pull back gently without going excessively far back across al
   for (const styleDef of CAMERA_STYLES) {
     if (styleDef.id === 'manualKeyframes' || styleDef.id === 'staticWide') continue;
 
-    // 1. Standard Bold Tiles tall #1 (h=14.5m): stays < 37m away
+    // 1. Real Data Style tall #1 (h=28.0m): stays < 53m away (matching California h=28.0m)
     const pop = buildFixtureForPreset(PRESETS.populousCountries, styleDef.id, 16 / 9);
     const idxFirst = 0;
     const idxTop1 = pop.cfg.items.length - 1;
@@ -291,8 +296,8 @@ test('Tall pillars pull back gently without going excessively far back across al
       `${styleDef.id} should pull back gently on tall #1 (${dTop1.toFixed(1)}m > ${dFirst.toFixed(1)}m)`
     );
     assert.ok(
-      dTop1 < 37.5,
-      `${styleDef.id} #1 distance too far back (${dTop1.toFixed(1)}m >= 37.5m)`
+      dTop1 < 56.0,
+      `${styleDef.id} #1 distance too far back (${dTop1.toFixed(1)}m >= 56.0m)`
     );
 
     // 2. Realistic linear tall #1 California (h=28.0m): stays < 53m away (previously 62-84m)
@@ -313,3 +318,171 @@ test('Tall pillars pull back gently without going excessively far back across al
     );
   }
 });
+
+test('techGiants2026 keeps #1 Apple top (logo/label/rooftop rank) and overview inside NDC bounds from 1x to 10x height multiplier', () => {
+  const baseCfg = PRESETS.techGiants2026;
+  for (const aspect of [16 / 9, 9 / 16]) {
+    for (const directorEnabled of [true, false]) {
+      for (const mode of ['realComparison', 'realDataLook'] as const) {
+        for (const hm of [1, 2, 3, 5, 10]) {
+          const cfg: VideoTemplateConfig = {
+            ...baseCfg,
+            scaleCurve: mode,
+            heightMultiplier: hm,
+            cameraDirectorEnabled: directorEnabled,
+          };
+          const tl = computeTimeline(cfg);
+          const plan = computeAllPillarHeightPlan(cfg);
+          const placements = computeAllPillarPlacements(
+            plan.dims,
+            cfg.cameraLayout,
+            buildPlacementOptionsFromConfig(cfg)
+          );
+          const heights = plan.dims.map((d) => d.height);
+          const widthScales = plan.dims.map((d) => d.widthScale);
+          const compiled = buildCompiledCameraPath(
+            cfg,
+            tl,
+            heights,
+            placements,
+            cfg.items,
+            cfg.cameraLayout,
+            cfg.scaleIntro.enabled,
+            aspect,
+            widthScales
+          );
+
+          const lastIdx = cfg.items.length - 1;
+          const pLast = placements[lastIdx];
+          const boost = pLast.scaleBoost ?? 1;
+          const h1 = heights[lastIdx] * boost;
+          const wScale1 = widthScales[lastIdx] * boost;
+          const box1 = computePillarVisualBox(
+            pLast,
+            h1,
+            cfg.items[lastIdx],
+            aspect,
+            wScale1,
+            cfg.theme,
+            cfg.flagSizeScale ?? 1.0,
+            cfg.rankSizeScale ?? 1.0
+          );
+
+          // Sample across #1 Apple's active reveal through the closing overview hold
+          const sStart = tl.slotStarts[lastIdx];
+          for (let t = sStart; t <= tl.outroStart; t += 0.25) {
+            const frame = sampleCompiledCameraPath(compiled, t);
+            const ext = measurePosePillarNdcExtents(frame.pose, frame.fov, aspect, box1);
+            assert.ok(
+              ext.maxNdcY <= 0.94,
+              `${aspect < 1 ? '9:16' : '16:9'} dir=${directorEnabled} ${mode} hm=${hm}x (h1=${h1.toFixed(1)}): #1 top clipped at t=${t.toFixed(2)}s (maxNdcY=${ext.maxNdcY.toFixed(3)})`
+            );
+            assert.ok(
+              ext.minNdcY >= -0.98,
+              `${aspect < 1 ? '9:16' : '16:9'} dir=${directorEnabled} ${mode} hm=${hm}x (h1=${h1.toFixed(1)}): #1 base below frame at t=${t.toFixed(2)}s (minNdcY=${ext.minNdcY.toFixed(3)})`
+            );
+          }
+
+          // Overview framing must keep #1 cleanly below top edge
+          const overFrame = sampleCompiledCameraPath(compiled, tl.outroStart - 0.5);
+          const overExt = measurePosePillarNdcExtents(overFrame.pose, overFrame.fov, aspect, box1);
+          assert.ok(
+            overExt.maxNdcY <= 0.90,
+            `Overview clipped #1 top in ${aspect < 1 ? '9:16' : '16:9'} dir=${directorEnabled} ${mode} hm=${hm}x (maxNdcY=${overExt.maxNdcY.toFixed(3)})`
+          );
+        }
+      }
+    }
+  }
+});
+
+test('techGiants2026 frames #1 and overview cleanly across multi-row and arc layouts, and overview/manual zoom works past 280u', () => {
+  const baseCfg = PRESETS.techGiants2026;
+  for (const layout of ['linear', 'singleRow', 'twoRows', 'threeRows', 'arc'] as const) {
+    const cfg: VideoTemplateConfig = {
+      ...baseCfg,
+      cameraLayout: layout,
+      cameraDirectorEnabled: true,
+    };
+    const tl = computeTimeline(cfg);
+    const plan = computeAllPillarHeightPlan(cfg);
+    const placements = computeAllPillarPlacements(
+      plan.dims,
+      cfg.cameraLayout,
+      buildPlacementOptionsFromConfig(cfg)
+    );
+    const heights = plan.dims.map((d) => d.height);
+    const widthScales = plan.dims.map((d) => d.widthScale);
+    const compiled = buildCompiledCameraPath(
+      cfg,
+      tl,
+      heights,
+      placements,
+      cfg.items,
+      cfg.cameraLayout,
+      cfg.scaleIntro.enabled,
+      16 / 9,
+      widthScales
+    );
+    const lastIdx = cfg.items.length - 1;
+    const pLast = placements[lastIdx];
+    const boost = pLast.scaleBoost ?? 1;
+    const box1 = computePillarVisualBox(
+      pLast,
+      heights[lastIdx] * boost,
+      cfg.items[lastIdx],
+      16 / 9,
+      widthScales[lastIdx] * boost,
+      cfg.theme,
+      cfg.flagSizeScale ?? 1.0,
+      cfg.rankSizeScale ?? 1.0
+    );
+
+    for (let t = tl.slotStarts[lastIdx]; t <= tl.outroStart; t += 0.25) {
+      const frame = sampleCompiledCameraPath(compiled, t);
+      const ext = measurePosePillarNdcExtents(frame.pose, frame.fov, 16 / 9, box1);
+      assert.ok(
+        ext.maxNdcY <= 0.90 && ext.minNdcY >= -0.96,
+        `Layout ${layout} clipped #1 at t=${t.toFixed(2)}s (top=${ext.maxNdcY.toFixed(2)}, bot=${ext.minNdcY.toFixed(2)})`
+      );
+    }
+  }
+
+  // Tall overview + manual zoom out beyond 280u must not clamp back to 280
+  const tallCfg: VideoTemplateConfig = { ...baseCfg, heightMultiplier: 3.0 };
+  const tallPlan = computeAllPillarHeightPlan(tallCfg);
+  const tallPlacements = computeAllPillarPlacements(
+    tallPlan.dims,
+    tallCfg.cameraLayout,
+    buildPlacementOptionsFromConfig(tallCfg)
+  );
+  const tallOverview = computeAllPillarsOverviewPose(
+    tallPlan.dims.map((d) => d.height),
+    tallPlacements,
+    16 / 9,
+    tallPlan.dims.map((d) => d.widthScale),
+    tallCfg.scaleIntro.enabled,
+    tallCfg.theme,
+    tallCfg.flagSizeScale ?? 1.0
+  );
+  const distBefore = Math.hypot(
+    tallOverview.pos[0] - tallOverview.look[0],
+    tallOverview.pos[1] - tallOverview.look[1],
+    tallOverview.pos[2] - tallOverview.look[2]
+  );
+  const zoomedOut = applyCameraControlOverride(tallOverview, {
+    mode: 'auto',
+    targetIndex: -1,
+    zoom: 0.5,
+    horizontalAngle: 0,
+    verticalAngle: 0,
+  });
+  const distAfter = Math.hypot(
+    zoomedOut.pos[0] - zoomedOut.look[0],
+    zoomedOut.pos[1] - zoomedOut.look[1],
+    zoomedOut.pos[2] - zoomedOut.look[2]
+  );
+  assert.ok(distBefore > 280, `Expected tall overview distance > 280, got ${distBefore.toFixed(1)}`);
+  assert.ok(distAfter > distBefore * 1.8, `Expected zoom 0.5 to pull out past 280, got ${distAfter.toFixed(1)}`);
+});
+

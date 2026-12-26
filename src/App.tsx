@@ -1,11 +1,13 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
+  BookmarkCheck,
   Check,
   Film,
   FolderKanban,
   ImagePlus,
   Loader2,
   Pencil,
+  RotateCcw,
   SlidersHorizontal,
 } from 'lucide-react';
 import { ConfirmDialog } from './components/ConfirmDialog';
@@ -37,6 +39,15 @@ import {
   type PreviewQuality,
   type VideoTemplateConfig,
 } from './types/template';
+import {
+  applyStudioDefaultToConfig,
+  applyStudioDefaultToProject,
+  doesProjectMatchDefaultProfile,
+  extractStudioDefaultProfile,
+  loadStudioDefaultProfile,
+  saveStudioDefaultProfile,
+  type StudioDefaultProfile,
+} from './utils/projectDefaults';
 import {
   createBlankProject,
   deleteProject,
@@ -72,6 +83,11 @@ export default function App() {
   const [projectsState, setProjectsState] = useState<ProjectsStorageState>(() =>
     loadProjectsState()
   );
+  const [studioDefault, setStudioDefault] = useState<StudioDefaultProfile | null>(() =>
+    loadStudioDefaultProfile()
+  );
+  const [defaultSavedFlash, setDefaultSavedFlash] = useState(false);
+  const defaultFlashTimerRef = useRef<number | null>(null);
   const [saveBadgeState, setSaveBadgeState] = useState<'saved' | 'saving'>('saved');
   const [isEditingTopName, setIsEditingTopName] = useState(false);
   const [topNameDraft, setTopNameDraft] = useState('');
@@ -279,6 +295,9 @@ export default function App() {
   useEffect(() => {
     const urls = createdVideoBlobUrlsRef.current;
     return () => {
+      if (defaultFlashTimerRef.current !== null) {
+        window.clearTimeout(defaultFlashTimerRef.current);
+      }
       urls.forEach((u) => URL.revokeObjectURL(u));
       urls.clear();
     };
@@ -846,9 +865,40 @@ export default function App() {
     setStatusMsg('');
   };
 
+  const isActiveMatchingDefault = useMemo(
+    () => doesProjectMatchDefaultProfile(activeProject, studioDefault),
+    [activeProject, studioDefault]
+  );
+
+  const handleSetAsDefault = () => {
+    const profile = extractStudioDefaultProfile(activeProject);
+    saveStudioDefaultProfile(profile);
+    setStudioDefault(profile);
+    setDefaultSavedFlash(true);
+    if (defaultFlashTimerRef.current !== null) {
+      window.clearTimeout(defaultFlashTimerRef.current);
+    }
+    defaultFlashTimerRef.current = window.setTimeout(() => {
+      setDefaultSavedFlash(false);
+      defaultFlashTimerRef.current = null;
+    }, 2200);
+    setStatusIsError(false);
+    setStatusMsg(`Saved "${activeProject.name}" settings as studio default.`);
+  };
+
+  const handleApplySavedDefault = () => {
+    if (!studioDefault) return;
+    mutateActiveProject((prev) => applyStudioDefaultToProject(prev, studioDefault));
+    handleMusicVolumeChange(studioDefault.musicVolume);
+    setStatusIsError(false);
+    setStatusMsg(
+      `Applied saved default settings (from "${studioDefault.sourceProjectName}") to "${activeProject.name}".`
+    );
+  };
+
   const handleCreateBlankProject = () => {
     setProjectsState((prev) => {
-      const blank = createBlankProject(prev.projects);
+      const blank = createBlankProject(prev.projects, Date.now(), studioDefault);
       return {
         projects: [blank, ...prev.projects],
         activeProjectId: blank.id,
@@ -858,7 +908,11 @@ export default function App() {
     pbRef.current.playing = true;
     setIsPlaying(true);
     setStatusIsError(false);
-    setStatusMsg('Created new blank project.');
+    setStatusMsg(
+      studioDefault
+        ? 'Created new project using your saved studio defaults.'
+        : 'Created new blank project.'
+    );
   };
 
   const handleDuplicateProject = (sourceId: string) => {
@@ -936,12 +990,19 @@ export default function App() {
       if (!checked.ok) {
         throw new Error(checked.error);
       }
-      updateConfig(checked.data);
+      const nextConfig = studioDefault
+        ? applyStudioDefaultToConfig(checked.data, studioDefault)
+        : checked.data;
+      updateConfig(nextConfig);
+      if (studioDefault) {
+        setAspectMode(studioDefault.aspectMode);
+        handleMusicVolumeChange(studioDefault.musicVolume);
+      }
       pbRef.current.time = 0;
       pbRef.current.playing = true;
       setIsPlaying(true);
       setStatusIsError(false);
-      setStatusMsg(`Generated "${checked.data.title}" (${checked.data.items.length} pillars).`);
+      setStatusMsg(`Generated "${nextConfig.title}" (${nextConfig.items.length} pillars).`);
     } catch (err) {
       setStatusIsError(true);
       setStatusMsg(err instanceof Error ? err.message : 'Failed to generate template.');
@@ -1391,7 +1452,7 @@ export default function App() {
           </span>
         </div>
 
-        {/* Right: Mobile Inspector + Thumbnail Maker + Export */}
+        {/* Right: Mobile Inspector + General Actions + Thumbnail Maker + Export */}
         <div className="flex items-center gap-2 shrink-0">
           <button
             type="button"
@@ -1400,6 +1461,46 @@ export default function App() {
             className="lg:hidden p-1.5 rounded-lg bg-[#18181c] border border-zinc-800 text-zinc-300 hover:text-white"
           >
             <SlidersHorizontal className="w-4 h-4" />
+          </button>
+
+          {studioDefault && !isActiveMatchingDefault && (
+            <button
+              type="button"
+              data-testid="apply-default-btn"
+              onClick={handleApplySavedDefault}
+              aria-label="Apply Default"
+              title={`Apply saved studio defaults (from ${studioDefault.sourceProjectName}) to this project`}
+              className="bg-[#18181c] hover:bg-zinc-800 border border-zinc-800 text-zinc-200 px-2.5 py-1.5 rounded-lg font-medium text-xs flex items-center gap-1.5 whitespace-nowrap shrink-0 transition-colors"
+            >
+              <RotateCcw className="w-3.5 h-3.5 text-zinc-400" />
+              <span className="hidden md:inline">Apply Default</span>
+            </button>
+          )}
+
+          <button
+            type="button"
+            data-testid="set-as-default-btn"
+            onClick={handleSetAsDefault}
+            aria-label={defaultSavedFlash ? 'Saved as Default' : 'Set as Default'}
+            title="Save current design, camera, layout, and scale settings as the studio default"
+            className={`border px-3 py-1.5 rounded-lg font-medium text-xs flex items-center gap-1.5 whitespace-nowrap shrink-0 transition-colors ${
+              defaultSavedFlash
+                ? 'bg-emerald-950/50 border-emerald-700/70 text-emerald-200'
+                : 'bg-[#18181c] hover:bg-zinc-800 border-zinc-800 text-zinc-100'
+            }`}
+          >
+            {defaultSavedFlash ? (
+              <Check className="w-3.5 h-3.5 text-emerald-400" />
+            ) : (
+              <BookmarkCheck
+                className={`w-3.5 h-3.5 ${
+                  isActiveMatchingDefault ? 'text-[#dc2626]' : 'text-zinc-400'
+                }`}
+              />
+            )}
+            <span className="hidden sm:inline">
+              {defaultSavedFlash ? 'Default Saved' : 'Set as Default'}
+            </span>
           </button>
 
           <button

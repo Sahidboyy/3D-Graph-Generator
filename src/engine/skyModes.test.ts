@@ -46,6 +46,6 @@ test('evaluateSkyReadability flags extreme bright sky and ultra-dark combination
   assert.equal(w1.level, 'warning');
 
   const darkNight = resolveEffectiveSky({ ...base, skyMode: 'nightStarsMoon', skyBrightness: 50 });
-  const w2 = evaluateSkyReadability(darkNight, 'darkMirror', 'stoneMonolith');
+  const w2 = evaluateSkyReadability(darkNight, 'darkMirror', 'carbonFibre');
   assert.equal(w2.level, 'warning');
 });

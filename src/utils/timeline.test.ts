@@ -838,11 +838,11 @@ test('Bold Tiles default theme enforces adjacent distinct colors, 0.7 depth, 0.2
       const vertHalfSpanCard = distToCard * vertHalfTan;
       const topBoundY = heights[idx] + panel.headLift + panel.cardTopOffset;
       const floorStripY = 0;
-      assert.ok(pose.look[1] + vertHalfSpanCard >= topBoundY - 0.05, `Flag/card cropped on pillar ${idx}`);
+      assert.ok(pose.look[1] + vertHalfSpanCard >= topBoundY - 0.05, `Flag/rank cropped on pillar ${idx}`);
       assert.ok(pose.look[1] - vertHalfSpanFront <= floorStripY - 0.4, `Floor strip cropped on pillar ${idx}`);
-      if (hasCallout || hasBadge) {
-        assert.ok(panel.cardH >= 1.15, `Bold Tiles fact card should be taller (>=1.15m), got ${panel.cardH}`);
-      }
+      assert.equal(panel.cardW, 0, 'Red context bar card width removed');
+      assert.equal(panel.cardH, 0, 'Red context bar card height removed');
+      assert.equal(panel.cardTopOffset, panel.rankTopMaxOffset, 'No empty red-bar headroom above rank');
     }
   }
 
@@ -934,16 +934,16 @@ test('computeValueRanks ranks largest as #1 and smallest last across arbitrary v
   assert.equal(rankLayout.chars[0].char, '#');
   assert.ok(getGlyphAdvance('#') > 0.65);
 
-  // Stack order on both Bold Tiles & Legacy: flag -> rank number -> fact card with zero overlap
+  // Stack order on both Bold Tiles & Legacy: flag -> rank number (red context bar removed)
   for (const aspect of [16 / 9, 9 / 16]) {
     const boldPanel = getBoldTilesPanelLayout(14.5, 1.0, aspect, true, true);
     assert.ok(boldPanel.rankBottomOffset > boldPanel.poleH + 0.2, 'Rank sits clearly above Bold Tiles rooftop flag');
-    assert.ok(boldPanel.cardBottomOffset > boldPanel.rankTopMaxOffset + 0.15, 'Fact card sits clearly above Bold Tiles rank number');
-    assert.ok(boldPanel.numberScale >= 0.9, 'Bold Tiles front million number is enlarged');
+    assert.equal(boldPanel.cardH, 0, 'Red context bar removed from Bold Tiles');
+    assert.equal(boldPanel.cardTopOffset, boldPanel.rankTopMaxOffset, 'No empty space above Bold Tiles rank');
+    assert.ok(boldPanel.numberScale >= 1.2, 'Bold Tiles front number uses 0.26*W height');
 
     const legacyLayout = getCalloutCardLayout(true, true, aspect, 1.2);
     assert.ok(legacyLayout.rankBottomY > legacyLayout.flagClearTopY + 0.2, 'Rank sits clearly above legacy rooftop flag');
-    assert.ok(legacyLayout.cardBottomY > legacyLayout.rankTopMaxY + 0.15, 'Fact card sits clearly above legacy rank number');
   }
 });
 
@@ -970,26 +970,25 @@ test('splitDisplayUnitSuffix places compact magnitude letter beside number and k
   });
 });
 
-test('bigger rooftop flag (~60% width baseline, 0.5x-3.0x slider) scales proportionally and keeps zero overlap', () => {
+test('rooftop flag (50% width baseline capped at 3.2u, 3:2 landscape ratio, 0.5x-3.0x slider) scales cleanly', () => {
   for (const aspect of [16 / 9, 9 / 16]) {
     const baseBold = getBoldTilesPanelLayout(14.5, 1.0, aspect, true, true, 1.0);
     assert.ok(
-      Math.abs(baseBold.poleFlagW - baseBold.shaftW * 0.6) < 1e-6,
-      `Bold Tiles baseline rooftop flag (${baseBold.poleFlagW}) should be 60% of pillar width (${baseBold.shaftW})`
+      Math.abs(baseBold.poleFlagW - Math.min(3.2, baseBold.shaftW * 0.5)) < 1e-6,
+      `Bold Tiles baseline rooftop flag (${baseBold.poleFlagW}) should be 50% of pillar width capped at 3.2`
     );
+    assert.ok(Math.abs(baseBold.poleFlagW / baseBold.poleFlagH - 1.5) < 1e-5, 'Default rooftop flag ratio should be 3:2');
     assert.ok(baseBold.poleH >= baseBold.poleFlagH + 0.4, 'Pole clears flag height proportionally');
 
     const scaledBold = getBoldTilesPanelLayout(14.5, 1.0, aspect, true, true, 2.2);
-    assert.ok(Math.abs(scaledBold.poleFlagW - baseBold.poleFlagW * 2.2) < 1e-6);
-    assert.ok(scaledBold.poleH > baseBold.poleH);
+    assert.ok(Math.abs(scaledBold.poleFlagW - Math.min(3.2, baseBold.shaftW * 0.5 * 2.2)) < 1e-6);
+    assert.ok(scaledBold.poleH >= baseBold.poleH);
     assert.ok(scaledBold.rankBottomOffset > scaledBold.poleH + 0.2);
-    assert.ok(scaledBold.cardBottomOffset > scaledBold.rankTopMaxOffset + 0.15);
 
     const baseLegacy = getCalloutCardLayout(true, true, aspect, 1.2, 1, 1, 1.0);
     const scaledLegacy = getCalloutCardLayout(true, true, aspect, 1.2, 1, 1, 2.5);
     assert.ok(scaledLegacy.flagClearTopY > baseLegacy.flagClearTopY);
     assert.ok(scaledLegacy.rankBottomY > scaledLegacy.flagClearTopY + 0.2);
-    assert.ok(scaledLegacy.cardBottomY > scaledLegacy.rankTopMaxY + 0.15);
   }
 
   const validated = validateTemplateConfig({

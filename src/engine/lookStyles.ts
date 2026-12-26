@@ -1,6 +1,10 @@
 import type {
   FloorStyleId,
   PillarColorMode,
+  PillarGraniteVariant,
+  PillarMarbleVariant,
+  PillarMetalVariant,
+  PillarSolidFinish,
   PillarStyleId,
   RankingItem,
   VideoTemplateConfig,
@@ -51,6 +55,8 @@ export interface PillarStyleDef {
   opacity: number;
   transparent: boolean;
   isHeavy: boolean;
+  /** Whether per-pillar / accent tint applies naturally as a core body/band/line color */
+  supportsAccent: boolean;
   swatchPrimary: string;
   swatchSecondary: string;
   swatchAccent: string;
@@ -67,13 +73,71 @@ export interface LookPresetDef {
   floorReflection: number;
   pillarColorMode: PillarColorMode;
   pillarAccentColor?: string;
+  pillarMetalVariant?: PillarMetalVariant;
+  pillarMarbleVariant?: PillarMarbleVariant;
+  pillarSolidFinish?: PillarSolidFinish;
+  pillarBrushedTopBand?: boolean;
 }
 
 export const DEFAULT_FLOOR_STYLE: FloorStyleId = 'glossyTiles';
-export const DEFAULT_PILLAR_STYLE: PillarStyleId = 'boldTiles';
+export const DEFAULT_PILLAR_STYLE: PillarStyleId = 'graniteSpeckle';
 export const DEFAULT_PILLAR_COLOR_MODE: PillarColorMode = 'perItem';
 export const DEFAULT_PILLAR_ACCENT_COLOR = '#2563eb';
 export const DEFAULT_PILLAR_SECONDARY_COLOR = '#0f172a';
+export const DEFAULT_PILLAR_ROUGHNESS_OFFSET = 0;
+export const DEFAULT_PILLAR_METALNESS_OFFSET = 0;
+export const DEFAULT_PILLAR_TEXTURE_SCALE = 1.0;
+export const DEFAULT_PILLAR_SOLID_FINISH: PillarSolidFinish = 'satin';
+export const DEFAULT_PILLAR_METAL_VARIANT: PillarMetalVariant = 'chrome';
+export const DEFAULT_PILLAR_MARBLE_VARIANT: PillarMarbleVariant = 'white';
+export const DEFAULT_PILLAR_GRANITE_VARIANT: PillarGraniteVariant = 'fine';
+export const DEFAULT_PILLAR_MICRO_DETAIL = 60;
+export const DEFAULT_PILLAR_BRUSHED_TOP_BAND = true;
+
+export const GRANITE_VARIANT_OPTIONS: readonly {
+  id: PillarGraniteVariant;
+  label: string;
+}[] = [
+  { id: 'fine', label: 'Fine' },
+  { id: 'coarse', label: 'Coarse' },
+];
+
+export const SOLID_FINISH_OPTIONS: readonly {
+  id: PillarSolidFinish;
+  label: string;
+  roughness: number;
+  metalness: number;
+  clearcoat: number;
+  clearcoatRoughness: number;
+  envMapIntensity: number;
+}[] = [
+  { id: 'matte', label: 'Matte', roughness: 0.84, metalness: 0.02, clearcoat: 0.0, clearcoatRoughness: 0.85, envMapIntensity: 0.14 },
+  { id: 'satin', label: 'Satin', roughness: 0.42, metalness: 0.08, clearcoat: 0.35, clearcoatRoughness: 0.32, envMapIntensity: 0.38 },
+  { id: 'gloss', label: 'Gloss', roughness: 0.14, metalness: 0.12, clearcoat: 0.94, clearcoatRoughness: 0.06, envMapIntensity: 0.72 },
+];
+
+export const METAL_VARIANT_OPTIONS: readonly {
+  id: PillarMetalVariant;
+  label: string;
+  hex: string;
+  tintMixWithItem: number;
+}[] = [
+  { id: 'chrome', label: 'Chrome', hex: '#e6edf6', tintMixWithItem: 0.0 },
+  { id: 'steel', label: 'Steel', hex: '#99a4b2', tintMixWithItem: 0.0 },
+  { id: 'gold', label: 'Gold', hex: '#e8b948', tintMixWithItem: 0.0 },
+  { id: 'copper', label: 'Copper', hex: '#d47c55', tintMixWithItem: 0.0 },
+  { id: 'titanium', label: 'Titanium', hex: '#767c87', tintMixWithItem: 0.0 },
+];
+
+export const MARBLE_VARIANT_OPTIONS: readonly {
+  id: PillarMarbleVariant;
+  label: string;
+  baseHex: string;
+  veinHex: string;
+}[] = [
+  { id: 'white', label: 'White', baseHex: '#f1f3f6', veinHex: '#7d8794' },
+  { id: 'black', label: 'Black', baseHex: '#151821', veinHex: '#d9ad42' },
+];
 
 export const FLOOR_STYLES: readonly FloorStyleDef[] = [
   {
@@ -362,9 +426,225 @@ export const FLOOR_STYLES: readonly FloorStyleDef[] = [
 
 export const PILLAR_STYLES: readonly PillarStyleDef[] = [
   {
+    id: 'graniteSpeckle',
+    label: 'Granite Speckle',
+    subtitle: 'Tinted stone mineral speckle with tactile micro relief',
+    tone: 'mid',
+    roughness: 0.56,
+    metalness: 0.06,
+    clearcoat: 0.24,
+    clearcoatRoughness: 0.34,
+    envMapIntensity: 0.34,
+    opacity: 1,
+    transparent: false,
+    isHeavy: false,
+    supportsAccent: true,
+    swatchPrimary: '#526882',
+    swatchSecondary: '#34465a',
+    swatchAccent: '#cbd5e1',
+  },
+  {
+    id: 'glossyPlain',
+    label: 'Glossy Plain',
+    subtitle: 'Clean glossy colour with soft vertical gradient & clearcoat',
+    tone: 'vivid',
+    roughness: 0.16,
+    metalness: 0.1,
+    clearcoat: 0.92,
+    clearcoatRoughness: 0.07,
+    envMapIntensity: 0.72,
+    opacity: 1,
+    transparent: false,
+    isHeavy: false,
+    supportsAccent: true,
+    swatchPrimary: '#3b82f6',
+    swatchSecondary: '#1e3a8a',
+    swatchAccent: '#dbeafe',
+  },
+  {
+    id: 'brushedSteel',
+    label: 'Brushed Steel',
+    subtitle: 'Horizontal brushed metal with coloured top accent band',
+    tone: 'mid',
+    roughness: 0.35,
+    metalness: 0.88,
+    clearcoat: 0.25,
+    clearcoatRoughness: 0.32,
+    envMapIntensity: 0.95,
+    opacity: 1,
+    transparent: false,
+    isHeavy: false,
+    supportsAccent: true,
+    swatchPrimary: '#9ba6b4',
+    swatchSecondary: '#647080',
+    swatchAccent: '#38bdf8',
+  },
+  {
+    id: 'moneyStack',
+    label: 'Money Stack',
+    subtitle: 'Stacked fictional banknotes with paper band & single-bill top',
+    tone: 'mid',
+    roughness: 0.72,
+    metalness: 0.04,
+    clearcoat: 0.05,
+    clearcoatRoughness: 0.7,
+    envMapIntensity: 0.16,
+    opacity: 1,
+    transparent: false,
+    isHeavy: false,
+    supportsAccent: true,
+    swatchPrimary: '#4d7c59',
+    swatchSecondary: '#2d4f37',
+    swatchAccent: '#f5e8c7',
+  },
+  {
+    id: 'grayTiles',
+    label: 'Gray Tiles',
+    subtitle: 'Clean matte-ceramic grey tiles with thin darker grout',
+    tone: 'mid',
+    roughness: 0.68,
+    metalness: 0.08,
+    clearcoat: 0.15,
+    clearcoatRoughness: 0.45,
+    envMapIntensity: 0.22,
+    opacity: 1,
+    transparent: false,
+    isHeavy: false,
+    supportsAccent: true,
+    swatchPrimary: '#8e98a4',
+    swatchSecondary: '#737d89',
+    swatchAccent: '#464f5a',
+  },
+  {
+    id: 'solidColor',
+    label: 'Solid Colour',
+    subtitle: 'Pure per-pillar or accent colour in Matte, Satin, or Gloss',
+    tone: 'vivid',
+    roughness: 0.42,
+    metalness: 0.08,
+    clearcoat: 0.35,
+    clearcoatRoughness: 0.32,
+    envMapIntensity: 0.38,
+    opacity: 1,
+    transparent: false,
+    isHeavy: false,
+    supportsAccent: true,
+    swatchPrimary: '#2563eb',
+    swatchSecondary: '#1d4ed8',
+    swatchAccent: '#93c5fd',
+  },
+  {
+    id: 'polishedMetal',
+    label: 'Polished Metal',
+    subtitle: 'Mirror-grade Chrome, Steel, Gold, Copper, or Titanium',
+    tone: 'light',
+    roughness: 0.12,
+    metalness: 1.0,
+    clearcoat: 0.45,
+    clearcoatRoughness: 0.08,
+    envMapIntensity: 1.65,
+    opacity: 1,
+    transparent: false,
+    isHeavy: false,
+    supportsAccent: true,
+    swatchPrimary: '#eab308',
+    swatchSecondary: '#a16207',
+    swatchAccent: '#fef08a',
+  },
+  {
+    id: 'marble',
+    label: 'Marble',
+    subtitle: 'White marble with grey veins or Black marble with gold veins',
+    tone: 'light',
+    roughness: 0.22,
+    metalness: 0.04,
+    clearcoat: 0.72,
+    clearcoatRoughness: 0.12,
+    envMapIntensity: 0.55,
+    opacity: 1,
+    transparent: false,
+    isHeavy: false,
+    supportsAccent: true,
+    swatchPrimary: '#eff2f6',
+    swatchSecondary: '#171a22',
+    swatchAccent: '#d9ad42',
+  },
+  {
+    id: 'carbonFibre',
+    label: 'Carbon Fibre',
+    subtitle: 'Diagonal twill carbon weave with glossy clear-coat',
+    tone: 'dark',
+    roughness: 0.28,
+    metalness: 0.16,
+    clearcoat: 1.0,
+    clearcoatRoughness: 0.08,
+    envMapIntensity: 0.85,
+    opacity: 1,
+    transparent: false,
+    isHeavy: false,
+    supportsAccent: true,
+    swatchPrimary: '#1c212b',
+    swatchSecondary: '#0f131a',
+    swatchAccent: '#64748b',
+  },
+  {
+    id: 'concrete',
+    label: 'Concrete',
+    subtitle: 'Clean fine-grain architectural concrete',
+    tone: 'light',
+    roughness: 0.88,
+    metalness: 0.02,
+    clearcoat: 0.0,
+    clearcoatRoughness: 0.9,
+    envMapIntensity: 0.14,
+    opacity: 1,
+    transparent: false,
+    isHeavy: false,
+    supportsAccent: true,
+    swatchPrimary: '#b8c0ca',
+    swatchSecondary: '#949ea9',
+    swatchAccent: '#697380',
+  },
+  {
+    id: 'frostedGlass',
+    label: 'Frosted Glass',
+    subtitle: 'Blue-tinted frosted translucency with bright rim & gradient',
+    tone: 'mid',
+    roughness: 0.28,
+    metalness: 0.08,
+    clearcoat: 0.65,
+    clearcoatRoughness: 0.18,
+    envMapIntensity: 0.92,
+    opacity: 0.84,
+    transparent: true,
+    isHeavy: true,
+    supportsAccent: true,
+    swatchPrimary: '#7ec8f2',
+    swatchSecondary: '#3b82c4',
+    swatchAccent: '#e0f4ff',
+  },
+  {
+    id: 'neonGrid',
+    label: 'Neon Grid',
+    subtitle: 'Dark core with crisp glowing grid lines in accent colour',
+    tone: 'dark',
+    roughness: 0.34,
+    metalness: 0.45,
+    clearcoat: 0.5,
+    clearcoatRoughness: 0.22,
+    envMapIntensity: 0.52,
+    opacity: 1,
+    transparent: false,
+    isHeavy: true,
+    supportsAccent: true,
+    swatchPrimary: '#0c1220',
+    swatchSecondary: '#050814',
+    swatchAccent: '#22d3ee',
+  },
+  {
     id: 'boldTiles',
-    label: 'Bold Tiles',
-    subtitle: 'Default glossy ceramic square tiles',
+    label: 'Colour Tiles',
+    subtitle: 'Vibrant glossy ceramic tiles in each pillar colour',
     tone: 'vivid',
     roughness: 0.3,
     metalness: 0.35,
@@ -374,162 +654,10 @@ export const PILLAR_STYLES: readonly PillarStyleDef[] = [
     opacity: 1,
     transparent: false,
     isHeavy: false,
+    supportsAccent: true,
     swatchPrimary: '#2563eb',
     swatchSecondary: '#1d4ed8',
     swatchAccent: '#93c5fd',
-  },
-  {
-    id: 'glassSkyscraper',
-    label: 'Glass Skyscraper',
-    subtitle: 'Reflective curtain-wall glass & thin mullions',
-    tone: 'mid',
-    roughness: 0.08,
-    metalness: 0.52,
-    clearcoat: 1.0,
-    clearcoatRoughness: 0.04,
-    envMapIntensity: 1.55,
-    opacity: 1,
-    transparent: false,
-    isHeavy: true,
-    swatchPrimary: '#33658a',
-    swatchSecondary: '#1e3a5f',
-    swatchAccent: '#cbd5e1',
-  },
-  {
-    id: 'goldBars',
-    label: 'Gold Bars',
-    subtitle: 'Polished beveled bullion metal & engraved lines',
-    tone: 'light',
-    roughness: 0.2,
-    metalness: 0.92,
-    clearcoat: 0.72,
-    clearcoatRoughness: 0.14,
-    envMapIntensity: 1.55,
-    opacity: 1,
-    transparent: false,
-    isHeavy: false,
-    swatchPrimary: '#eab308',
-    swatchSecondary: '#a16207',
-    swatchAccent: '#fef08a',
-  },
-  {
-    id: 'neonWireframe',
-    label: 'Neon Wireframe',
-    subtitle: 'Dark core with crisp glowing edge lines',
-    tone: 'dark',
-    roughness: 0.34,
-    metalness: 0.42,
-    clearcoat: 0.55,
-    clearcoatRoughness: 0.25,
-    envMapIntensity: 0.46,
-    opacity: 1,
-    transparent: false,
-    isHeavy: true,
-    swatchPrimary: '#0f172a',
-    swatchSecondary: '#050814',
-    swatchAccent: '#22d3ee',
-  },
-  {
-    id: 'brick',
-    label: 'Brick',
-    subtitle: 'Warm red-brown masonry bricks & mortar',
-    tone: 'mid',
-    roughness: 0.88,
-    metalness: 0.02,
-    clearcoat: 0.0,
-    clearcoatRoughness: 0.9,
-    envMapIntensity: 0.14,
-    opacity: 1,
-    transparent: false,
-    isHeavy: false,
-    swatchPrimary: '#a94432',
-    swatchSecondary: '#7c2d20',
-    swatchAccent: '#d6cdc4',
-  },
-  {
-    id: 'stoneMonolith',
-    label: 'Stone Monolith',
-    subtitle: 'Dark basalt with chiselled edges & rough normal',
-    tone: 'dark',
-    roughness: 0.84,
-    metalness: 0.08,
-    clearcoat: 0.04,
-    clearcoatRoughness: 0.8,
-    envMapIntensity: 0.22,
-    opacity: 1,
-    transparent: false,
-    isHeavy: false,
-    swatchPrimary: '#2a303b',
-    swatchSecondary: '#181c23',
-    swatchAccent: '#525b6c',
-  },
-  {
-    id: 'concreteBrutalist',
-    label: 'Concrete Brutalist',
-    subtitle: 'Pale architectural concrete with panel seams',
-    tone: 'light',
-    roughness: 0.92,
-    metalness: 0.03,
-    clearcoat: 0.0,
-    clearcoatRoughness: 0.92,
-    envMapIntensity: 0.16,
-    opacity: 1,
-    transparent: false,
-    isHeavy: false,
-    swatchPrimary: '#b8c0ca',
-    swatchSecondary: '#949ea9',
-    swatchAccent: '#697380',
-  },
-  {
-    id: 'candyBlocks',
-    label: 'Candy Blocks',
-    subtitle: 'Glossy toy bricks with 3D studs on top',
-    tone: 'vivid',
-    roughness: 0.14,
-    metalness: 0.04,
-    clearcoat: 0.96,
-    clearcoatRoughness: 0.06,
-    envMapIntensity: 0.42,
-    opacity: 1,
-    transparent: false,
-    isHeavy: true,
-    swatchPrimary: '#ec4899',
-    swatchSecondary: '#db2777',
-    swatchAccent: '#fbcfe8',
-  },
-  {
-    id: 'paperCut',
-    label: 'Paper Cut',
-    subtitle: 'Flat matte layered cardstock with soft seams',
-    tone: 'vivid',
-    roughness: 0.96,
-    metalness: 0.0,
-    clearcoat: 0.0,
-    clearcoatRoughness: 1.0,
-    envMapIntensity: 0.08,
-    opacity: 1,
-    transparent: false,
-    isHeavy: false,
-    swatchPrimary: '#f97316',
-    swatchSecondary: '#ea580c',
-    swatchAccent: '#fed7aa',
-  },
-  {
-    id: 'holographic',
-    label: 'Holographic',
-    subtitle: 'Translucent chromatic glass & subtle scan lines',
-    tone: 'mid',
-    roughness: 0.14,
-    metalness: 0.18,
-    clearcoat: 0.85,
-    clearcoatRoughness: 0.1,
-    envMapIntensity: 0.98,
-    opacity: 0.78,
-    transparent: true,
-    isHeavy: true,
-    swatchPrimary: '#06b6d4',
-    swatchSecondary: '#6366f1',
-    swatchAccent: '#a5f3fc',
   },
 ];
 
@@ -537,29 +665,32 @@ export const LOOK_PRESETS: readonly LookPresetDef[] = [
   {
     id: 'classicCompare',
     label: 'Classic Compare',
-    subtitle: 'Checkerboard + Bold Tiles',
-    floorStyle: 'checkerboard',
-    pillarStyle: 'boldTiles',
-    floorReflection: 34,
+    subtitle: 'Glossy Tiles + Brushed Steel',
+    floorStyle: 'glossyTiles',
+    pillarStyle: 'brushedSteel',
+    floorReflection: 30,
     pillarColorMode: 'perItem',
+    pillarBrushedTopBand: true,
   },
   {
     id: 'luxury',
     label: 'Luxury',
-    subtitle: 'Dark Mirror + Gold Bars',
+    subtitle: 'Dark Mirror + Polished Gold',
     floorStyle: 'darkMirror',
-    pillarStyle: 'goldBars',
+    pillarStyle: 'polishedMetal',
     floorReflection: 55,
     pillarColorMode: 'perItem',
+    pillarMetalVariant: 'gold',
   },
   {
     id: 'sports',
     label: 'Sports',
-    subtitle: 'Grass Field + Candy Blocks',
+    subtitle: 'Grass Field + Gloss Solid Colour',
     floorStyle: 'grassField',
-    pillarStyle: 'candyBlocks',
+    pillarStyle: 'solidColor',
     floorReflection: 0,
     pillarColorMode: 'perItem',
+    pillarSolidFinish: 'gloss',
   },
 ];
 
@@ -583,10 +714,26 @@ export function isValidPillarColorMode(val: unknown): val is PillarColorMode {
   return val === 'perItem' || val === 'singleAccent' || val === 'twoToneGradient';
 }
 
+export function isValidSolidFinish(val: unknown): val is PillarSolidFinish {
+  return val === 'matte' || val === 'satin' || val === 'gloss';
+}
+
+export function isValidMetalVariant(val: unknown): val is PillarMetalVariant {
+  return val === 'chrome' || val === 'steel' || val === 'gold' || val === 'copper' || val === 'titanium';
+}
+
+export function isValidMarbleVariant(val: unknown): val is PillarMarbleVariant {
+  return val === 'white' || val === 'black';
+}
+
+export function isValidGraniteVariant(val: unknown): val is PillarGraniteVariant {
+  return val === 'fine' || val === 'coarse';
+}
+
 export interface EffectiveLookSettings {
   /** True when orthogonal Floor + Pillar style system owns the visual scene instead of legacy themes (cash/cyber/gold/etc.) */
   usesCustomLook: boolean;
-  /** True when the scene uses default Glossy Tiles + Bold Tiles look (no stylistic change from original) */
+  /** True when the scene uses default Glossy Tiles + Brushed Steel look */
   isDefaultBoldTiles: boolean;
   floorStyle: FloorStyleId;
   pillarStyle: PillarStyleId;
@@ -594,6 +741,15 @@ export interface EffectiveLookSettings {
   pillarColorMode: PillarColorMode;
   pillarAccentColor: string;
   pillarSecondaryColor: string;
+  pillarRoughnessOffset: number; // -0.4..0.4
+  pillarMetalnessOffset: number; // -0.5..0.5
+  pillarTextureScale: number; // 0.4..2.5
+  pillarSolidFinish: PillarSolidFinish;
+  pillarMetalVariant: PillarMetalVariant;
+  pillarMarbleVariant: PillarMarbleVariant;
+  pillarGraniteVariant: PillarGraniteVariant;
+  pillarMicroDetail: number; // 0..100
+  pillarBrushedTopBand: boolean;
   floorDef: FloorStyleDef;
   pillarDef: PillarStyleDef;
 }
@@ -643,12 +799,58 @@ export function resolveEffectiveLook(config: VideoTemplateConfig): EffectiveLook
     deriveSecondaryGradientHex(pillarAccentColor)
   );
 
+  const pillarRoughnessOffset = clamp(
+    typeof config.pillarRoughnessOffset === 'number' && Number.isFinite(config.pillarRoughnessOffset)
+      ? config.pillarRoughnessOffset
+      : DEFAULT_PILLAR_ROUGHNESS_OFFSET,
+    -0.4,
+    0.4
+  );
+  const pillarMetalnessOffset = clamp(
+    typeof config.pillarMetalnessOffset === 'number' && Number.isFinite(config.pillarMetalnessOffset)
+      ? config.pillarMetalnessOffset
+      : DEFAULT_PILLAR_METALNESS_OFFSET,
+    -0.5,
+    0.5
+  );
+  const pillarTextureScale = clamp(
+    typeof config.pillarTextureScale === 'number' && Number.isFinite(config.pillarTextureScale)
+      ? config.pillarTextureScale
+      : DEFAULT_PILLAR_TEXTURE_SCALE,
+    0.4,
+    2.5
+  );
+  const pillarSolidFinish: PillarSolidFinish = isValidSolidFinish(config.pillarSolidFinish)
+    ? config.pillarSolidFinish
+    : DEFAULT_PILLAR_SOLID_FINISH;
+  const pillarMetalVariant: PillarMetalVariant = isValidMetalVariant(config.pillarMetalVariant)
+    ? config.pillarMetalVariant
+    : DEFAULT_PILLAR_METAL_VARIANT;
+  const pillarMarbleVariant: PillarMarbleVariant = isValidMarbleVariant(config.pillarMarbleVariant)
+    ? config.pillarMarbleVariant
+    : DEFAULT_PILLAR_MARBLE_VARIANT;
+  const pillarGraniteVariant: PillarGraniteVariant = isValidGraniteVariant(config.pillarGraniteVariant)
+    ? config.pillarGraniteVariant
+    : DEFAULT_PILLAR_GRANITE_VARIANT;
+  const pillarMicroDetail = clamp(
+    typeof config.pillarMicroDetail === 'number' && Number.isFinite(config.pillarMicroDetail)
+      ? Math.round(config.pillarMicroDetail)
+      : DEFAULT_PILLAR_MICRO_DETAIL,
+    0,
+    100
+  );
+  const pillarBrushedTopBand =
+    typeof config.pillarBrushedTopBand === 'boolean'
+      ? config.pillarBrushedTopBand
+      : DEFAULT_PILLAR_BRUSHED_TOP_BAND;
+
   const isDefaultBoldTiles =
     usesCustomLook &&
     floorStyle === DEFAULT_FLOOR_STYLE &&
     pillarStyle === DEFAULT_PILLAR_STYLE &&
     floorReflection === floorDef.defaultReflection &&
-    pillarColorMode === DEFAULT_PILLAR_COLOR_MODE;
+    pillarColorMode === DEFAULT_PILLAR_COLOR_MODE &&
+    pillarBrushedTopBand === DEFAULT_PILLAR_BRUSHED_TOP_BAND;
 
   return {
     usesCustomLook,
@@ -659,6 +861,15 @@ export function resolveEffectiveLook(config: VideoTemplateConfig): EffectiveLook
     pillarColorMode,
     pillarAccentColor,
     pillarSecondaryColor,
+    pillarRoughnessOffset,
+    pillarMetalnessOffset,
+    pillarTextureScale,
+    pillarSolidFinish,
+    pillarMetalVariant,
+    pillarMarbleVariant,
+    pillarGraniteVariant,
+    pillarMicroDetail,
+    pillarBrushedTopBand,
     floorDef,
     pillarDef,
   };
@@ -698,10 +909,8 @@ export function deriveSecondaryGradientHex(topAccentHex: string): string {
   const [r, g, b] = hexToRgbTuple(topAccentHex);
   const lum = relativeLuminanceHex(topAccentHex);
   if (lum < 0.14) {
-    // Dark accent -> lift top/secondary slightly toward rich cyan/cobalt or amber
     return rgbToHex(Math.min(255, r + 95), Math.min(255, g + 115), Math.min(255, b + 150));
   }
-  // Shift toward a richer deeper jewel tone at bottom
   return rgbToHex(r * 0.28 + 10, g * 0.3 + 16, b * 0.42 + 34);
 }
 
@@ -740,7 +949,7 @@ export interface ReadabilityAssessment {
 }
 
 /**
- * Evaluates contrast & visual legibility of the Floor Style + Pillar Style + Color Mode pairing
+ * Evaluates contrast & visual legibility of the Floor Style + Pillar Material + Color Mode pairing
  * and returns actionable warnings and a 1-click auto-adjust patch for low-contrast combinations.
  */
 export function evaluateLookReadability(
@@ -748,22 +957,26 @@ export function evaluateLookReadability(
   pillarStyle: PillarStyleId,
   colorMode: PillarColorMode,
   accentColor: string,
-  floorReflection: number
+  floorReflection: number,
+  marbleVariant: PillarMarbleVariant = DEFAULT_PILLAR_MARBLE_VARIANT
 ): ReadabilityAssessment {
   const floor = FLOOR_STYLE_MAP[floorStyle];
   const accentLum = relativeLuminanceHex(accentColor);
 
   const pillarIsDark =
-    pillarStyle === 'stoneMonolith' ||
-    pillarStyle === 'neonWireframe' ||
-    (colorMode === 'singleAccent' && accentLum < 0.08 && pillarStyle !== 'goldBars');
+    pillarStyle === 'carbonFibre' ||
+    pillarStyle === 'neonGrid' ||
+    (pillarStyle === 'marble' && marbleVariant === 'black') ||
+    (colorMode === 'singleAccent' && accentLum < 0.08 && PILLAR_STYLE_MAP[pillarStyle].supportsAccent);
 
   const pillarIsVeryLight =
-    pillarStyle === 'concreteBrutalist' ||
-    (colorMode === 'singleAccent' && accentLum > 0.62 && pillarStyle !== 'goldBars');
+    pillarStyle === 'concrete' ||
+    (pillarStyle === 'marble' && marbleVariant === 'white') ||
+    (colorMode === 'singleAccent' && accentLum > 0.62 && PILLAR_STYLE_MAP[pillarStyle].supportsAccent);
 
   if (floor.tone === 'dark' && pillarIsDark) {
-    const switchFloor = pillarStyle === 'neonWireframe' || pillarStyle === 'stoneMonolith';
+    const switchFloor =
+      pillarStyle === 'neonGrid' || pillarStyle === 'carbonFibre' || pillarStyle === 'marble';
     return {
       level: 'warning',
       message: `Dark ${PILLAR_STYLE_MAP[pillarStyle].label} pillars on ${floor.label} reduce silhouette separation.`,
@@ -792,11 +1005,11 @@ export function evaluateLookReadability(
     };
   }
 
-  if (pillarStyle === 'holographic' && floorStyle === 'checkerboard') {
+  if (pillarStyle === 'frostedGlass' && floorStyle === 'checkerboard') {
     return {
       level: 'warning',
       message:
-        'Translucent Holographic pillars over high-contrast Checkerboard tiles can create visual noise.',
+        'Translucent Frosted Glass pillars over high-contrast Checkerboard tiles can create visual noise.',
       autoFixLabel: 'Switch floor to Dark Mirror',
       autoFixPatch: {
         floorStyle: 'darkMirror',
@@ -830,7 +1043,7 @@ export function buildRandomLookPatch(currentFloor: FloorStyleId, currentPillar: 
   }
   const pick = candidates[Math.floor(Math.random() * candidates.length)] ?? {
     floor: 'checkerboard' as FloorStyleId,
-    pillar: 'goldBars' as PillarStyleId,
+    pillar: 'polishedMetal' as PillarStyleId,
   };
   const modes: PillarColorMode[] = ['perItem', 'perItem', 'singleAccent', 'twoToneGradient'];
   const accents = ['#2563eb', '#dc2626', '#10b981', '#f59e0b', '#06b6d4', '#ec4899'];
@@ -856,5 +1069,14 @@ export function buildResetLookPatch(): Partial<VideoTemplateConfig> {
     pillarColorMode: DEFAULT_PILLAR_COLOR_MODE,
     pillarAccentColor: DEFAULT_PILLAR_ACCENT_COLOR,
     pillarSecondaryColor: DEFAULT_PILLAR_SECONDARY_COLOR,
+    pillarRoughnessOffset: DEFAULT_PILLAR_ROUGHNESS_OFFSET,
+    pillarMetalnessOffset: DEFAULT_PILLAR_METALNESS_OFFSET,
+    pillarTextureScale: DEFAULT_PILLAR_TEXTURE_SCALE,
+    pillarSolidFinish: DEFAULT_PILLAR_SOLID_FINISH,
+    pillarMetalVariant: DEFAULT_PILLAR_METAL_VARIANT,
+    pillarMarbleVariant: DEFAULT_PILLAR_MARBLE_VARIANT,
+    pillarGraniteVariant: DEFAULT_PILLAR_GRANITE_VARIANT,
+    pillarMicroDetail: DEFAULT_PILLAR_MICRO_DETAIL,
+    pillarBrushedTopBand: DEFAULT_PILLAR_BRUSHED_TOP_BAND,
   };
 }

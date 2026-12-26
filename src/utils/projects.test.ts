@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { PRESETS } from '../data/presets';
+import { isLogoImageUrl } from '../engine/flagUtils';
 import { getFlagAssetUrl } from '../engine/textures';
 import type { RankingItem } from '../types/template';
 import {
@@ -13,7 +14,9 @@ import {
   duplicateProject,
   formatTimeRemaining,
   getOrderedFilteredProjects,
+  INITIAL_PROJECT_PRESETS,
   loadProjectsState,
+  PROJECTS_STORAGE_KEY,
   renameProject,
   reorderProjects,
   saveProjectsState,
@@ -22,7 +25,7 @@ import {
 
 test('createInitialProjects preserves all preset projects including Most Spoken Languages, Top 50 PC Games, and Top 50 Mobile Games', () => {
   const list = createInitialProjects(1_700_000_000_000);
-  assert.equal(list.length, 17);
+  assert.equal(list.length, 18);
   assert.equal(list[0].name, '20 Countries');
   assert.deepEqual(list[0].config, PRESETS.populousCountries);
 
@@ -424,7 +427,7 @@ test('localStorage saveProjectsState and loadProjectsState round-trip changes an
 
   const restored = loadProjectsState(mockStorage);
   assert.equal(restored.activeProjectId, 'preset-youtubers');
-  assert.equal(restored.projects.length, 17);
+  assert.equal(restored.projects.length, 18);
   assert.ok(restored.projects.some((p) => p.id === 'preset-mostSpokenLanguages'));
   assert.ok(restored.projects.some((p) => p.id === 'preset-topPcGames2026'));
   assert.ok(restored.projects.some((p) => p.id === 'preset-topMobileGames2026'));
@@ -434,6 +437,7 @@ test('localStorage saveProjectsState and loadProjectsState round-trip changes an
   assert.ok(restored.projects.some((p) => p.id === 'preset-mostValuableFootballers2026'));
   assert.ok(restored.projects.some((p) => p.id === 'preset-highestPaidFootballers2026'));
   assert.ok(restored.projects.some((p) => p.id === 'preset-topFootballTransfers2026'));
+  assert.ok(restored.projects.some((p) => p.id === 'preset-techGiants2026'));
   const yt = restored.projects.find((p) => p.id === 'preset-youtubers');
   assert.ok(yt);
   assert.equal(yt.aspectMode, '9:16');
@@ -499,4 +503,68 @@ test('loadProjectsState migrates legacy ▲/▼ subBadge markers into rankTrend 
   assert.equal(yamal?.subBadge, 'AGE 19 · BARCELONA');
   assert.equal(kvara?.rankTrend, 'down');
   assert.equal(kvara?.subBadge, 'AGE 25 · PSG');
+});
+
+test('techGiants2026 includes 50 ascending companies with distinct adjacent colors, valid flags, and real logo PNGs on disk', () => {
+  const list = createInitialProjects(1_700_000_000_000);
+  const tech = list.find((p) => p.id === 'preset-techGiants2026');
+  assert.ok(tech);
+  assert.equal(tech.name, 'Top 50 Tech Giants (2026)');
+  assert.equal(tech.config.items.length, 50);
+  assert.equal(tech.config.items[0].name, 'Automatic Data Processing');
+  assert.equal(tech.config.items[0].value, 125.37);
+  assert.equal(tech.config.items[49].name, 'Apple');
+  assert.equal(tech.config.items[49].value, 5023.0);
+  assert.equal(tech.config.dynamicMoneyScaleUnits, true);
+  assert.equal(tech.config.scaleCurve, 'realComparison');
+  assert.equal(createBlankProject([]).config.scaleCurve, 'realComparison');
+  assert.equal(tech.config.unitPrefix, '$');
+  assert.equal(tech.config.unitSuffix, 'BILLION');
+
+  for (let i = 0; i < tech.config.items.length; i++) {
+    const item: RankingItem = tech.config.items[i];
+    if (i > 0) {
+      assert.ok(
+        item.value > tech.config.items[i - 1].value,
+        `Expected strictly ascending value at index ${i} (${item.name})`
+      );
+      assert.notEqual(
+        item.accentColor,
+        tech.config.items[i - 1].accentColor,
+        `Expected distinct adjacent tile colors at index ${i} (${item.name})`
+      );
+    }
+    assert.ok(item.imageUrl, `Missing logo imageUrl for ${item.name}`);
+    assert.equal(item.imageUrl.endsWith('.png'), true, `Expected real PNG logo for ${item.name}`);
+    assert.equal(isLogoImageUrl(item.imageUrl), true, `Expected logo classification for ${item.imageUrl}`);
+    const logoDiskPath = path.join(process.cwd(), 'public', item.imageUrl);
+    assert.ok(fs.existsSync(logoDiskPath), `Missing logo PNG on disk: ${logoDiskPath}`);
+    const header = fs.readFileSync(logoDiskPath).subarray(0, 4).toString('hex');
+    assert.equal(header, '89504e47', `Expected valid PNG header for ${logoDiskPath}`);
+    assert.ok(fs.statSync(logoDiskPath).size > 500, `Logo PNG too small: ${logoDiskPath}`);
+
+    const flagUrl = getFlagAssetUrl(item.country);
+    assert.ok(flagUrl, `Missing flag mapping for ${item.country} (${item.name})`);
+    const flagDiskPath = path.join(process.cwd(), 'public', flagUrl);
+    assert.ok(fs.existsSync(flagDiskPath), `Missing flag SVG on disk: ${flagDiskPath}`);
+  }
+
+  // Saved projects with legacy /assets/tech/*-logo.svg migrate automatically to .png
+  const legacyTech = structuredClone(tech);
+  legacyTech.config.items[49].imageUrl = '/assets/tech/apple-logo.svg';
+  legacyTech.config.spotlight.imageUrl = '/assets/tech/apple-logo.svg';
+  const mem = new Map<string, string>([
+    [
+      PROJECTS_STORAGE_KEY,
+      JSON.stringify({
+        projects: [legacyTech],
+        activeProjectId: legacyTech.id,
+        seededPresetIds: INITIAL_PROJECT_PRESETS.map((p) => p.key),
+      }),
+    ],
+  ]);
+  const loaded = loadProjectsState({ getItem: (k) => mem.get(k) ?? null });
+  const migratedTech = loaded.projects.find((p) => p.id === 'preset-techGiants2026');
+  assert.equal(migratedTech?.config.items[49].imageUrl, '/assets/tech/apple-logo.png');
+  assert.equal(migratedTech?.config.spotlight.imageUrl, '/assets/tech/apple-logo.png');
 });
