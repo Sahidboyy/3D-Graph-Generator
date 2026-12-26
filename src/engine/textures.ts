@@ -4,7 +4,10 @@ import { computeDownscaledDimensions, MAX_CACHED_IMAGE_DIMENSION } from './perfo
 import { computeVideoCoverContainRect } from './pillarVideo';
 import {
   DEFAULT_FLAG_ASPECT_RATIO,
+  getLogoCardAspectRatio,
+  getLogoCategory,
   isFlagImageUrl,
+  isFlagPanelEntry,
   isLogoImageUrl,
   prepareLoadedFlagImage,
 } from './flagUtils';
@@ -2903,29 +2906,32 @@ export function updateHeaderCanvas(
   const H = canvas.height;
   ctx.clearRect(0, 0, W, H);
 
-  // Full-width 1:1 square portrait/flag border + dark inset frame
-  const outerW = W - 20;
-  const outerH = outerW; // Exact 1:1 square frame (540x540 on 560x656)
+  // Centered 4:5 portrait frame (432x540 on 560x656) with crisp dark matte border
+  const outerH = W - 20; // 540px tall
+  const outerW = Math.round(outerH * 0.8); // 432px wide (exact 4:5 portrait)
+  const outerX = Math.round((W - outerW) * 0.5);
+  const outerY = 8;
   ctx.fillStyle = '#1e293b';
-  ctx.fillRect(10, 8, outerW, outerH);
+  ctx.fillRect(outerX, outerY, outerW, outerH);
   ctx.fillStyle = '#eef4fb';
-  ctx.fillRect(16, 14, outerW - 12, outerH - 12);
+  ctx.fillRect(outerX + 6, outerY + 6, outerW - 12, outerH - 12);
   if (videoFrame && videoFrame.readyState >= 2 && videoFrame.videoWidth > 0 && videoFrame.videoHeight > 0) {
     const r = computeVideoCoverContainRect(
       videoFrame.videoWidth,
       videoFrame.videoHeight,
-      20,
-      18,
+      outerX + 10,
+      outerY + 10,
       outerW - 20,
       outerH - 20,
-      entry.videoFit ?? 'cover'
+      entry.videoFit ?? 'cover',
+      0.08
     );
     ctx.drawImage(videoFrame, r.sx, r.sy, r.sw, r.sh, r.dx, r.dy, r.dw, r.dh);
   } else {
     drawPortraitOrAvatar(
       ctx,
-      20,
-      18,
+      outerX + 10,
+      outerY + 10,
       outerW - 20,
       outerH - 20,
       entry.name,
@@ -2936,20 +2942,21 @@ export function updateHeaderCanvas(
   }
 
   // Dark charcoal nameplate strip below portrait/flag
-  const plateY = 8 + outerH + 4;
+  const plateW = W - 32;
+  const plateY = outerY + outerH + 4;
   const plateH = Math.max(84, H - plateY - 8);
   ctx.fillStyle = '#182230';
-  ctx.fillRect(16, plateY, outerW - 12, plateH);
+  ctx.fillRect(16, plateY, plateW, plateH);
   ctx.strokeStyle = 'rgba(255,255,255,0.3)';
   ctx.lineWidth = 2.5;
-  ctx.strokeRect(16, plateY, outerW - 12, plateH);
+  ctx.strokeRect(16, plateY, plateW, plateH);
 
-  // Diagonal slanted blue country tag straddling bottom-right corner of 1:1 portrait
-  const tagTop = 8 + outerH - 46;
-  const tagBot = 8 + outerH - 2;
-  const tagRight = W - 20;
-  const tagLeftTop = tagRight - 216;
-  const tagLeftBot = tagRight - 246;
+  // Diagonal slanted blue country tag straddling bottom-right corner of 4:5 portrait frame
+  const tagTop = outerY + outerH - 46;
+  const tagBot = outerY + outerH - 2;
+  const tagRight = outerX + outerW - 10;
+  const tagLeftTop = tagRight - 196;
+  const tagLeftBot = tagRight - 224;
   ctx.save();
   ctx.beginPath();
   ctx.moveTo(tagLeftTop, tagTop);
@@ -2974,7 +2981,7 @@ export function updateHeaderCanvas(
   ctx.textBaseline = 'middle';
   ctx.shadowColor = 'rgba(0,0,0,0.55)';
   ctx.shadowBlur = 4;
-  ctx.fillText(entry.country.toUpperCase(), tagRight - 108, (tagTop + tagBot) * 0.5 + 1, 198);
+  ctx.fillText(entry.country.toUpperCase(), tagRight - 98, (tagTop + tagBot) * 0.5 + 1, 180);
 
   // Prominent Creator / Player / Country Name in bold white sans-serif
   const nameFontSize = entry.name.length > 16 ? 40 : entry.name.length > 11 ? 45 : 50;
@@ -2982,7 +2989,7 @@ export function updateHeaderCanvas(
   ctx.font = `800 ${nameFontSize}px ${STUDIO_FONT}`;
   ctx.shadowColor = 'rgba(0,0,0,0.6)';
   ctx.shadowBlur = 6;
-  ctx.fillText(entry.name, W / 2, plateY + plateH * 0.5 + 1, outerW - 36);
+  ctx.fillText(entry.name, W / 2, plateY + plateH * 0.5 + 1, plateW - 24);
   ctx.restore();
 }
 
@@ -3034,27 +3041,28 @@ export function updateBoldTilesFlagPanelCanvas(
   videoFrame?: HTMLVideoElement | null
 ): FlagPanelRenderResult {
   const isFlagPanel = isFlagImageUrl(entry.imageUrl);
-  const isClubLogoPanel = Boolean(
-    entry.imageUrl?.includes('/assets/clubs/') || entry.imageUrl?.includes('/assets/tech/')
-  );
   const isLogoBadgePanel = isLogoImageUrl(entry.imageUrl);
+  const logoCategory = isLogoBadgePanel ? getLogoCategory(entry.imageUrl) : 'other';
+  const logoCardAspect = isLogoBadgePanel ? getLogoCardAspectRatio(entry.imageUrl) : 4 / 3;
+  const isLightLogoCard = logoCategory !== 'game';
+  const logoTargetW = logoCategory === 'club' ? 640 : 768;
+  const logoTargetH = logoCategory === 'club' ? 640 : 576;
   const isPortraitPanel = !isFlagPanel && !isLogoBadgePanel;
-  const isFlagTemplate =
-    isFlagPanel ||
-    (!isLogoBadgePanel &&
-      cfg.unitSuffix.toUpperCase().includes('MILLION') &&
-      (cfg.unitPrefix ?? '').trim().length === 0);
+  const isFlagTemplate = isFlagPanelEntry(entry);
 
   if (videoFrame && videoFrame.readyState >= 2 && videoFrame.videoWidth > 0 && videoFrame.videoHeight > 0) {
     if (isPortraitPanel) {
       if (canvas.width !== PORTRAIT_PANEL_WIDTH) canvas.width = PORTRAIT_PANEL_WIDTH;
       if (canvas.height !== PORTRAIT_PANEL_HEIGHT) canvas.height = PORTRAIT_PANEL_HEIGHT;
+    } else if (isLogoBadgePanel) {
+      if (canvas.width !== logoTargetW) canvas.width = logoTargetW;
+      if (canvas.height !== logoTargetH) canvas.height = logoTargetH;
     }
     const vctx = canvas.getContext('2d')!;
     const W = canvas.width;
     const H = canvas.height;
     vctx.clearRect(0, 0, W, H);
-    vctx.fillStyle = isPortraitPanel ? '#141922' : isClubLogoPanel ? '#f8fafc' : '#0f172a';
+    vctx.fillStyle = isPortraitPanel ? '#141922' : isLightLogoCard ? '#f8fafc' : '#0f172a';
     vctx.fillRect(0, 0, W, H);
     const r = computeVideoCoverContainRect(
       videoFrame.videoWidth,
@@ -3070,7 +3078,7 @@ export function updateBoldTilesFlagPanelCanvas(
     if (isPortraitPanel) {
       drawPortraitPanelFrame(vctx, W, H);
     } else if (isLogoBadgePanel) {
-      drawLogoPanelHairline(vctx, W, H, isClubLogoPanel);
+      drawLogoPanelHairline(vctx, W, H, isLightLogoCard);
     }
     return { aspectRatio: W / Math.max(1, H), hasTransparentCutout: false };
   }
@@ -3120,10 +3128,13 @@ export function updateBoldTilesFlagPanelCanvas(
     };
   }
 
-  // Enforce exact 4:5 (640x800) canvas dimensions for all human portrait panels
+  // Enforce exact category canvas dimensions for portraits (4:5) and logo cards (1:1 clubs, 4:3 tech/games)
   if (isPortraitPanel) {
     if (canvas.width !== PORTRAIT_PANEL_WIDTH) canvas.width = PORTRAIT_PANEL_WIDTH;
     if (canvas.height !== PORTRAIT_PANEL_HEIGHT) canvas.height = PORTRAIT_PANEL_HEIGHT;
+  } else if (isLogoBadgePanel) {
+    if (canvas.width !== logoTargetW) canvas.width = logoTargetW;
+    if (canvas.height !== logoTargetH) canvas.height = logoTargetH;
   }
 
   const ctx = canvas.getContext('2d')!;
@@ -3137,7 +3148,7 @@ export function updateBoldTilesFlagPanelCanvas(
   const innerH = H;
 
   ctx.save();
-  ctx.fillStyle = isPortraitPanel ? '#1b222e' : isClubLogoPanel ? '#f8fafc' : '#0f172a';
+  ctx.fillStyle = isPortraitPanel ? '#1b222e' : isLightLogoCard ? '#f8fafc' : '#0f172a';
   ctx.fillRect(innerX, innerY, innerW, innerH);
 
   if (img && img.complete && img.naturalWidth > 0) {
@@ -3146,38 +3157,26 @@ export function updateBoldTilesFlagPanelCanvas(
     const srcH = src instanceof HTMLCanvasElement ? src.height : img.naturalHeight;
     const imgRatio = srcW / srcH;
     const boxRatio = innerW / innerH;
-    const isClubLogo = Boolean(
-      entry.imageUrl?.includes('/assets/clubs/') || entry.imageUrl?.includes('/assets/tech/')
-    );
-    const isLogoBadge = isLogoBadgePanel;
-    if (isLogoBadge) {
-      // Resize logo canvas to match the logo's natural aspect (clamped landscape/square 0.8..2.5)
-      // flush edge-to-edge without stretching or forcing 4:5 portrait crop.
-      const clampedRatio = Math.max(0.8, Math.min(2.5, imgRatio));
-      const targetW = 768;
-      const targetH = Math.max(307, Math.round(targetW / clampedRatio));
-      if (canvas.width !== targetW) canvas.width = targetW;
-      if (canvas.height !== targetH) canvas.height = targetH;
-      const lctx = canvas.getContext('2d')!;
-      lctx.clearRect(0, 0, targetW, targetH);
-      lctx.fillStyle = isClubLogo ? '#f8fafc' : '#0f172a';
-      lctx.fillRect(0, 0, targetW, targetH);
-
-      const padScale = isClubLogo ? 0.9 : 1.0;
-      const availW = targetW * padScale;
-      const availH = targetH * padScale;
+    if (isLogoBadgePanel) {
+      // Uniform category card (1:1 clubs, 4:3 tech/games/other) with strict contain fit and hairline frame
+      // so every company/club/game logo within the same dataset has identical card dimensions and zero distortion.
+      const padScale = logoCategory === 'game' ? 0.88 : 0.86;
+      const availW = innerW * padScale;
+      const availH = innerH * padScale;
       let dw = availW;
       let dh = dw / imgRatio;
       if (dh > availH) {
         dh = availH;
         dw = dh * imgRatio;
       }
-      const dx = (targetW - dw) * 0.5;
-      const dy = (targetH - dh) * 0.5;
-      lctx.drawImage(src, dx, dy, dw, dh);
-      drawLogoPanelHairline(lctx, targetW, targetH, isClubLogo);
+      const dx = (innerW - dw) * 0.5;
+      const dy = (innerH - dh) * 0.5;
+      ctx.imageSmoothingEnabled = true;
+      ctx.imageSmoothingQuality = 'high';
+      ctx.drawImage(src, dx, dy, dw, dh);
+      drawLogoPanelHairline(ctx, innerW, innerH, isLightLogoCard);
       ctx.restore();
-      return { aspectRatio: targetW / Math.max(1, targetH), hasTransparentCutout: false };
+      return { aspectRatio: logoCardAspect, hasTransparentCutout: false };
     }
 
     // For human portraits, use a clean top-biased cover crop so head/face stay centered inside 4:5 frame
@@ -3199,8 +3198,8 @@ export function updateBoldTilesFlagPanelCanvas(
   }
 
   if (isLogoBadgePanel) {
-    // Avoid flashing a cartoon person avatar while a club/game logo image is still loading.
-    ctx.fillStyle = '#f8fafc';
+    // Avoid flashing a cartoon person avatar while a club/game/tech logo image is still loading.
+    ctx.fillStyle = isLightLogoCard ? '#f8fafc' : '#0f172a';
     ctx.fillRect(innerX, innerY, innerW, innerH);
     const accent = entry.accentColor || '#334155';
     ctx.fillStyle = accent;
@@ -3212,14 +3211,14 @@ export function updateBoldTilesFlagPanelCanvas(
       .slice(0, 2)
       .map((w) => w[0]?.toUpperCase() ?? '')
       .join('');
-    ctx.fillStyle = '#0f172a';
+    ctx.fillStyle = isLightLogoCard ? '#0f172a' : '#f8fafc';
     ctx.font = `900 ${Math.round(Math.min(innerW, innerH) * 0.36)}px "Inter", "Segoe UI", system-ui, sans-serif`;
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
-    ctx.fillText(initials || 'FC', innerX + innerW * 0.5, innerY + innerH * 0.54);
-    drawLogoPanelHairline(ctx, innerW, innerH, true);
+    ctx.fillText(initials || 'LG', innerX + innerW * 0.5, innerY + innerH * 0.54);
+    drawLogoPanelHairline(ctx, innerW, innerH, isLightLogoCard);
     ctx.restore();
-    return { aspectRatio: W / Math.max(1, H), hasTransparentCutout: false };
+    return { aspectRatio: logoCardAspect, hasTransparentCutout: false };
   }
 
   drawPortraitOrAvatar(

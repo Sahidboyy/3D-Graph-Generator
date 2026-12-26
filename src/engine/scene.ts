@@ -67,7 +67,9 @@ import {
 import {
   computeFlagPanelDimensions,
   DEFAULT_FLAG_ASPECT_RATIO,
-  isFlagImageUrl,
+  getLogoCardAspectRatio,
+  getLogoCategory,
+  isFlagPanelEntry,
   isLogoImageUrl,
 } from './flagUtils';
 import {
@@ -2522,11 +2524,9 @@ export function createVideoStudioEngine(
     }
 
     const isEntryLogoPanel = isLogoImageUrl(entry.imageUrl);
-    const isEntryFlagPanel =
-      isFlagImageUrl(entry.imageUrl) ||
-      (!isEntryLogoPanel &&
-        config.unitSuffix.toUpperCase().includes('MILLION') &&
-        (config.unitPrefix ?? '').trim().length === 0);
+    const entryLogoCategory = isEntryLogoPanel ? getLogoCategory(entry.imageUrl) : 'other';
+    const entryLogoCardAspect = isEntryLogoPanel ? getLogoCardAspectRatio(entry.imageUrl) : undefined;
+    const isEntryFlagPanel = isFlagPanelEntry(entry);
 
     let boldPanel = isBoldTiles
       ? computePillarLabelLayout({
@@ -2538,6 +2538,7 @@ export function createVideoStudioEngine(
           isFlag: isEntryFlagPanel,
           isLogo: isEntryLogoPanel,
           flagAspectRatio: DEFAULT_FLAG_ASPECT_RATIO,
+          logoCardAspect: entryLogoCardAspect,
           flagSizeScale,
           rankSizeScale: rankStyleCfg.sizeScale,
           dynamicMoneyScale: config.dynamicMoneyScaleUnits,
@@ -2574,10 +2575,17 @@ export function createVideoStudioEngine(
       boldNameCapMat &&
       boldNumOutlineMat
     ) {
-      // 1. Render Flag/Logo uncropped in natural landscape ratio; 4:5 portrait crop only for people photos
-      const isLandscapePanel = isEntryFlagPanel || isEntryLogoPanel;
-      headerCanvas.width = isLandscapePanel ? 768 : 640;
-      headerCanvas.height = isEntryFlagPanel ? 576 : isEntryLogoPanel ? 512 : 800;
+      // 1. Render Flag/Logo uncropped in natural/category card ratio; 4:5 portrait crop for people photos
+      if (isEntryFlagPanel) {
+        headerCanvas.width = 768;
+        headerCanvas.height = 576;
+      } else if (isEntryLogoPanel) {
+        headerCanvas.width = entryLogoCategory === 'club' ? 640 : 768;
+        headerCanvas.height = entryLogoCategory === 'club' ? 640 : 576;
+      } else {
+        headerCanvas.width = 640;
+        headerCanvas.height = 800;
+      }
       const initialPanelRes = updateBoldTilesFlagPanelCanvas(
         headerCanvas,
         entry,
@@ -2618,6 +2626,7 @@ export function createVideoStudioEngine(
         isFlag: isEntryFlagPanel,
         isLogo: isEntryLogoPanel,
         flagAspectRatio: curFlagAspect,
+        logoCardAspect: entryLogoCardAspect,
         flagSizeScale,
         rankSizeScale: rankStyleCfg.sizeScale,
         dynamicMoneyScale: config.dynamicMoneyScaleUnits,
@@ -2660,6 +2669,9 @@ export function createVideoStudioEngine(
         toneMapped: false,
         transparent: curTransparentCutout,
         alphaTest: curTransparentCutout ? 0.45 : 0,
+        polygonOffset: true,
+        polygonOffsetFactor: -1,
+        polygonOffsetUnits: -2,
       });
       const flagPanelMesh = new THREE.Mesh(flagBoxGeo, flagPanelMat);
       flagPanelMesh.renderOrder = 2;
@@ -2833,29 +2845,34 @@ export function createVideoStudioEngine(
         if (boldPanelData) boldPanelData.panel = layout;
 
         const isTopStackLayout = layout.labelLayout === 'topStack';
-        let visW = layout.flagW;
-        let visH = layout.flagH;
+        const maxContainedW = shaftW * 0.94;
+        const maxPlateW = shaftW * 0.96;
+        let visW = Math.min(layout.flagW, maxContainedW);
+        let visH = layout.flagW > 0 ? layout.flagH * (visW / layout.flagW) : layout.flagH;
         if ((isEntryFlagPanel || curTransparentCutout) && curTransparentCutout) {
           const fitted = computeFlagPanelDimensions(
-            layout.portraitBoxSize,
-            layout.portraitBoxSize,
+            visW,
+            Math.max(visH, layout.flagH),
             curFlagAspect
           );
           visW = fitted.width;
           visH = fitted.height;
         }
         flagPanelMesh.scale.set(visW, visH, 1);
-        flagPanelMesh.position.set(0, layout.flagCenterOffsetY, isTopStackLayout ? 0.018 : 0.038);
+        flagPanelMesh.position.set(0, layout.flagCenterOffsetY, isTopStackLayout ? 0.032 : 0.038);
 
         if (flagShadowMesh) {
           flagShadowMesh.visible = !isTopStackLayout && !curTransparentCutout && isEntryFlagPanel;
-          flagShadowMesh.scale.set(visW + 0.28, visH + 0.28, 1);
-          flagShadowMesh.position.set(0.06, layout.flagCenterOffsetY - 0.08, 0.018);
+          const shW = Math.min(visW + 0.16, maxPlateW);
+          const shH = visH + 0.16;
+          flagShadowMesh.scale.set(shW, shH, 1);
+          flagShadowMesh.position.set(0.03, layout.flagCenterOffsetY - 0.04, 0.018);
         }
         if (backPlateMesh) {
           backPlateMesh.visible = !curTransparentCutout && isEntryFlagPanel;
-          const bpPad = isTopStackLayout ? 0 : 0.06;
-          backPlateMesh.scale.set(visW + bpPad, visH + bpPad, 1);
+          const bpPad = isTopStackLayout ? 0 : 0.05;
+          const bpW = Math.min(visW + bpPad, maxPlateW);
+          backPlateMesh.scale.set(bpW, visH + bpPad, 1);
           backPlateMesh.position.set(0, layout.flagCenterOffsetY, isTopStackLayout ? 0.01 : 0.025);
         }
 
@@ -2908,6 +2925,7 @@ export function createVideoStudioEngine(
           isFlag: isEntryFlagPanel,
           isLogo: isEntryLogoPanel,
           flagAspectRatio: curFlagAspect,
+          logoCardAspect: entryLogoCardAspect,
           flagSizeScale,
           rankSizeScale: rankStyleCfg.sizeScale,
           dynamicMoneyScale: config.dynamicMoneyScaleUnits,
@@ -2999,15 +3017,16 @@ export function createVideoStudioEngine(
       headerMesh.renderOrder = 2;
       markCrispOverlaySubtree(headerMesh);
       const bezelScale = headerW / 3.36;
+      const bezelScaleX = bezelScale * 0.8; // Match centered 4:5 portrait frame (432x540)
       const portraitBezelMesh = new THREE.Mesh(portraitBezelGeo, bezelMat);
-      portraitBezelMesh.scale.set(bezelScale, bezelScale, 1);
+      portraitBezelMesh.scale.set(bezelScaleX, bezelScale, 1);
       portraitBezelMesh.position.set(0, -0.06 - headerH * (278 / 656), 0.008);
       portraitBezelMesh.castShadow = true;
       const bezelBackMesh = new THREE.Mesh(bezelBackingGeo, bezelBackingMat);
-      bezelBackMesh.scale.set(bezelScale, bezelScale, 1);
+      bezelBackMesh.scale.set(bezelScaleX, bezelScale, 1);
       bezelBackMesh.position.set(0, -0.06 - headerH * (278 / 656), 0.012);
       const bezelGlassMesh = new THREE.Mesh(bezelBackingGeo, bezelGlassMat);
-      bezelGlassMesh.scale.set(bezelScale, bezelScale, 1);
+      bezelGlassMesh.scale.set(bezelScaleX, bezelScale, 1);
       bezelGlassMesh.position.set(0, -0.06 - headerH * (278 / 656), 0.036);
       bezelGlassMesh.renderOrder = 3;
       markCrispOverlaySubtree(bezelGlassMesh);

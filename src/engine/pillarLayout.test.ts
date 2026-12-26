@@ -15,6 +15,7 @@ import {
   type PillarDimensionsLike,
 } from './pillarLayout';
 import { computeTimeline, validateTemplateConfig } from '../utils/timeline';
+import { createFlagClothSim, updateClothSimAtTime } from '../utils/cloth';
 
 function makeMixedDims(widths: number[], heights?: number[]): PillarDimensionsLike[] {
   return widths.map((w, i) => ({
@@ -100,8 +101,24 @@ test('Two Rows (Real Data) split & alternate modes satisfy clear row gap, stagge
   );
   const row0 = splitPlacements.filter((p) => p.row === 0);
   const row1 = splitPlacements.filter((p) => p.row === 1);
-  assert.equal(row0.length, Math.round(dims.length * 0.5));
-  assert.equal(row1.length, dims.length - row0.length);
+  assert.ok(row0.length > 0 && row1.length > 0);
+  assert.equal(row0.length + row1.length, dims.length);
+  // Contiguous rank split: Row 0 contains indices 0..row0.length-1, Row 1 contains the rest
+  for (let i = 0; i < splitPlacements.length; i++) {
+    assert.equal(splitPlacements[i].row, i < row0.length ? 0 : 1);
+  }
+  const spanForRow = (r: number) => {
+    const idxs = splitPlacements.map((p, i) => (p.row === r ? i : -1)).filter((i) => i >= 0);
+    const minX = Math.min(...idxs.map((i) => splitPlacements[i].x - dims[i].width * 0.5));
+    const maxX = Math.max(...idxs.map((i) => splitPlacements[i].x + dims[i].width * 0.5));
+    return maxX - minX;
+  };
+  const r0Span = spanForRow(0);
+  const r1Span = spanForRow(1);
+  assert.ok(
+    Math.abs(r0Span - r1Span) / Math.max(r0Span, r1Span) < 0.25,
+    `Expected balanced row spans, got R0=${r0Span.toFixed(1)}, R1=${r1Span.toFixed(1)}`
+  );
   // Both rows continue in the same R->L direction (-1)
   assert.ok(row0.every((p) => p.dir === -1));
   assert.ok(row1.every((p) => p.dir === -1));
@@ -304,7 +321,49 @@ test('10, 20, 30, and 50 pillars in Two Rows & Three Rows stay start-aligned, st
           `${ds.name} ${cameraLayout}/${rowSplitMode} overlap: minClearGap=${report.minClearGap}`
         );
         assert.ok(report.minInterRowZGap >= MIN_PILLAR_CLEAR_GAP);
+
+        // Real Comparison 50-item split mode must balance row widths (no huge empty front-row void)
+        if (ds.name === '50-tech' && rowSplitMode === 'split') {
+          const spans = rows.map((_, r) => {
+            const idxs = placements.map((p, i) => (p.row === r ? i : -1)).filter((i) => i >= 0);
+            const minX = Math.min(...idxs.map((i) => placements[i].x - cfgPlan.dims[i].width * 0.5));
+            const maxX = Math.max(...idxs.map((i) => placements[i].x + cfgPlan.dims[i].width * 0.5));
+            return maxX - minX;
+          });
+          const imbalance = (Math.max(...spans) - Math.min(...spans)) / Math.max(...spans);
+          assert.ok(
+            imbalance < 0.1,
+            `50-tech ${cameraLayout} split row spans imbalanced (${spans.map((s) => s.toFixed(1)).join(' vs ')})`
+          );
+        }
       }
     }
+  }
+});
+
+test('waving cloth flags maintain natural horizontal proportions across 3:2, 4:3, 2:1, and Nepal silhouettes', () => {
+  const cases: Array<[string, number, number, number, number]> = [
+    ['3:2 default', 2.16, 1.44, 1.32, 1.56],
+    ['4:3', 2.16, 1.62, 1.18, 1.38],
+    ['2:1', 2.16, 1.08, 1.68, 2.05],
+    ['Nepal 0.82', 1.28, 1.56, 0.74, 0.9],
+    ['Large 3:2', 6.0, 4.0, 1.32, 1.56],
+  ];
+  for (const [label, w, h, minAR, maxAR] of cases) {
+    const sim = createFlagClothSim(w, h, 20, 12, 0.4);
+    for (let t = 0; t <= 4.0; t += 1 / 30) updateClothSimAtTime(sim, t);
+    let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity, minZ = Infinity, maxZ = -Infinity;
+    for (let i = 0; i < sim.pos.length; i += 3) {
+      minX = Math.min(minX, sim.pos[i]);
+      maxX = Math.max(maxX, sim.pos[i]);
+      minY = Math.min(minY, sim.pos[i + 1]);
+      maxY = Math.max(maxY, sim.pos[i + 1]);
+      minZ = Math.min(minZ, sim.pos[i + 2]);
+      maxZ = Math.max(maxZ, sim.pos[i + 2]);
+    }
+    const ar = (maxX - minX) / Math.max(1e-6, maxY - minY);
+    const waveZ = maxZ - minZ;
+    assert.ok(ar >= minAR && ar <= maxAR, `${label} settled AR=${ar.toFixed(2)} outside [${minAR}, ${maxAR}]`);
+    assert.ok(waveZ > w * 0.08, `${label} lost cloth waving motion (waveZ=${waveZ.toFixed(3)})`);
   }
 });

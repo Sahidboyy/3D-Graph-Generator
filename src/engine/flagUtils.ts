@@ -20,6 +20,44 @@ export function isEntryFlagOrLogoUrl(url?: string | null): boolean {
   return isFlagImageUrl(url) || isLogoImageUrl(url);
 }
 
+export type LogoCategory = 'club' | 'tech' | 'game' | 'other';
+
+export function getLogoCategory(url?: string | null): LogoCategory {
+  if (!url || typeof url !== 'string') return 'other';
+  if (url.includes('/assets/clubs/')) return 'club';
+  if (url.includes('/assets/tech/')) return 'tech';
+  if (url.includes('/assets/games/')) return 'game';
+  return 'other';
+}
+
+/**
+ * Returns a deliberate, uniform card aspect ratio per logo category so items
+ * within the same dataset share consistent card dimensions (no thin strips next to squares).
+ * - Clubs (/assets/clubs/): 1:1 square crest cards
+ * - Tech companies (/assets/tech/): 4:3 landscape cards
+ * - Games (/assets/games/) & other logos: 4:3 landscape cards
+ */
+export function getLogoCardAspectRatio(url?: string | null): number {
+  return getLogoCategory(url) === 'club' ? 1.0 : 4 / 3;
+}
+
+/**
+ * Shared classifier for front pillar image panels so scene.ts and textures.ts agree.
+ * Never misclassifies people datasets (e.g. Social Giants, YouTubers) that lack imageUrl as country flags.
+ */
+export function isFlagPanelEntry(entry: {
+  imageUrl?: string | null;
+  name?: string;
+  country?: string;
+}): boolean {
+  if (isFlagImageUrl(entry.imageUrl)) return true;
+  if (isLogoImageUrl(entry.imageUrl)) return false;
+  if (entry.imageUrl && entry.imageUrl.trim().length > 0) return false;
+  const n = (entry.name ?? '').trim().toLowerCase();
+  const c = (entry.country ?? '').trim().toLowerCase();
+  return n.length > 0 && c.length > 0 && n === c;
+}
+
 export interface FlagBorderTrimResult {
   cropX: number;
   cropY: number;

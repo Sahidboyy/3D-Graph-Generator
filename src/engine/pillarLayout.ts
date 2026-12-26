@@ -228,11 +228,29 @@ export function computePillarPlacement(idx: number, layout: CameraLayout): Pilla
   };
 }
 
+function computeRowSpanCost(
+  widths: readonly number[],
+  gapFactor: number,
+  startIdx: number,
+  endIdxExclusive: number
+): number {
+  if (endIdxExclusive <= startIdx) return 0;
+  let span = widths[startIdx];
+  for (let i = startIdx + 1; i < endIdxExclusive; i++) {
+    const avgW = 0.5 * (widths[i - 1] + widths[i]);
+    const gap = Math.max(MIN_PILLAR_CLEAR_GAP, gapFactor * avgW);
+    span += avgW + gap;
+  }
+  return span;
+}
+
 function assignRowsForMultiRow(
   count: number,
   numRows: 2 | 3,
   splitMode: RowSplitMode,
-  splitRatio: number
+  splitRatio: number,
+  widths?: readonly number[],
+  gapFactor = DEFAULT_PILLAR_GAP_FACTOR
 ): number[][] {
   const buckets: number[][] = Array.from({ length: numRows }, () => []);
   if (count === 0) return buckets;
@@ -251,22 +269,89 @@ function assignRowsForMultiRow(
     return buckets;
   }
 
+  const clampedRatio = clampLocal(splitRatio, 0.15, 0.85);
+  const useWidthBalance = Boolean(widths && widths.length >= count);
+
   if (numRows === 2) {
-    const frontCount = Math.max(1, Math.min(count - 1, Math.round(count * clampLocal(splitRatio, 0.15, 0.85))));
+    let frontCount = Math.max(1, Math.min(count - 1, Math.round(count * clampedRatio)));
+    if (useWidthBalance && widths) {
+      let bestCut = frontCount;
+      let bestErr = Infinity;
+      for (let cut = 1; cut < count; cut++) {
+        const s0 = computeRowSpanCost(widths, gapFactor, 0, cut);
+        const s1 = computeRowSpanCost(widths, gapFactor, cut, count);
+        const total = Math.max(1e-6, s0 + s1);
+        const err = Math.abs(s0 / total - clampedRatio);
+        if (err < bestErr) {
+          bestErr = err;
+          bestCut = cut;
+        }
+      }
+      frontCount = bestCut;
+    }
     for (let i = 0; i < count; i++) {
       buckets[i < frontCount ? 0 : 1].push(i);
     }
     return buckets;
   }
 
-  // Three rows: splitRatio=0.5 -> ~1/3 front, ~1/3 mid, ~1/3 back (e.g. 30 -> 10 / 10 / 10)
-  const frontFrac = clampLocal(splitRatio / 1.5, 0.15, 0.7);
-  const frontCount = Math.max(1, Math.min(count - 2, Math.round(count * frontFrac)));
-  const remaining = count - frontCount;
-  const midCount = Math.max(1, Math.min(remaining - 1, Math.ceil(remaining / 2)));
+  // Three rows: target equal width share (1/3 each) when splitRatio === 0.5;
+  // moving splitRatio shifts front row share smoothly while keeping back rows balanced.
+  const frontShare = clampLocal(clampedRatio / 1.5, 0.15, 0.7);
+  const remShare = (1 - frontShare) * 0.5;
+  const targets = [frontShare, remShare, remShare];
+
+  let cut1 = Math.max(1, Math.min(count - 2, Math.round(count * frontShare)));
+  let cut2 = Math.max(cut1 + 1, Math.min(count - 1, cut1 + Math.ceil((count - cut1) / 2)));
+
+  if (useWidthBalance && widths) {
+    // Prefix span lookup in O(n) for fast exact 2-cut contiguous optimization
+    const prefix = new Array<number>(count + 1).fill(0);
+    for (let i = 1; i <= count; i++) {
+      if (i === 1) {
+        prefix[i] = widths[0];
+      } else {
+        const avgW = 0.5 * (widths[i - 2] + widths[i - 1]);
+        const gap = Math.max(MIN_PILLAR_CLEAR_GAP, gapFactor * avgW);
+        prefix[i] = prefix[i - 1] + avgW + gap;
+      }
+    }
+    const spanOf = (l: number, r: number): number => {
+      if (r <= l) return 0;
+      if (r - l === 1) return widths[l];
+      const bridge =
+        l === 0
+          ? 0
+          : 0.5 * (widths[l - 1] + widths[l]) +
+            Math.max(MIN_PILLAR_CLEAR_GAP, gapFactor * 0.5 * (widths[l - 1] + widths[l]));
+      return prefix[r] - prefix[l] - bridge + widths[l];
+    };
+
+    let bestScore = Infinity;
+    for (let c1 = 1; c1 < count - 1; c1++) {
+      const s0 = spanOf(0, c1);
+      for (let c2 = c1 + 1; c2 < count; c2++) {
+        const s1 = spanOf(c1, c2);
+        const s2 = spanOf(c2, count);
+        const total = Math.max(1e-6, s0 + s1 + s2);
+        const e0 = Math.abs(s0 / total - targets[0]);
+        const e1 = Math.abs(s1 / total - targets[1]);
+        const e2 = Math.abs(s2 / total - targets[2]);
+        const maxErr = Math.max(e0, e1, e2);
+        const sumSq = e0 * e0 + e1 * e1 + e2 * e2;
+        const score = maxErr * 2 + sumSq;
+        if (score < bestScore) {
+          bestScore = score;
+          cut1 = c1;
+          cut2 = c2;
+        }
+      }
+    }
+  }
+
   for (let i = 0; i < count; i++) {
-    if (i < frontCount) buckets[0].push(i);
-    else if (i < frontCount + midCount) buckets[1].push(i);
+    if (i < cut1) buckets[0].push(i);
+    else if (i < cut2) buckets[1].push(i);
     else buckets[2].push(i);
   }
   return buckets;
@@ -333,11 +418,14 @@ export function computeAllPillarPlacements(
   // 3. New Two Rows & Three Rows close multi-row layouts
   if (layout === 'twoRows' || layout === 'threeRows') {
     const numRows: 2 | 3 = layout === 'twoRows' ? 2 : 3;
+    const rawWidths = dims.map((d) => d.width);
     const rowBuckets = assignRowsForMultiRow(
       n,
       numRows,
       resolved.rowSplitMode,
-      resolved.rowSplitRatio
+      resolved.rowSplitRatio,
+      rawWidths,
+      gapFactor
     );
 
     // Determine scale boost per row

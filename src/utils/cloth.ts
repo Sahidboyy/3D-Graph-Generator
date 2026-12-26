@@ -119,17 +119,17 @@ function stepClothSingle(sim: ClothSim, dt: number, tNow: number): void {
   const numVerts = (cols + 1) * (rows + 1);
   const sizeScale = Math.max(0.2, width / REFERENCE_CLOTH_WIDTH);
   const safeH = Math.max(0.05, height);
-  const damping = 0.968;
-  const gravity = -7.6;
+  const damping = 0.966;
+  const gravity = -2.2;
 
-  // Gusting ambient wind + cross-turbulence + trailing-edge flutter
+  // Crisp horizontal breeze with natural traveling waves, gentle gravity drape, and trailing-edge flutter
   const gust =
-    11.5 +
-    Math.sin(tNow * 1.45 + phase) * 3.4 +
-    Math.sin(tNow * 3.3 + phase * 1.7) * 1.7;
+    24.0 +
+    Math.sin(tNow * 1.45 + phase) * 3.8 +
+    Math.sin(tNow * 3.3 + phase * 1.7) * 1.8;
   const crossWindBase =
-    Math.sin(tNow * 2.1 + phase * 0.8) * 3.2 +
-    Math.cos(tNow * 4.4 + phase * 1.3) * 1.6;
+    Math.sin(tNow * 2.1 + phase * 0.8) * 2.8 +
+    Math.cos(tNow * 4.4 + phase * 1.3) * 1.4;
 
   for (let i = 0; i < numVerts; i++) {
     if (pinned[i]) continue;
@@ -148,14 +148,14 @@ function stepClothSingle(sim: ClothSim, dt: number, tNow: number): void {
 
     const uNorm = Math.max(0, Math.min(1, x / width));
     const vNorm = Math.max(-0.5, Math.min(0.5, y / safeH));
-    // Aerodynamic traveling wave along fabric + gravity + wind tension (scale-invariant)
+    // Aerodynamic traveling wave along fabric + light gravity + strong horizontal wind tension (scale-invariant)
     const wave = Math.sin(uNorm * 7.2 - tNow * 6.4 + vNorm * 1.84 + phase);
-    const flutter = Math.sin(uNorm * 14.0 - tNow * 11.2 + phase * 2.1) * (0.4 + uNorm * 1.2);
-    const lift = Math.cos(uNorm * 5.0 - tNow * 4.1 + phase) * 1.5;
+    const flutter = Math.sin(uNorm * 14.0 - tNow * 11.2 + phase * 2.1) * (0.35 + uNorm * 1.05);
+    const lift = Math.cos(uNorm * 5.0 - tNow * 4.1 + phase) * 1.4;
 
-    const ax = gust * (0.85 + 0.25 * uNorm) * sizeScale;
-    const ay = (gravity + lift + wave * 1.1) * sizeScale;
-    const az = (crossWindBase + wave * (4.6 + uNorm * 3.8) + flutter * 2.4) * sizeScale;
+    const ax = gust * (0.88 + 0.24 * uNorm) * sizeScale;
+    const ay = (gravity + lift + wave * 0.85) * sizeScale;
+    const az = (crossWindBase + wave * (4.2 + uNorm * 3.4) + flutter * 2.1) * sizeScale;
 
     const dt2 = dt * dt;
     pos[ix] = x + vx + ax * dt2;
@@ -163,8 +163,8 @@ function stepClothSingle(sim: ClothSim, dt: number, tNow: number): void {
     pos[ix + 2] = z + vz + az * dt2;
   }
 
-  // Position-Based constraint relaxation (4 passes preserves fabric crispness without stretching)
-  for (let iter = 0; iter < 4; iter++) {
+  // Position-Based constraint relaxation (6 passes preserves fabric crispness & aspect ratio without sagging/stretching)
+  for (let iter = 0; iter < 6; iter++) {
     for (let k = 0; k < constraints.length; k++) {
       const c = constraints[k];
       const ia = c.a * 3;
@@ -221,7 +221,7 @@ export function updateClothSimAtTime(sim: ClothSim, t: number): void {
         const x = uNorm * width;
         const idx = (r * (cols + 1) + c) * 3;
         pos[idx] = x;
-        pos[idx + 1] = y - uNorm * 0.12 * sizeScale;
+        pos[idx + 1] = y - uNorm * 0.04 * sizeScale;
         pos[idx + 2] = Math.sin(uNorm * 3.0 + sim.phase) * 0.08 * sizeScale * uNorm;
         prev[idx] = pos[idx];
         prev[idx + 1] = pos[idx + 1];

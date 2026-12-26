@@ -11,12 +11,14 @@ import {
   INFO_CARD_DURATION_SEC,
   resolveInfoCardPlacement,
   TOP_STACK_PICTURE_WIDTH_FRAC,
+  TOP_STACK_PORTRAIT_WIDTH_FRAC,
   wrapLabelNameLines,
 } from './pillarLabels';
 
-test('Top stack is the default label layout with full-width flush 4:5 portrait, zero border/rounding, and tight spacing', () => {
+test('Top stack is the default label layout with contained 4:5 portrait, inset top margin, and tight spacing', () => {
   assert.equal(DEFAULT_PILLAR_LABEL_LAYOUT, 'topStack');
-  assert.equal(TOP_STACK_PICTURE_WIDTH_FRAC, 1.0);
+  assert.equal(TOP_STACK_PICTURE_WIDTH_FRAC, 0.9);
+  assert.equal(TOP_STACK_PORTRAIT_WIDTH_FRAC, 0.82);
   assert.equal(DEFAULT_SHOW_VERIFIED_BADGE, false);
 
   const W = 5.0;
@@ -29,11 +31,11 @@ test('Top stack is the default label layout with full-width flush 4:5 portrait, 
   });
 
   assert.equal(top.labelLayout, 'topStack');
-  assert.ok(Math.abs(top.flagW - 1.0 * W) < 1e-6);
-  assert.ok(Math.abs(top.flagH - 1.25 * W) < 1e-6);
+  assert.ok(Math.abs(top.flagW - 0.82 * W) < 1e-6);
+  assert.ok(Math.abs(top.flagH - 1.025 * W) < 1e-6);
   assert.equal(top.portraitCornerRadius, 0);
   assert.equal(top.portraitBorderWidth, 0);
-  assert.equal(top.panelTopOffset, 0);
+  assert.ok(Math.abs(top.panelTopOffset - -0.05 * W) < 1e-6);
   assert.ok(Math.abs(top.nameFontH - 0.115 * W) < 1e-6);
   assert.ok(Math.abs(top.numberScale - 0.26 * W) < 1e-6);
   assert.ok(Math.abs(top.unitFontH - 0.075 * W) < 1e-6);
@@ -63,7 +65,7 @@ test('Top stack is the default label layout with full-width flush 4:5 portrait, 
     nameLineCount: 2,
   });
   assert.ok(6.5 + short.panelBottomOffset > 0.01, `Short topStack crossed floor: ${6.5 + short.panelBottomOffset}`);
-  assert.ok(short.flagW < 1.0 * 6.0, 'Stack should scale down uniformly when taller than pillar face');
+  assert.ok(short.flagW < 0.82 * 6.0, 'Stack should scale down uniformly when taller than pillar face');
 });
 
 test('Label sizes scale proportionally to pillar width W with exact region & short-pillar rules', () => {
@@ -82,9 +84,9 @@ test('Label sizes scale proportionally to pillar width W with exact region & sho
     isFlag: false,
   });
 
-  // 0.62 W square portrait, 0.13 W name, 0.26 W value, 0.09 W unit, 0.5 W rank
-  assert.ok(Math.abs(narrow.flagW - 0.62 * 4.0) < 1e-6);
-  assert.ok(Math.abs(wide.flagW - 0.62 * 8.0) < 1e-6);
+  // 0.66 W 4:5 portrait in spread, 0.13 W name, 0.26 W value, 0.09 W unit, 0.5 W rank
+  assert.ok(Math.abs(narrow.flagW - 0.66 * 4.0) < 1e-6);
+  assert.ok(Math.abs(wide.flagW - 0.66 * 8.0) < 1e-6);
   assert.ok(Math.abs(wide.nameFontH - 0.13 * 8.0) < 1e-6);
   assert.ok(Math.abs(wide.numberScale - 0.26 * 8.0) < 1e-6);
   assert.ok(Math.abs(wide.unitFontH - 0.09 * 8.0) < 1e-6);
@@ -179,9 +181,17 @@ test('Label layout options produce distinct Spread, Top stack, Lower third, and 
     pillarDepth: 5.0,
     pillarHeight: 20.0,
     isLogo: true,
-    flagAspectRatio: 1.8,
+    logoCardAspect: 4 / 3,
   });
-  assert.ok(Math.abs(logoLayout.flagW / logoLayout.flagH - 1.8) < 1e-5);
+  assert.ok(Math.abs(logoLayout.flagW / logoLayout.flagH - 4 / 3) < 1e-5);
+  const clubLogoLayout = computePillarLabelLayout({
+    pillarWidth: 5.0,
+    pillarDepth: 5.0,
+    pillarHeight: 20.0,
+    isLogo: true,
+    logoCardAspect: 1.0,
+  });
+  assert.ok(Math.abs(clubLogoLayout.flagW / clubLogoLayout.flagH - 1.0) < 1e-5);
   // Lower third places gold Value around y ≈ 0.33 * H (offset ≈ -0.67 * H)
   const valCenterFromTop = lowerThird.numberBaselineOffsetY + lowerThird.numberScale * 0.5;
   assert.ok(

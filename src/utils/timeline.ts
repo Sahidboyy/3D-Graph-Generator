@@ -837,8 +837,8 @@ function computeForegroundRowClearCamY(
   for (let j = 0; j < allPlacements.length; j++) {
     const fg = allPlacements[j];
     const dzAhead = fg.z - placement.z;
-    // Only consider closely spaced foreground rows (< 22u ahead), not legacy 48u separated avenues
-    if (dzAhead <= 0.35 || dzAhead >= 22) continue;
+    // Only consider closely spaced foreground rows (< 45u ahead), not legacy 48u separated avenues
+    if (dzAhead <= 0.35 || dzAhead >= 45) continue;
     const fgBoost = fg.scaleBoost ?? 1;
     const fgHalfW = 2.4 * (allWidthScales?.[j] ?? 1) * fgBoost;
     const fgHalfD = fgHalfW;

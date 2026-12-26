@@ -8,7 +8,8 @@ import type {
 import { clampLandscapeFlagAspect } from './flagUtils';
 
 export const DEFAULT_PILLAR_LABEL_LAYOUT: PillarLabelLayoutId = 'topStack';
-export const TOP_STACK_PICTURE_WIDTH_FRAC = 1.0;
+export const TOP_STACK_PICTURE_WIDTH_FRAC = 0.9;
+export const TOP_STACK_PORTRAIT_WIDTH_FRAC = 0.82;
 export const DEFAULT_SHOW_VERIFIED_BADGE = false;
 export const DEFAULT_INFO_CARD_ENABLED = false;
 export const DEFAULT_INFO_CARD_CORNER: InfoCardCorner = 'bottomRight';
@@ -229,6 +230,7 @@ export interface PillarLabelLayoutInput {
   isFlag?: boolean;
   isLogo?: boolean;
   flagAspectRatio?: number;
+  logoCardAspect?: number;
   flagSizeScale?: number;
   rankSizeScale?: number;
   dynamicMoneyScale?: boolean;
@@ -296,13 +298,21 @@ export function computePillarLabelLayout(
   const isShortPillar = H < 2.2 * shaftW;
   const isBillboard = labelLayout === 'billboard';
 
-  // Top stack (Real Data style): full-width picture (1.00 W), flush with left/right/top edges,
-  // zero border, zero rounded corners. Photos keep 4:5 (1.00 W x 1.25 W); flags/logos keep native ratio uncropped.
+  // Separate deliberate sizing rules per image category — all strictly contained within pillar face:
+  // - Country flags: landscape ratio preserved uncropped, 0.90 W max width in topStack (0.05 W L/R margin), 0.62 W otherwise
+  // - Company/club/game logos: uniform category card aspect (logoCardAspect: 1:1 clubs, 4:3 tech/games), 0.90 W in topStack
+  // - Human/player portraits: deliberate 4:5 portrait card, 0.82 W x 1.025 W in topStack (0.09 W L/R margin), 0.66 W x 0.825 W otherwise
   const isTopStack = labelLayout === 'topStack';
+  const baseBoxFrac = isTopStack
+    ? TOP_STACK_PICTURE_WIDTH_FRAC
+    : isShortPillar
+      ? 0.45
+      : 0.62;
   const rawPortraitW = isTopStack
-    ? TOP_STACK_PICTURE_WIDTH_FRAC * shaftW
-    : (isShortPillar ? 0.45 : 0.62) * shaftW;
-  const rawPortraitBox = rawPortraitW;
+    ? TOP_STACK_PORTRAIT_WIDTH_FRAC * shaftW
+    : (isShortPillar ? 0.45 : 0.66) * shaftW;
+  const rawFlagOrLogoW = baseBoxFrac * shaftW;
+  const rawPortraitBox = input.isFlag || input.isLogo ? rawFlagOrLogoW : rawPortraitW;
   const rawPortraitCornerRadius = isTopStack ? 0 : 0.04 * shaftW;
   const rawPortraitBorderWidth = isTopStack ? 0 : 0.012 * shaftW;
   const flagAspect = clampLandscapeFlagAspect(input.flagAspectRatio);
@@ -310,17 +320,19 @@ export function computePillarLabelLayout(
   let rawPortraitVisualW = rawPortraitW;
   let rawPortraitVisualH = 1.25 * rawPortraitW; // Consistent 4:5 portrait ratio for human portraits across all layouts
   if (input.isFlag) {
-    // Keep country flags landscape (~3:2) uncropped at full pillar width, centred
-    rawPortraitVisualW = rawPortraitW;
-    rawPortraitVisualH = rawPortraitW / flagAspect;
+    // Keep country flags landscape (~3:2) uncropped, contained inside pillar face margins
+    rawPortraitVisualW = rawFlagOrLogoW;
+    rawPortraitVisualH = rawFlagOrLogoW / flagAspect;
   } else if (input.isLogo) {
-    // Keep logos uncropped in their natural aspect ratio at full pillar width, centred
-    const rawLogoRatio =
-      typeof input.flagAspectRatio === 'number' && Number.isFinite(input.flagAspectRatio) && input.flagAspectRatio > 0
-        ? clampNum(input.flagAspectRatio, 0.8, 2.5)
-        : 1.5;
-    rawPortraitVisualW = rawPortraitW;
-    rawPortraitVisualH = Math.min(rawPortraitW, rawPortraitW / rawLogoRatio);
+    // Uniform deliberate card aspect ratio per logo category (never jumping per item inside a dataset)
+    const cardAspect =
+      typeof input.logoCardAspect === 'number' &&
+      Number.isFinite(input.logoCardAspect) &&
+      input.logoCardAspect > 0
+        ? clampNum(input.logoCardAspect, 0.8, 2.0)
+        : 4 / 3;
+    rawPortraitVisualW = rawFlagOrLogoW;
+    rawPortraitVisualH = Math.min(rawFlagOrLogoW, rawFlagOrLogoW / cardAspect);
   }
 
   // Exact relative typography metrics (Top stack spec vs Spread/Billboard/LowerThird):
@@ -338,7 +350,7 @@ export function computePillarLabelLayout(
   const floorClearance = Math.min(H * 0.1, Math.max(0.08, 0.03 * shaftW));
   const maxAllowedSpanFromTop = Math.max(0.22, H - floorClearance);
 
-  const rawRegionTopOffset = isTopStack ? 0 : -0.08 * shaftW;
+  const rawRegionTopOffset = isTopStack ? -0.05 * shaftW : -0.08 * shaftW;
   const rawSpecRegionBottom = -Math.min(0.6 * H, 2.6 * shaftW);
 
   // Determine vertical layout before floor-safety uniform scaling

@@ -386,7 +386,7 @@ test('dynamic beveled pillar shaft updates height with bottom at y=0 and locked 
   sharp.geometry.dispose();
 });
 
-test('Bug #8: flags and logos remain uncropped landscape 1.00W wide while people photos keep 4:5 portrait crop', () => {
+test('Bug #8: flags and logos remain uncropped and contained (0.90W) while people photos keep 4:5 portrait frame (0.82W)', () => {
   assert.equal(isFlagImageUrl('/assets/flags/bd.svg'), true);
   assert.equal(isFlagImageUrl('/assets/flags/ph.svg'), true);
   assert.equal(isFlagImageUrl('https://flagcdn.com/w320/us.png'), true);
@@ -404,7 +404,7 @@ test('Bug #8: flags and logos remain uncropped landscape 1.00W wide while people
     isFlag: true,
     flagAspectRatio: 4 / 3,
   });
-  assert.ok(Math.abs(flagLayout.flagW - 1.0 * W) < 1e-6);
+  assert.ok(Math.abs(flagLayout.flagW - 0.9 * W) < 1e-6);
   assert.ok(flagLayout.flagH < flagLayout.flagW, 'flag must stay landscape, never 4:5 portrait');
 
   const logoLayout = computePillarLabelLayout({
@@ -413,10 +413,10 @@ test('Bug #8: flags and logos remain uncropped landscape 1.00W wide while people
     pillarHeight: 20,
     labelLayout: 'topStack',
     isLogo: true,
-    flagAspectRatio: 16 / 9,
+    logoCardAspect: 4 / 3,
   });
-  assert.ok(Math.abs(logoLayout.flagW - 1.0 * W) < 1e-6);
-  assert.ok(logoLayout.flagH < logoLayout.flagW, 'logo must stay landscape/uncropped, never 4:5 portrait');
+  assert.ok(Math.abs(logoLayout.flagW - 0.9 * W) < 1e-6);
+  assert.ok(Math.abs(logoLayout.flagW / logoLayout.flagH - 4 / 3) < 1e-5, 'tech/game logo card uses uniform 4:3');
 
   const personLayout = computePillarLabelLayout({
     pillarWidth: W,
@@ -426,8 +426,8 @@ test('Bug #8: flags and logos remain uncropped landscape 1.00W wide while people
     isFlag: false,
     isLogo: false,
   });
-  assert.ok(Math.abs(personLayout.flagW - 1.0 * W) < 1e-6);
-  assert.ok(Math.abs(personLayout.flagH - 1.25 * W) < 1e-6, 'people photos keep 4:5 portrait crop');
+  assert.ok(Math.abs(personLayout.flagW - 0.82 * W) < 1e-6);
+  assert.ok(Math.abs(personLayout.flagH - 1.025 * W) < 1e-6, 'people photos keep contained 4:5 portrait frame');
 });
 
 test('Bug #9: Per-Item color mode produces strongly distinct RGB colors across all materials', () => {
