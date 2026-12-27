@@ -8,8 +8,8 @@ import type {
 import { clampLandscapeFlagAspect } from './flagUtils';
 
 export const DEFAULT_PILLAR_LABEL_LAYOUT: PillarLabelLayoutId = 'topStack';
-export const TOP_STACK_PICTURE_WIDTH_FRAC = 0.9;
-export const TOP_STACK_PORTRAIT_WIDTH_FRAC = 0.82;
+export const TOP_STACK_PICTURE_WIDTH_FRAC = 1.0;
+export const TOP_STACK_PORTRAIT_WIDTH_FRAC = 1.0;
 export const DEFAULT_SHOW_VERIFIED_BADGE = false;
 export const DEFAULT_INFO_CARD_ENABLED = false;
 export const DEFAULT_INFO_CARD_CORNER: InfoCardCorner = 'bottomRight';
@@ -230,6 +230,7 @@ export interface PillarLabelLayoutInput {
   isFlag?: boolean;
   isLogo?: boolean;
   flagAspectRatio?: number;
+  roofFlagAspectRatio?: number;
   logoCardAspect?: number;
   flagSizeScale?: number;
   rankSizeScale?: number;
@@ -298,10 +299,11 @@ export function computePillarLabelLayout(
   const isShortPillar = H < 2.2 * shaftW;
   const isBillboard = labelLayout === 'billboard';
 
-  // Separate deliberate sizing rules per image category — all strictly contained within pillar face:
-  // - Country flags: landscape ratio preserved uncropped, 0.90 W max width in topStack (0.05 W L/R margin), 0.62 W otherwise
-  // - Company/club/game logos: uniform category card aspect (logoCardAspect: 1:1 clubs, 4:3 tech/games), 0.90 W in topStack
-  // - Human/player portraits: deliberate 4:5 portrait card, 0.82 W x 1.025 W in topStack (0.09 W L/R margin), 0.66 W x 0.825 W otherwise
+  // Separate deliberate sizing rules per image category — flush & contained cleanly on pillar front face:
+  // - In topStack, picture panels fill 1.00 W flush to top roof edge (y=0) and both side edges (zero bare pillar strips).
+  // - Country flags: landscape ratio preserved uncropped (0.62 W outside topStack)
+  // - Company/club/game logos: uniform category card aspect (1:1 clubs, 4:3 tech/games)
+  // - Human/player portraits: deliberate 4:5 portrait presentation (1.00 W x 1.25 W in topStack, 0.66 W x 0.825 W otherwise)
   const isTopStack = labelLayout === 'topStack';
   const baseBoxFrac = isTopStack
     ? TOP_STACK_PICTURE_WIDTH_FRAC
@@ -316,11 +318,14 @@ export function computePillarLabelLayout(
   const rawPortraitCornerRadius = isTopStack ? 0 : 0.04 * shaftW;
   const rawPortraitBorderWidth = isTopStack ? 0 : 0.012 * shaftW;
   const flagAspect = clampLandscapeFlagAspect(input.flagAspectRatio);
+  const roofFlagAspect = clampLandscapeFlagAspect(
+    input.roofFlagAspectRatio ?? input.flagAspectRatio
+  );
 
   let rawPortraitVisualW = rawPortraitW;
   let rawPortraitVisualH = 1.25 * rawPortraitW; // Consistent 4:5 portrait ratio for human portraits across all layouts
   if (input.isFlag) {
-    // Keep country flags landscape (~3:2) uncropped, contained inside pillar face margins
+    // Keep country flags landscape (~3:2 / 4:3) uncropped, flush full-width in topStack
     rawPortraitVisualW = rawFlagOrLogoW;
     rawPortraitVisualH = rawFlagOrLogoW / flagAspect;
   } else if (input.isLogo) {
@@ -350,7 +355,7 @@ export function computePillarLabelLayout(
   const floorClearance = Math.min(H * 0.1, Math.max(0.08, 0.03 * shaftW));
   const maxAllowedSpanFromTop = Math.max(0.22, H - floorClearance);
 
-  const rawRegionTopOffset = isTopStack ? -0.05 * shaftW : -0.08 * shaftW;
+  const rawRegionTopOffset = isTopStack ? 0 : -0.08 * shaftW;
   const rawSpecRegionBottom = -Math.min(0.6 * H, 2.6 * shaftW);
 
   // Determine vertical layout before floor-safety uniform scaling
@@ -414,10 +419,17 @@ export function computePillarLabelLayout(
     extraBadgesH;
 
   if (isTopStack && fullStackSpan > maxAllowedSpanFromTop) {
-    // Top stack scales the ENTIRE stack uniformly (preserving exact relative gaps and proportions)
-    const unscaledStack = fullStackSpan - Math.abs(rawRegionTopOffset);
-    const topPad = Math.min(Math.abs(rawRegionTopOffset), maxAllowedSpanFromTop * 0.06);
-    contentScale = clampNum((maxAllowedSpanFromTop - topPad) / Math.max(0.1, unscaledStack), 0.2, 1.0);
+    // On short topStack pillars, keep panel flush at full width (1.0*W) & top=0 while trimming height & gently scaling text so zero side/top pillar strips appear
+    const rawTextAndGaps = fullStackSpan - Math.abs(rawRegionTopOffset) - rawPortraitVisualH;
+    const minCardH = 0.5 * shaftW;
+    const maxCardHForUnscaledText = maxAllowedSpanFromTop - rawTextAndGaps;
+    if (maxCardHForUnscaledText >= minCardH) {
+      rawPortraitVisualH = maxCardHForUnscaledText;
+    } else {
+      rawPortraitVisualH = Math.min(rawPortraitVisualH, Math.max(minCardH, maxAllowedSpanFromTop * 0.52));
+      const availForText = Math.max(0.1, maxAllowedSpanFromTop - rawPortraitVisualH);
+      contentScale = clampNum(availForText / Math.max(0.1, rawTextAndGaps), 0.2, 1.0);
+    }
   } else if (labelLayout !== 'lowerThird' && fullStackSpan > maxAllowedSpanFromTop) {
     const fixedPortraitAndText =
       Math.abs(rawRegionTopOffset) +
@@ -473,11 +485,11 @@ export function computePillarLabelLayout(
   }
 
   const regionTopOffset = Math.max(-maxAllowedSpanFromTop * 0.08, rawRegionTopOffset);
-  const portraitBoxSize = rawPortraitBox * contentScale;
+  const portraitBoxSize = isTopStack ? rawPortraitBox : rawPortraitBox * contentScale;
   const portraitCornerRadius = rawPortraitCornerRadius * contentScale;
   const portraitBorderWidth = rawPortraitBorderWidth * contentScale;
-  const flagW = rawPortraitVisualW * contentScale;
-  const flagH = rawPortraitVisualH * contentScale;
+  const flagW = isTopStack ? rawPortraitVisualW : rawPortraitVisualW * contentScale;
+  const flagH = isTopStack ? rawPortraitVisualH : rawPortraitVisualH * contentScale;
   const g1 = gapPortraitName * contentScale;
   const g2 = gapNameValue * contentScale;
   const g3 = gapValueUnit * contentScale;
@@ -521,10 +533,10 @@ export function computePillarLabelLayout(
 
   const numberMaxW = shaftW * 0.9;
 
-  // Rooftop flag: landscape width = 0.45 W scaled proportionally with zero world-unit cap
+  // Rooftop flag: landscape width = 0.45 W scaled proportionally with zero world-unit cap, using the flag's own aspect ratio
   const poleFlagW = shaftW * 0.45 * fScale;
-  const poleFlagH = poleFlagW / flagAspect;
-  const poleH = Math.max(shaftW * 0.35 * fScale, poleFlagH + 0.08 * shaftW * fScale);
+  const poleFlagH = poleFlagW / roofFlagAspect;
+  const poleH = Math.max(shaftW * 0.46 * fScale, poleFlagH + 0.16 * shaftW * fScale);
 
   const rankHeight = 0.5 * shaftW * rScale;
   const rankBottomOffset = poleH + Math.max(0.28, 0.08 * shaftW);

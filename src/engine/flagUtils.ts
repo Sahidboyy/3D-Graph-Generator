@@ -38,6 +38,7 @@ export function getLogoCategory(url?: string | null): LogoCategory {
  * - Games (/assets/games/) & other logos: 4:3 landscape cards
  */
 export function getLogoCardAspectRatio(url?: string | null): number {
+  if (url && url.includes('/assets/games/roblox/')) return 1.0;
   return getLogoCategory(url) === 'club' ? 1.0 : 4 / 3;
 }
 
@@ -342,6 +343,7 @@ export interface PreparedFlagImage {
 }
 
 const preparedFlagCache = new WeakMap<HTMLImageElement, PreparedFlagImage>();
+const preparedFlagUrlCache = new Map<string, PreparedFlagImage>();
 
 /**
  * Renders a loaded HTMLImageElement into a normalized, border-trimmed canvas up to maxDim px
@@ -357,14 +359,29 @@ export function prepareLoadedFlagImage(
   const existing = preparedFlagCache.get(img);
   if (existing) return existing;
 
-  const scale = Math.min(1, maxDim / Math.max(img.naturalWidth, img.naturalHeight));
+  const rawSrc = img.currentSrc || img.src || '';
+  const cacheKey = rawSrc && rawSrc.length < 512 ? `${rawSrc}#${maxDim}` : '';
+  if (cacheKey) {
+    const cachedByUrl = preparedFlagUrlCache.get(cacheKey);
+    if (cachedByUrl) {
+      preparedFlagCache.set(img, cachedByUrl);
+      return cachedByUrl;
+    }
+  }
+
+  const maxNat = Math.max(img.naturalWidth, img.naturalHeight);
+  const srcUrl = rawSrc.toLowerCase();
+  const isSvg = srcUrl.includes('.svg') || srcUrl.startsWith('data:image/svg');
+  const scale = isSvg
+    ? Math.min(4, maxDim / Math.max(1, maxNat))
+    : Math.min(1, maxDim / Math.max(1, maxNat));
   const rawW = Math.max(1, Math.round(img.naturalWidth * scale));
   const rawH = Math.max(1, Math.round(img.naturalHeight * scale));
 
   const tmp = document.createElement('canvas');
   tmp.width = rawW;
   tmp.height = rawH;
-  const tCtx = tmp.getContext('2d');
+  const tCtx = tmp.getContext('2d', { willReadFrequently: true });
   if (!tCtx) return null;
   tCtx.clearRect(0, 0, rawW, rawH);
   tCtx.drawImage(img, 0, 0, rawW, rawH);
@@ -401,5 +418,8 @@ export function prepareLoadedFlagImage(
     hasTransparentCutout: trim.hasTransparentCutout,
   };
   preparedFlagCache.set(img, prepared);
+  if (cacheKey) {
+    preparedFlagUrlCache.set(cacheKey, prepared);
+  }
   return prepared;
 }

@@ -6,6 +6,7 @@ import {
   createPooledText3DLine,
   createRankTrendTriangleGeometry,
   createText3DGlyphCache,
+  hasAllText3DGlyphs,
   layoutText3DChars,
   normalizeText3D,
   RANK_TREND_TRI_GAP,
@@ -114,4 +115,11 @@ test('computeRankTrendLayout centers rank plus triangle cleanly and leaves non-t
   assert.ok(downGeo.boundingBox.max.y > 0 && downGeo.boundingBox.min.y < 0);
   upGeo.dispose();
   downGeo.dispose();
+});
+
+test('hasAllText3DGlyphs detects Latin vs non-Latin scripts such as Thai', () => {
+  assert.equal(hasAllText3DGlyphs('Steal An Egg'), true);
+  assert.equal(hasAllText3DGlyphs("Dandy's World!"), true);
+  assert.equal(hasAllText3DGlyphs('Pokémon GO: (2026)'), true);
+  assert.equal(hasAllText3DGlyphs('คนใต้เนทีฟ - Native Southerner'), false);
 });

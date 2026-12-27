@@ -343,11 +343,11 @@ test('10, 20, 30, and 50 pillars in Two Rows & Three Rows stay start-aligned, st
 
 test('waving cloth flags maintain natural horizontal proportions across 3:2, 4:3, 2:1, and Nepal silhouettes', () => {
   const cases: Array<[string, number, number, number, number]> = [
-    ['3:2 default', 2.16, 1.44, 1.32, 1.56],
-    ['4:3', 2.16, 1.62, 1.18, 1.38],
-    ['2:1', 2.16, 1.08, 1.68, 2.05],
-    ['Nepal 0.82', 1.28, 1.56, 0.74, 0.9],
-    ['Large 3:2', 6.0, 4.0, 1.32, 1.56],
+    ['3:2 default', 2.16, 1.44, 1.40, 1.56],
+    ['4:3', 2.16, 1.62, 1.26, 1.40],
+    ['2:1', 2.16, 1.08, 1.84, 2.08],
+    ['Nepal 0.82', 1.28, 1.56, 0.77, 0.87],
+    ['Large 3:2', 6.0, 4.0, 1.40, 1.56],
   ];
   for (const [label, w, h, minAR, maxAR] of cases) {
     const sim = createFlagClothSim(w, h, 20, 12, 0.4);

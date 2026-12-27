@@ -57,8 +57,10 @@ export function getDownscaledImageSource(
   return img;
 }
 
-export const STUDIO_FONT = '"Plus Jakarta Sans", system-ui, -apple-system, sans-serif';
-export const BOLD_TILES_FONT = '"Montserrat", "Plus Jakarta Sans", system-ui, -apple-system, sans-serif';
+export const STUDIO_FONT =
+  '"Plus Jakarta Sans", "Noto Sans Thai", "Sarabun", "Tahoma", system-ui, -apple-system, sans-serif';
+export const BOLD_TILES_FONT =
+  '"Montserrat", "Plus Jakarta Sans", "Noto Sans Thai", "Sarabun", "Tahoma", system-ui, -apple-system, sans-serif';
 
 export interface ThemePalette {
   skyColor: string;
@@ -217,7 +219,7 @@ export function createNormalMapFromHeightCanvas(
 ): THREE.CanvasTexture {
   const w = heightCanvas.width;
   const h = heightCanvas.height;
-  const srcCtx = heightCanvas.getContext('2d')!;
+  const srcCtx = heightCanvas.getContext('2d', { willReadFrequently: true })!;
   const src = srcCtx.getImageData(0, 0, w, h).data;
 
   const nCanvas = document.createElement('canvas');
@@ -227,38 +229,36 @@ export function createNormalMapFromHeightCanvas(
   const out = nCtx.createImageData(w, h);
   const dst = out.data;
 
-  const sample = (x: number, y: number) => {
-    const wx = ((x % w) + w) % w;
-    const wy = ((y % h) + h) % h;
-    return src[(wy * w + wx) * 4] / 255;
-  };
-
+  const inv255 = 1 / 255;
+  const sStrength = strength * inv255;
   for (let y = 0; y < h; y++) {
+    const yPrev = (y === 0 ? h - 1 : y - 1) * w;
+    const yCurr = y * w;
+    const yNext = (y === h - 1 ? 0 : y + 1) * w;
     for (let x = 0; x < w; x++) {
-      const tl = sample(x - 1, y - 1);
-      const t = sample(x, y - 1);
-      const tr = sample(x + 1, y - 1);
-      const l = sample(x - 1, y);
-      const r = sample(x + 1, y);
-      const bl = sample(x - 1, y + 1);
-      const b = sample(x, y + 1);
-      const br = sample(x + 1, y + 1);
+      const xPrev = x === 0 ? w - 1 : x - 1;
+      const xNext = x === w - 1 ? 0 : x + 1;
+
+      const tl = src[(yPrev + xPrev) << 2];
+      const t = src[(yPrev + x) << 2];
+      const tr = src[(yPrev + xNext) << 2];
+      const l = src[(yCurr + xPrev) << 2];
+      const r = src[(yCurr + xNext) << 2];
+      const bl = src[(yNext + xPrev) << 2];
+      const b = src[(yNext + x) << 2];
+      const br = src[(yNext + xNext) << 2];
 
       const dX = tr + 2 * r + br - (tl + 2 * l + bl);
       const dY = bl + 2 * b + br - (tl + 2 * t + tr);
 
-      let nx = -dX * strength;
-      let ny = dY * strength;
-      let nz = 1.0;
-      const invLen = 1 / Math.hypot(nx, ny, nz);
-      nx *= invLen;
-      ny *= invLen;
-      nz *= invLen;
+      const nx = -dX * sStrength;
+      const ny = dY * sStrength;
+      const invLen = 1 / Math.sqrt(nx * nx + ny * ny + 1.0);
 
-      const idx = (y * w + x) * 4;
-      dst[idx] = Math.round((nx * 0.5 + 0.5) * 255);
-      dst[idx + 1] = Math.round((ny * 0.5 + 0.5) * 255);
-      dst[idx + 2] = Math.round((nz * 0.5 + 0.5) * 255);
+      const idx = (yCurr + x) << 2;
+      dst[idx] = ((nx * invLen * 0.5 + 0.5) * 255 + 0.5) | 0;
+      dst[idx + 1] = ((ny * invLen * 0.5 + 0.5) * 255 + 0.5) | 0;
+      dst[idx + 2] = ((invLen * 0.5 + 0.5) * 255 + 0.5) | 0;
       dst[idx + 3] = 255;
     }
   }
@@ -2064,23 +2064,33 @@ export function updateFlagTextureFromImage(
   if (!prepared) {
     return { aspectRatio: DEFAULT_FLAG_ASPECT_RATIO, hasTransparentCutout: false };
   }
-  // Keep live CanvasTexture dimensions fixed so WebGL texSubImage2D/copySubTexture
-  // never overflows allocated texture storage; the flag mesh geometry applies aspectRatio.
-  if (canvas.width <= 0 || canvas.height <= 0) {
-    canvas.width = 512;
-    canvas.height = Math.round(512 / DEFAULT_FLAG_ASPECT_RATIO);
+  // Match the CanvasTexture bitmap to the trimmed flag's native aspect ratio (replacing
+  // the canvas element when dimensions change so Three.js reallocates cleanly via texImage2D
+  // instead of overflowing texSubImage2D or stretching tall/narrow flags like Nepal).
+  const srcW = Math.max(1, prepared.source.width);
+  const srcH = Math.max(1, prepared.source.height);
+  let targetCanvas = canvas;
+  if (targetCanvas.width !== srcW || targetCanvas.height !== srcH) {
+    targetCanvas = document.createElement('canvas');
+    targetCanvas.width = srcW;
+    targetCanvas.height = srcH;
+    // Three.js r187 allocates immutable texStorage2D per TextureSource; disposing the old
+    // handle and assigning a fresh TextureSource ensures exact srcW×srcH reallocation
+    // instead of overflowing texSubImage2D/glCopySubTextureCHROMIUM.
+    tex.dispose();
+    tex.source = new THREE.TextureSource(targetCanvas);
   }
 
-  const ctx = canvas.getContext('2d');
+  const ctx = targetCanvas.getContext('2d');
   if (!ctx) {
     return { aspectRatio: prepared.aspectRatio, hasTransparentCutout: prepared.hasTransparentCutout };
   }
 
   ctx.save();
-  ctx.clearRect(0, 0, canvas.width, canvas.height);
-  // Draw trimmed native-aspect flag edge-to-edge (zero hoist bar or padding margins)
-  ctx.drawImage(prepared.source, 0, 0, canvas.width, canvas.height);
-  drawFlagClothOverlay(ctx, canvas.width, canvas.height);
+  ctx.clearRect(0, 0, targetCanvas.width, targetCanvas.height);
+  // Draw trimmed native-aspect flag 1:1 edge-to-edge (zero stretching or padding margins)
+  ctx.drawImage(prepared.source, 0, 0, targetCanvas.width, targetCanvas.height);
+  drawFlagClothOverlay(ctx, targetCanvas.width, targetCanvas.height);
   ctx.restore();
 
   tex.wrapS = THREE.ClampToEdgeWrapping;
@@ -2906,9 +2916,9 @@ export function updateHeaderCanvas(
   const H = canvas.height;
   ctx.clearRect(0, 0, W, H);
 
-  // Centered 4:5 portrait frame (432x540 on 560x656) with crisp dark matte border
-  const outerH = W - 20; // 540px tall
-  const outerW = Math.round(outerH * 0.8); // 432px wide (exact 4:5 portrait)
+  // Full-width portrait frame (544x528 on 560x656) flush with nameplate width below
+  const outerW = W - 16; // 544px wide (eliminates bare side pillar strips beside bezel)
+  const outerH = 528;
   const outerX = Math.round((W - outerW) * 0.5);
   const outerY = 8;
   ctx.fillStyle = '#1e293b';
@@ -2941,15 +2951,15 @@ export function updateHeaderCanvas(
     );
   }
 
-  // Dark charcoal nameplate strip below portrait/flag
-  const plateW = W - 32;
-  const plateY = outerY + outerH + 4;
+  // Dark charcoal nameplate strip matching outerW cleanly below portrait/flag
+  const plateW = W - 16;
+  const plateY = outerY + outerH + 6;
   const plateH = Math.max(84, H - plateY - 8);
   ctx.fillStyle = '#182230';
-  ctx.fillRect(16, plateY, plateW, plateH);
+  ctx.fillRect(8, plateY, plateW, plateH);
   ctx.strokeStyle = 'rgba(255,255,255,0.3)';
   ctx.lineWidth = 2.5;
-  ctx.strokeRect(16, plateY, plateW, plateH);
+  ctx.strokeRect(8, plateY, plateW, plateH);
 
   // Diagonal slanted blue country tag straddling bottom-right corner of 4:5 portrait frame
   const tagTop = outerY + outerH - 46;
@@ -3038,22 +3048,37 @@ export function updateBoldTilesFlagPanelCanvas(
   entry: RankingItem,
   cfg: VideoTemplateConfig,
   imageCache: Map<string, HTMLImageElement>,
-  videoFrame?: HTMLVideoElement | null
+  videoFrame?: HTMLVideoElement | null,
+  targetPanelAspect?: number
 ): FlagPanelRenderResult {
   const isFlagPanel = isFlagImageUrl(entry.imageUrl);
   const isLogoBadgePanel = isLogoImageUrl(entry.imageUrl);
   const logoCategory = isLogoBadgePanel ? getLogoCategory(entry.imageUrl) : 'other';
-  const logoCardAspect = isLogoBadgePanel ? getLogoCardAspectRatio(entry.imageUrl) : 4 / 3;
+  const baseLogoCardAspect = isLogoBadgePanel ? getLogoCardAspectRatio(entry.imageUrl) : 4 / 3;
+  const hasExplicitAspect =
+    typeof targetPanelAspect === 'number' &&
+    Number.isFinite(targetPanelAspect) &&
+    targetPanelAspect > 0.35 &&
+    targetPanelAspect < 3.5;
+  const logoCardAspect = hasExplicitAspect ? targetPanelAspect : baseLogoCardAspect;
+  const isRobloxIcon = Boolean(entry.imageUrl?.includes('/assets/games/roblox/'));
   const isLightLogoCard = logoCategory !== 'game';
-  const logoTargetW = logoCategory === 'club' ? 640 : 768;
-  const logoTargetH = logoCategory === 'club' ? 640 : 576;
+  const logoTargetW = (logoCategory === 'club' || isRobloxIcon) && !hasExplicitAspect ? 640 : 768;
+  const logoTargetH =
+    (logoCategory === 'club' || isRobloxIcon) && !hasExplicitAspect
+      ? 640
+      : Math.max(256, Math.round(logoTargetW / logoCardAspect));
+  const portraitTargetW = PORTRAIT_PANEL_WIDTH;
+  const portraitTargetH = hasExplicitAspect
+    ? Math.max(256, Math.round(portraitTargetW / targetPanelAspect))
+    : PORTRAIT_PANEL_HEIGHT;
   const isPortraitPanel = !isFlagPanel && !isLogoBadgePanel;
   const isFlagTemplate = isFlagPanelEntry(entry);
 
   if (videoFrame && videoFrame.readyState >= 2 && videoFrame.videoWidth > 0 && videoFrame.videoHeight > 0) {
     if (isPortraitPanel) {
-      if (canvas.width !== PORTRAIT_PANEL_WIDTH) canvas.width = PORTRAIT_PANEL_WIDTH;
-      if (canvas.height !== PORTRAIT_PANEL_HEIGHT) canvas.height = PORTRAIT_PANEL_HEIGHT;
+      if (canvas.width !== portraitTargetW) canvas.width = portraitTargetW;
+      if (canvas.height !== portraitTargetH) canvas.height = portraitTargetH;
     } else if (isLogoBadgePanel) {
       if (canvas.width !== logoTargetW) canvas.width = logoTargetW;
       if (canvas.height !== logoTargetH) canvas.height = logoTargetH;
@@ -3087,16 +3112,40 @@ export function updateBoldTilesFlagPanelCanvas(
   if (img && img.complete && img.naturalWidth > 0 && isFlagPanel) {
     const prepared = prepareLoadedFlagImage(img, 768);
     if (prepared) {
+      const usePanelAspect =
+        !prepared.hasTransparentCutout &&
+        hasExplicitAspect &&
+        Math.abs(targetPanelAspect - prepared.aspectRatio) > 0.02;
+      const outAspect = usePanelAspect ? targetPanelAspect : prepared.aspectRatio;
       const targetW = 768;
-      const targetH = Math.max(256, Math.round(targetW / prepared.aspectRatio));
+      const targetH = Math.max(256, Math.round(targetW / outAspect));
       if (canvas.width !== targetW) canvas.width = targetW;
       if (canvas.height !== targetH) canvas.height = targetH;
       const fctx = canvas.getContext('2d')!;
       fctx.clearRect(0, 0, targetW, targetH);
       fctx.imageSmoothingEnabled = true;
       fctx.imageSmoothingQuality = 'high';
-      // Edge-to-edge native aspect ratio draw: zero black/white borders or sidebars
-      fctx.drawImage(prepared.source, 0, 0, targetW, targetH);
+      if (usePanelAspect) {
+        // Cover-crop cleanly without stretching when short pillar panel ratio differs slightly
+        const srcW = prepared.source.width;
+        const srcH = prepared.source.height;
+        const srcRatio = srcW / srcH;
+        let sx = 0;
+        let sy = 0;
+        let sw = srcW;
+        let sh = srcH;
+        if (srcRatio > outAspect) {
+          sw = srcH * outAspect;
+          sx = (srcW - sw) * 0.5;
+        } else {
+          sh = srcW / outAspect;
+          sy = (srcH - sh) * 0.5;
+        }
+        fctx.drawImage(prepared.source, sx, sy, sw, sh, 0, 0, targetW, targetH);
+      } else {
+        // Edge-to-edge native aspect ratio draw: zero black/white borders or sidebars
+        fctx.drawImage(prepared.source, 0, 0, targetW, targetH);
+      }
       return {
         aspectRatio: prepared.aspectRatio,
         hasTransparentCutout: prepared.hasTransparentCutout,
@@ -3106,8 +3155,9 @@ export function updateBoldTilesFlagPanelCanvas(
 
   // Fallback for flag datasets when SVG is not yet loaded: render edge-to-edge transparent (no dark box/bars)
   if (isFlagTemplate && (!img || !img.complete || img.naturalWidth <= 0) && !entry.imageUrl?.includes('/assets/clubs/') && !entry.imageUrl?.includes('/assets/games/') && !entry.imageUrl?.includes('/assets/tech/')) {
+    const outAspect = hasExplicitAspect ? targetPanelAspect : DEFAULT_FLAG_ASPECT_RATIO;
     const targetW = 768;
-    const targetH = Math.round(targetW / DEFAULT_FLAG_ASPECT_RATIO);
+    const targetH = Math.round(targetW / outAspect);
     if (canvas.width !== targetW) canvas.width = targetW;
     if (canvas.height !== targetH) canvas.height = targetH;
     const fctx = canvas.getContext('2d')!;
@@ -3128,10 +3178,10 @@ export function updateBoldTilesFlagPanelCanvas(
     };
   }
 
-  // Enforce exact category canvas dimensions for portraits (4:5) and logo cards (1:1 clubs, 4:3 tech/games)
+  // Enforce exact category canvas dimensions for portraits (4:5 or adapted short-pillar ratio) and logo cards
   if (isPortraitPanel) {
-    if (canvas.width !== PORTRAIT_PANEL_WIDTH) canvas.width = PORTRAIT_PANEL_WIDTH;
-    if (canvas.height !== PORTRAIT_PANEL_HEIGHT) canvas.height = PORTRAIT_PANEL_HEIGHT;
+    if (canvas.width !== portraitTargetW) canvas.width = portraitTargetW;
+    if (canvas.height !== portraitTargetH) canvas.height = portraitTargetH;
   } else if (isLogoBadgePanel) {
     if (canvas.width !== logoTargetW) canvas.width = logoTargetW;
     if (canvas.height !== logoTargetH) canvas.height = logoTargetH;
@@ -3158,6 +3208,26 @@ export function updateBoldTilesFlagPanelCanvas(
     const imgRatio = srcW / srcH;
     const boxRatio = innerW / innerH;
     if (isLogoBadgePanel) {
+      if (isRobloxIcon) {
+        // Full-bleed 512x512 Roblox game icon: edge-to-edge 1:1 draw, or centered cover-crop on short adapted pillars
+        let sx = 0;
+        let sy = 0;
+        let sw = srcW;
+        let sh = srcH;
+        if (imgRatio > boxRatio) {
+          sw = srcH * boxRatio;
+          sx = (srcW - sw) * 0.5;
+        } else if (imgRatio < boxRatio) {
+          sh = srcW / boxRatio;
+          sy = (srcH - sh) * 0.5;
+        }
+        ctx.imageSmoothingEnabled = true;
+        ctx.imageSmoothingQuality = 'high';
+        ctx.drawImage(src, sx, sy, sw, sh, innerX, innerY, innerW, innerH);
+        drawLogoPanelHairline(ctx, innerW, innerH, false);
+        ctx.restore();
+        return { aspectRatio: logoCardAspect, hasTransparentCutout: false };
+      }
       // Uniform category card (1:1 clubs, 4:3 tech/games/other) with strict contain fit and hairline frame
       // so every company/club/game logo within the same dataset has identical card dimensions and zero distortion.
       const padScale = logoCategory === 'game' ? 0.88 : 0.86;
@@ -3194,7 +3264,7 @@ export function updateBoldTilesFlagPanelCanvas(
     ctx.drawImage(src, sx, sy, sw, sh, innerX, innerY, innerW, innerH);
     drawPortraitPanelFrame(ctx, innerW, innerH);
     ctx.restore();
-    return { aspectRatio: PORTRAIT_PANEL_WIDTH / PORTRAIT_PANEL_HEIGHT, hasTransparentCutout: false };
+    return { aspectRatio: W / Math.max(1, H), hasTransparentCutout: false };
   }
 
   if (isLogoBadgePanel) {
@@ -3234,7 +3304,7 @@ export function updateBoldTilesFlagPanelCanvas(
   );
   drawPortraitPanelFrame(ctx, innerW, innerH);
   ctx.restore();
-  return { aspectRatio: PORTRAIT_PANEL_WIDTH / PORTRAIT_PANEL_HEIGHT, hasTransparentCutout: false };
+  return { aspectRatio: W / Math.max(1, H), hasTransparentCutout: false };
 }
 
 export function updateBoldTilesTextStripCanvas(
@@ -3299,9 +3369,9 @@ export function updateBoldTilesNameCanvas(
 
   // Reserve room for optional verified badge next to the text
   const badgeReserve = showVerifiedBadge ? Math.round(H * 0.34) : 0;
-  const maxTextW = Math.max(200, W - 44 - badgeReserve);
-  const idealFontPx = Math.round(H * 0.40);
-  const minFontPx = Math.max(48, Math.round(H * 0.28)); // >= 0.08 W when mapped onto 0.92 W x 0.2875 W plane
+  const maxTextW = Math.max(200, W - 48 - badgeReserve);
+  const idealFontPx = Math.round(H * 0.36);
+  const minFontPx = Math.max(40, Math.round(H * 0.24));
   const wrapped = wrapLabelNameLines(
     label,
     maxTextW,

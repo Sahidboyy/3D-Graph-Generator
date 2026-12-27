@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { PRESETS } from '../data/presets';
-import { isLogoImageUrl } from '../engine/flagUtils';
+import { getLogoCardAspectRatio, isLogoImageUrl } from '../engine/flagUtils';
 import { getFlagAssetUrl } from '../engine/textures';
 import type { RankingItem } from '../types/template';
 import {
@@ -25,7 +25,7 @@ import {
 
 test('createInitialProjects preserves all preset projects including Most Spoken Languages, Top 50 PC Games, and Top 50 Mobile Games', () => {
   const list = createInitialProjects(1_700_000_000_000);
-  assert.equal(list.length, 18);
+  assert.equal(list.length, 19);
   assert.equal(list[0].name, '20 Countries');
   assert.deepEqual(list[0].config, PRESETS.populousCountries);
 
@@ -427,7 +427,7 @@ test('localStorage saveProjectsState and loadProjectsState round-trip changes an
 
   const restored = loadProjectsState(mockStorage);
   assert.equal(restored.activeProjectId, 'preset-youtubers');
-  assert.equal(restored.projects.length, 18);
+  assert.equal(restored.projects.length, 19);
   assert.ok(restored.projects.some((p) => p.id === 'preset-mostSpokenLanguages'));
   assert.ok(restored.projects.some((p) => p.id === 'preset-topPcGames2026'));
   assert.ok(restored.projects.some((p) => p.id === 'preset-topMobileGames2026'));
@@ -438,6 +438,7 @@ test('localStorage saveProjectsState and loadProjectsState round-trip changes an
   assert.ok(restored.projects.some((p) => p.id === 'preset-highestPaidFootballers2026'));
   assert.ok(restored.projects.some((p) => p.id === 'preset-topFootballTransfers2026'));
   assert.ok(restored.projects.some((p) => p.id === 'preset-techGiants2026'));
+  assert.ok(restored.projects.some((p) => p.id === 'preset-mostPlayedRobloxGames'));
   const yt = restored.projects.find((p) => p.id === 'preset-youtubers');
   assert.ok(yt);
   assert.equal(yt.aspectMode, '9:16');
@@ -567,4 +568,51 @@ test('techGiants2026 includes 50 ascending companies with distinct adjacent colo
   const migratedTech = loaded.projects.find((p) => p.id === 'preset-techGiants2026');
   assert.equal(migratedTech?.config.items[49].imageUrl, '/assets/tech/apple-logo.png');
   assert.equal(migratedTech?.config.spotlight.imageUrl, '/assets/tech/apple-logo.png');
+});
+
+test('mostPlayedRobloxGames includes 30 ascending Roblox games with exact player counts, distinct adjacent colors, and real 512x512 logo PNGs on disk', () => {
+  const list = createInitialProjects(1_700_000_000_000);
+  const roblox = list.find((p) => p.id === 'preset-mostPlayedRobloxGames');
+  assert.ok(roblox);
+  assert.equal(roblox.name, 'Most Played Roblox Games');
+  assert.equal(roblox.config.title, 'MOST PLAYED ROBLOX GAMES');
+  assert.equal(roblox.config.items.length, 30);
+  assert.equal(roblox.config.items[0].name, 'Forsaken');
+  assert.equal(roblox.config.items[0].value, 79019);
+  assert.equal(roblox.config.items[29].name, 'Steal An Egg');
+  assert.equal(roblox.config.items[29].value, 1700015);
+  assert.equal(roblox.config.scaleCurve, 'realComparison');
+  assert.equal(roblox.config.unitSuffix, 'PLAYERS ONLINE');
+
+  for (let i = 0; i < roblox.config.items.length; i++) {
+    const item: RankingItem = roblox.config.items[i];
+    if (i > 0) {
+      assert.ok(
+        item.value > roblox.config.items[i - 1].value,
+        `Expected ascending player count at index ${i} (${item.name})`
+      );
+      assert.notEqual(
+        item.accentColor,
+        roblox.config.items[i - 1].accentColor,
+        `Expected distinct adjacent colors at index ${i} (${item.name})`
+      );
+    }
+    assert.ok(item.imageUrl, `Missing Roblox logo imageUrl for ${item.name}`);
+    assert.ok(
+      item.imageUrl.startsWith('/assets/games/roblox/') && item.imageUrl.endsWith('.png'),
+      `Expected local Roblox PNG logo for ${item.name}`
+    );
+    assert.equal(isLogoImageUrl(item.imageUrl), true, `Expected logo classification for ${item.imageUrl}`);
+    assert.equal(getLogoCardAspectRatio(item.imageUrl), 1.0, `Expected 1:1 square icon card aspect for ${item.imageUrl}`);
+    const logoDiskPath = path.join(process.cwd(), 'public', item.imageUrl);
+    assert.ok(fs.existsSync(logoDiskPath), `Missing Roblox PNG on disk: ${logoDiskPath}`);
+    const buf = fs.readFileSync(logoDiskPath);
+    assert.equal(buf.subarray(0, 4).toString('hex'), '89504e47', `Invalid PNG header for ${logoDiskPath}`);
+    assert.equal(buf.readUInt32BE(16), 512, `Expected 512px width for ${logoDiskPath}`);
+    assert.equal(buf.readUInt32BE(20), 512, `Expected 512px height for ${logoDiskPath}`);
+
+    const flagUrl = getFlagAssetUrl(item.country);
+    assert.ok(flagUrl, `Missing flag mapping for ${item.country} (${item.name})`);
+    assert.ok(fs.existsSync(path.join(process.cwd(), 'public', flagUrl)), `Missing flag SVG on disk: ${flagUrl}`);
+  }
 });

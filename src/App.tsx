@@ -540,15 +540,26 @@ export default function App() {
     if (!canvas) return;
     const engineCfg = engineConfigRef.current;
 
-    const engine = createVideoStudioEngine(
-      canvas,
-      engineCfg,
-      dims.W,
-      dims.H,
-      imageCacheRef.current,
-      previewQuality,
-      { isExport: false }
-    );
+    let engine: VideoStudioEngine;
+    try {
+      engine = createVideoStudioEngine(
+        canvas,
+        engineCfg,
+        dims.W,
+        dims.H,
+        imageCacheRef.current,
+        previewQuality,
+        { isExport: false }
+      );
+    } catch (err) {
+      setStatusIsError(true);
+      setStatusMsg(
+        err instanceof Error
+          ? `3D viewport failed to initialize: ${err.message}`
+          : '3D viewport failed to initialize WebGL.'
+      );
+      return;
+    }
     renderAtTimeRef.current = engine.renderAtTime;
     setCameraControlRef.current = engine.setCameraControl;
     setCameraConfigRef.current = engine.setCameraConfig;
@@ -593,16 +604,27 @@ export default function App() {
     };
 
     function afterDraw(cb: () => void) {
-      const gl = engine.renderer.getContext() as WebGL2RenderingContext;
+      const gl = engine.renderer.getContext() as Partial<WebGL2RenderingContext>;
+      if (
+        typeof gl.fenceSync !== 'function' ||
+        typeof gl.getSyncParameter !== 'function' ||
+        typeof gl.deleteSync !== 'function' ||
+        gl.SYNC_GPU_COMMANDS_COMPLETE === undefined ||
+        gl.SYNC_STATUS === undefined ||
+        gl.UNSIGNALED === undefined
+      ) {
+        frameId = window.setTimeout(cb, 80);
+        return;
+      }
       const sync = gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0);
-      gl.flush();
+      gl.flush?.();
       const poll = () => {
         if (disposed) return;
-        const state = sync && gl.getSyncParameter(sync, gl.SYNC_STATUS);
+        const state = sync && gl.getSyncParameter!(sync, gl.SYNC_STATUS!);
         if (state === gl.UNSIGNALED) {
           frameId = window.setTimeout(poll, 5);
         } else {
-          if (sync) gl.deleteSync(sync);
+          if (sync) gl.deleteSync!(sync);
           frameId = window.setTimeout(cb, 80);
         }
       };

@@ -1141,6 +1141,16 @@ export function measureText3DWidth(text: string, tracking = 0.055): number {
   return layoutText3DChars(text, tracking).totalWidth;
 }
 
+export function hasAllText3DGlyphs(text: string): boolean {
+  const normalized = normalizeText3D(text).trim();
+  if (!normalized) return true;
+  for (const ch of Array.from(normalized)) {
+    if (ch === ' ') continue;
+    if (!GLYPH_SPECS[ch]) return false;
+  }
+  return true;
+}
+
 export interface Text3DGlyphCache {
   getGeometry: (ch: string) => THREE.BufferGeometry | null;
   dispose: () => void;

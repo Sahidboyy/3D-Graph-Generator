@@ -15,10 +15,10 @@ import {
   wrapLabelNameLines,
 } from './pillarLabels';
 
-test('Top stack is the default label layout with contained 4:5 portrait, inset top margin, and tight spacing', () => {
+test('Top stack is the default label layout with flush 1.0*W picture alignment, 4:5 portrait, and tight spacing', () => {
   assert.equal(DEFAULT_PILLAR_LABEL_LAYOUT, 'topStack');
-  assert.equal(TOP_STACK_PICTURE_WIDTH_FRAC, 0.9);
-  assert.equal(TOP_STACK_PORTRAIT_WIDTH_FRAC, 0.82);
+  assert.equal(TOP_STACK_PICTURE_WIDTH_FRAC, 1.0);
+  assert.equal(TOP_STACK_PORTRAIT_WIDTH_FRAC, 1.0);
   assert.equal(DEFAULT_SHOW_VERIFIED_BADGE, false);
 
   const W = 5.0;
@@ -31,11 +31,11 @@ test('Top stack is the default label layout with contained 4:5 portrait, inset t
   });
 
   assert.equal(top.labelLayout, 'topStack');
-  assert.ok(Math.abs(top.flagW - 0.82 * W) < 1e-6);
-  assert.ok(Math.abs(top.flagH - 1.025 * W) < 1e-6);
+  assert.ok(Math.abs(top.flagW - 1.0 * W) < 1e-6);
+  assert.ok(Math.abs(top.flagH - 1.25 * W) < 1e-6);
   assert.equal(top.portraitCornerRadius, 0);
   assert.equal(top.portraitBorderWidth, 0);
-  assert.ok(Math.abs(top.panelTopOffset - -0.05 * W) < 1e-6);
+  assert.ok(Math.abs(top.panelTopOffset - 0) < 1e-6);
   assert.ok(Math.abs(top.nameFontH - 0.115 * W) < 1e-6);
   assert.ok(Math.abs(top.numberScale - 0.26 * W) < 1e-6);
   assert.ok(Math.abs(top.unitFontH - 0.075 * W) < 1e-6);
@@ -48,15 +48,21 @@ test('Top stack is the default label layout with contained 4:5 portrait, inset t
     pillarDepth: 13.0,
     pillarHeight: 58.5,
     isLogo: true,
+    logoCardAspect: 1.0,
+    roofFlagAspectRatio: 1.5,
   });
   assert.ok(Math.abs(heroFlag.poleFlagW - 0.45 * 13.0) < 1e-6, 'rooftop flag should scale uncapped at 0.45*W in every mode');
   assert.ok(heroFlag.poleFlagW > 3.2, 'large pillar flag must not be capped at 3.2u');
+  assert.ok(
+    Math.abs(heroFlag.poleFlagW / heroFlag.poleFlagH - 1.5) < 1e-6,
+    'rooftop flag must use roofFlagAspectRatio rather than front club logo ratio'
+  );
   assert.ok(
     Math.abs(heroFlag.poleFlagW / heroFlag.shaftW - top.poleFlagW / top.shaftW) < 1e-6
   );
   assert.ok(Math.abs(heroFlag.rankHeight - 6.5) < 1e-6, 'rankHeight should scale at 0.5*W');
 
-  // Uniform scale-to-fit on a short pillar keeps entire stack above floor (y = 0)
+  // On a short topStack pillar, width stays flush at 1.0*W (no exposed side strips) while staying above floor (y = 0)
   const short = computePillarLabelLayout({
     pillarWidth: 6.0,
     pillarDepth: 6.0,
@@ -65,7 +71,8 @@ test('Top stack is the default label layout with contained 4:5 portrait, inset t
     nameLineCount: 2,
   });
   assert.ok(6.5 + short.panelBottomOffset > 0.01, `Short topStack crossed floor: ${6.5 + short.panelBottomOffset}`);
-  assert.ok(short.flagW < 0.82 * 6.0, 'Stack should scale down uniformly when taller than pillar face');
+  assert.ok(Math.abs(short.flagW - 6.0) < 1e-6, 'Short topStack should retain full 1.0*W width with zero side strips');
+  assert.ok(short.flagH < 1.25 * 6.0, 'Short topStack trims card height cleanly rather than exposing side pillar strips');
 });
 
 test('Label sizes scale proportionally to pillar width W with exact region & short-pillar rules', () => {

@@ -133,6 +133,7 @@ import {
   createPooledText3DLine,
   createRankTrendTriangleGeometry,
   createText3DGlyphCache,
+  hasAllText3DGlyphs,
   measureText3DWidth,
   type Text3DLineController,
 } from './text3d';
@@ -152,6 +153,7 @@ import {
   STUDIO_FONT,
   THEME_PALETTES,
   updateBoldTilesFlagPanelCanvas,
+  updateBoldTilesNameCanvas,
   updateBoldTilesTextStripCanvas,
   updateCashPillarTopTexture,
   updateFlagTextureFromImage,
@@ -2538,6 +2540,7 @@ export function createVideoStudioEngine(
           isFlag: isEntryFlagPanel,
           isLogo: isEntryLogoPanel,
           flagAspectRatio: DEFAULT_FLAG_ASPECT_RATIO,
+          roofFlagAspectRatio: DEFAULT_FLAG_ASPECT_RATIO,
           logoCardAspect: entryLogoCardAspect,
           flagSizeScale,
           rankSizeScale: rankStyleCfg.sizeScale,
@@ -2551,7 +2554,7 @@ export function createVideoStudioEngine(
 
     let headerW = isCashTheme ? 3.24 : 3.34;
     let headerH = headerW * (656 / 560);
-    let maxHeaderScaleByWidth = (shaftW - 0.3) / headerW;
+    let maxHeaderScaleByWidth = shaftW / headerW;
     let availableFaceH = Math.max(0, targetHeight - (isCashTheme ? 0.28 : 0.72));
     let maxHeaderScaleByHeight =
       targetHeight >= 3.2 ? Math.max(0.45, availableFaceH / headerH) : maxHeaderScaleByWidth;
@@ -2592,29 +2595,25 @@ export function createVideoStudioEngine(
         config,
         imageCache
       );
-      headerTex = new THREE.CanvasTexture(headerCanvas);
-      headerTex.colorSpace = THREE.SRGBColorSpace;
-      headerTex.wrapS = THREE.ClampToEdgeWrapping;
-      headerTex.wrapT = THREE.ClampToEdgeWrapping;
-      headerTex.generateMipmaps = true;
-      headerTex.minFilter = THREE.LinearMipmapLinearFilter;
-      headerTex.magFilter = THREE.LinearFilter;
-      headerTex.anisotropy = Math.min(4, maxAniso);
 
       // 2. Measure 2-line auto-fit 3D name using the exact same glyph cache metrics as the value text
       const NAME_3D_TRACKING = 0.085;
-      const initialNameLayout = compute3DNameLineLayout(
-        entry.name,
-        shaftW * 0.86,
-        0.115 * shaftW,
-        (txt) => measureText3DWidth(txt, NAME_3D_TRACKING),
-        2
-      );
+      const initialNameLines: 1 | 2 = hasAllText3DGlyphs(entry.name)
+        ? compute3DNameLineLayout(
+            entry.name,
+            shaftW * 0.86,
+            0.115 * shaftW,
+            (txt) => measureText3DWidth(txt, NAME_3D_TRACKING),
+            2
+          ).lineCount
+        : entry.name.trim().includes(' ')
+          ? 2
+          : 1;
 
       // 3. Recompute exact pillar label layout with actual flag aspect & name line count
       let curFlagAspect = initialPanelRes.aspectRatio;
       let curTransparentCutout = initialPanelRes.hasTransparentCutout;
-      let curNameLines: 1 | 2 = initialNameLayout.lineCount;
+      let curNameLines: 1 | 2 = initialNameLines;
       let curNameRaw = entry.name;
 
       boldPanel = computePillarLabelLayout({
@@ -2626,6 +2625,7 @@ export function createVideoStudioEngine(
         isFlag: isEntryFlagPanel,
         isLogo: isEntryLogoPanel,
         flagAspectRatio: curFlagAspect,
+        roofFlagAspectRatio: DEFAULT_FLAG_ASPECT_RATIO,
         logoCardAspect: entryLogoCardAspect,
         flagSizeScale,
         rankSizeScale: rankStyleCfg.sizeScale,
@@ -2635,6 +2635,28 @@ export function createVideoStudioEngine(
         maxNeighborWidthSpan,
         uncappedRoofFlag: heightPlan.mode === 'realDataLook',
       });
+
+      const targetInitialAspect = boldPanel.flagW / Math.max(0.01, boldPanel.flagH);
+      const curCanvasAspect = headerCanvas.width / Math.max(1, headerCanvas.height);
+      if (!curTransparentCutout && Math.abs(targetInitialAspect - curCanvasAspect) > 0.015) {
+        updateBoldTilesFlagPanelCanvas(
+          headerCanvas,
+          entry,
+          config,
+          imageCache,
+          null,
+          targetInitialAspect
+        );
+      }
+
+      headerTex = new THREE.CanvasTexture(headerCanvas);
+      headerTex.colorSpace = THREE.SRGBColorSpace;
+      headerTex.wrapS = THREE.ClampToEdgeWrapping;
+      headerTex.wrapT = THREE.ClampToEdgeWrapping;
+      headerTex.generateMipmaps = true;
+      headerTex.minFilter = THREE.LinearMipmapLinearFilter;
+      headerTex.magFilter = THREE.LinearFilter;
+      headerTex.anisotropy = Math.min(4, maxAniso);
 
       headerW = boldPanel.flagW;
       headerH = boldPanel.flagH;
@@ -2796,6 +2818,33 @@ export function createVideoStudioEngine(
         disposables.push(cubeTex, cubeGeo, cubeMat);
       }
 
+      let nameFallbackCanvas: HTMLCanvasElement | null = null;
+      let nameFallbackTex: THREE.CanvasTexture | null = null;
+      let nameFallbackMat: THREE.MeshBasicMaterial | null = null;
+      let nameFallbackMesh: THREE.Mesh | null = null;
+      let lastFallbackRaw = '';
+
+      const ensureNameFallbackMesh = () => {
+        if (nameFallbackMesh && nameFallbackCanvas && nameFallbackTex) return;
+        nameFallbackCanvas = document.createElement('canvas');
+        nameFallbackCanvas.width = 1024;
+        nameFallbackCanvas.height = 320;
+        nameFallbackTex = new THREE.CanvasTexture(nameFallbackCanvas);
+        nameFallbackTex.colorSpace = THREE.SRGBColorSpace;
+        nameFallbackTex.anisotropy = maxAniso;
+        nameFallbackMat = new THREE.MeshBasicMaterial({
+          map: nameFallbackTex,
+          transparent: true,
+          depthWrite: false,
+          toneMapped: false,
+        });
+        nameFallbackMesh = new THREE.Mesh(unitPlaneGeo, nameFallbackMat);
+        nameFallbackMesh.renderOrder = 2;
+        markCrispOverlaySubtree(nameFallbackMesh);
+        labelMountGroup.add(nameFallbackMesh);
+        disposables.push(nameFallbackTex, nameFallbackMat);
+      };
+
       const applyNameText = (
         rawName: string,
         layoutArg?: ReturnType<typeof computePillarLabelLayout>
@@ -2803,6 +2852,31 @@ export function createVideoStudioEngine(
         curNameRaw = rawName;
         const activeLayout = layoutArg ?? boldPanel!;
         const maxLineW = Math.min(shaftW * 0.86, activeLayout.nameW * 0.96);
+
+        if (!hasAllText3DGlyphs(rawName)) {
+          name3DLine1.setText('', maxLineW, NAME_3D_TRACKING);
+          name3DLine2.setText('', maxLineW, NAME_3D_TRACKING);
+          name3DLine1.group.visible = false;
+          name3DLine2.group.visible = false;
+
+          ensureNameFallbackMesh();
+          if (rawName !== lastFallbackRaw) {
+            const res = updateBoldTilesNameCanvas(nameFallbackCanvas!, rawName, 2, false);
+            curNameLines = res.lineCount;
+            if (nameFallbackTex) nameFallbackTex.needsUpdate = true;
+            lastFallbackRaw = rawName;
+          }
+          if (boldPanelData) boldPanelData.nameLineCount = curNameLines;
+          if (nameFallbackMesh) {
+            nameFallbackMesh.scale.set(activeLayout.nameW, activeLayout.nameH, 1);
+            nameFallbackMesh.position.set(0, activeLayout.nameOffsetY, 0.044);
+            nameFallbackMesh.visible = true;
+          }
+          return curNameLines;
+        }
+
+        if (nameFallbackMesh) nameFallbackMesh.visible = false;
+
         const nl = compute3DNameLineLayout(
           rawName,
           maxLineW,
@@ -2845,8 +2919,8 @@ export function createVideoStudioEngine(
         if (boldPanelData) boldPanelData.panel = layout;
 
         const isTopStackLayout = layout.labelLayout === 'topStack';
-        const maxContainedW = shaftW * 0.94;
-        const maxPlateW = shaftW * 0.96;
+        const maxContainedW = isTopStackLayout ? shaftW : shaftW * 0.96;
+        const maxPlateW = shaftW;
         let visW = Math.min(layout.flagW, maxContainedW);
         let visH = layout.flagW > 0 ? layout.flagH * (visW / layout.flagW) : layout.flagH;
         if ((isEntryFlagPanel || curTransparentCutout) && curTransparentCutout) {
@@ -2859,21 +2933,21 @@ export function createVideoStudioEngine(
           visH = fitted.height;
         }
         flagPanelMesh.scale.set(visW, visH, 1);
-        flagPanelMesh.position.set(0, layout.flagCenterOffsetY, isTopStackLayout ? 0.032 : 0.038);
+        flagPanelMesh.position.set(0, layout.flagCenterOffsetY, isTopStackLayout ? 0.006 : 0.014);
 
         if (flagShadowMesh) {
           flagShadowMesh.visible = !isTopStackLayout && !curTransparentCutout && isEntryFlagPanel;
-          const shW = Math.min(visW + 0.16, maxPlateW);
-          const shH = visH + 0.16;
+          const shW = Math.min(visW + 0.12, maxPlateW);
+          const shH = visH + 0.12;
           flagShadowMesh.scale.set(shW, shH, 1);
-          flagShadowMesh.position.set(0.03, layout.flagCenterOffsetY - 0.04, 0.018);
+          flagShadowMesh.position.set(0.02, layout.flagCenterOffsetY - 0.03, 0.008);
         }
         if (backPlateMesh) {
           backPlateMesh.visible = !curTransparentCutout && isEntryFlagPanel;
-          const bpPad = isTopStackLayout ? 0 : 0.05;
+          const bpPad = isTopStackLayout ? 0 : 0.04;
           const bpW = Math.min(visW + bpPad, maxPlateW);
           backPlateMesh.scale.set(bpW, visH + bpPad, 1);
-          backPlateMesh.position.set(0, layout.flagCenterOffsetY, isTopStackLayout ? 0.01 : 0.025);
+          backPlateMesh.position.set(0, layout.flagCenterOffsetY, isTopStackLayout ? 0.003 : 0.008);
         }
 
         // Bold 1- or 2-line extruded 3D Name using identical text pipeline as value
@@ -2925,6 +2999,8 @@ export function createVideoStudioEngine(
           isFlag: isEntryFlagPanel,
           isLogo: isEntryLogoPanel,
           flagAspectRatio: curFlagAspect,
+          roofFlagAspectRatio:
+            pillarRecords[idx]?.realFlagMeta?.aspectRatio ?? DEFAULT_FLAG_ASPECT_RATIO,
           logoCardAspect: entryLogoCardAspect,
           flagSizeScale,
           rankSizeScale: rankStyleCfg.sizeScale,
@@ -3012,22 +3088,22 @@ export function createVideoStudioEngine(
       });
       headerMatRef = headerMat;
       const headerMesh = new THREE.Mesh(headerGeo, headerMat);
-      headerMesh.position.set(0, -0.06 - headerH * 0.5, 0.022);
+      headerMesh.position.set(0, -0.06 - headerH * 0.5, 0.014);
       headerMesh.receiveShadow = false;
       headerMesh.renderOrder = 2;
       markCrispOverlaySubtree(headerMesh);
       const bezelScale = headerW / 3.36;
-      const bezelScaleX = bezelScale * 0.8; // Match centered 4:5 portrait frame (432x540)
+      const bezelScaleX = bezelScale * (544 / 540); // Match full-width portrait frame (544px) with zero side strips
       const portraitBezelMesh = new THREE.Mesh(portraitBezelGeo, bezelMat);
       portraitBezelMesh.scale.set(bezelScaleX, bezelScale, 1);
-      portraitBezelMesh.position.set(0, -0.06 - headerH * (278 / 656), 0.008);
+      portraitBezelMesh.position.set(0, -0.06 - headerH * (272 / 656), 0.004);
       portraitBezelMesh.castShadow = true;
       const bezelBackMesh = new THREE.Mesh(bezelBackingGeo, bezelBackingMat);
       bezelBackMesh.scale.set(bezelScaleX, bezelScale, 1);
-      bezelBackMesh.position.set(0, -0.06 - headerH * (278 / 656), 0.012);
+      bezelBackMesh.position.set(0, -0.06 - headerH * (272 / 656), 0.008);
       const bezelGlassMesh = new THREE.Mesh(bezelBackingGeo, bezelGlassMat);
       bezelGlassMesh.scale.set(bezelScaleX, bezelScale, 1);
-      bezelGlassMesh.position.set(0, -0.06 - headerH * (278 / 656), 0.036);
+      bezelGlassMesh.position.set(0, -0.06 - headerH * (272 / 656), 0.024);
       bezelGlassMesh.renderOrder = 3;
       markCrispOverlaySubtree(bezelGlassMesh);
       headVisualGroup.add(bezelBackMesh, portraitBezelMesh, headerMesh, bezelGlassMesh);
@@ -3234,14 +3310,14 @@ export function createVideoStudioEngine(
     const poleX = isBoldTiles
       ? poleSide * (shaftW * 0.5 - 0.24)
       : poleSide * (shaftW * 0.5 - 0.12);
-    const poleZ = isBoldTiles ? -shaftD * 0.36 : shaftD * 0.08;
+    const poleZ = isBoldTiles ? -shaftD * 0.24 : shaftD * 0.08;
     const poleScale = isBoldTiles ? 1.0 : clamp(headScale / maxHeaderScaleByWidth, 0.72, 1.0);
     const poleRadiusScale = clamp(shaftW / 4.8, 0.7, 2.2);
     const clothW = boldPanel ? boldPanel.poleFlagW : shaftW * 0.45 * flagSizeScale;
     const clothH = boldPanel ? boldPanel.poleFlagH : clothW / DEFAULT_FLAG_ASPECT_RATIO;
-    const actualPoleH = boldPanel
+    let actualPoleH = boldPanel
       ? boldPanel.poleH
-      : Math.max(shaftW * 0.35 * flagSizeScale, clothH + 0.08 * shaftW * flagSizeScale);
+      : Math.max(shaftW * 0.40 * flagSizeScale, clothH + 0.10 * shaftW * flagSizeScale);
 
     const poleFlange = new THREE.Mesh(poleFlangeGeo, poleMat);
     const flangeBase = poleScale * poleRadiusScale * (isBoldTiles ? 0.92 : 1.08);
@@ -3252,7 +3328,6 @@ export function createVideoStudioEngine(
     const poleGroup = new THREE.Group();
     poleGroup.position.set(poleX, isBoldTiles ? 0.0 : 0.04, poleZ);
     poleGroup.scale.setScalar(poleScale);
-    if (!isBoldTiles) poleGroup.rotation.z = poleSide * -0.18;
     displayHeadGroup.add(poleGroup);
 
     const poleSocket = new THREE.Mesh(poleSocketGeo, bezelMat);
@@ -3272,22 +3347,50 @@ export function createVideoStudioEngine(
     let flagGeo: THREE.BufferGeometry;
     let flagMesh: THREE.Mesh;
     let flagMat: THREE.MeshStandardMaterial | THREE.MeshPhysicalMaterial;
-    const maxRoofFlagH = Math.max(clothH, actualPoleH * 0.82);
 
-    const applyRoofFlagLayout = (meta: { aspectRatio: number; hasTransparentCutout: boolean }) => {
+    const fitRoofFlagForMeta = (meta: { aspectRatio: number; hasTransparentCutout: boolean }) => {
+      const targetMaxH = meta.hasTransparentCutout
+        ? clothW / 0.72
+        : Math.max(clothH, clothW / 0.9);
       const fitted = computeFlagPanelDimensions(
         clothW,
-        maxRoofFlagH,
+        targetMaxH,
         meta.aspectRatio,
-        !meta.hasTransparentCutout
+        false
       );
+      const poleHForFlag = Math.max(
+        actualPoleH,
+        fitted.height +
+          (isBoldTiles
+            ? meta.hasTransparentCutout
+              ? 0.42
+              : 0.36
+            : meta.hasTransparentCutout
+              ? 0.22
+              : 0.08) *
+            shaftW *
+            flagSizeScale
+      );
+      return { fitted, poleHForFlag };
+    };
+
+    const applyRoofFlagLayout = (meta: { aspectRatio: number; hasTransparentCutout: boolean }) => {
+      const { fitted, poleHForFlag } = fitRoofFlagForMeta(meta);
+      actualPoleH = poleHForFlag;
+      poleMesh.scale.set(poleRadiusScale, poleHForFlag, poleRadiusScale);
+      poleMesh.position.y = poleHForFlag * 0.5;
+      finialMesh.position.y = poleHForFlag + 0.02 * poleRadiusScale;
+      const recRef = pillarRecords[idx];
+      if (recRef) {
+        recRef.actualPoleH = poleHForFlag;
+      }
       if (clothSim) {
         resizeFlagClothSim(clothSim, fitted.width, fitted.height);
       } else if (flagMesh) {
         flagMesh.geometry = acquirePooledGeo(
           `flatFlag_${fitted.width.toFixed(3)}_${fitted.height.toFixed(3)}`,
           () => {
-            const flatGeo = new THREE.PlaneGeometry(fitted.width, fitted.height, 8, 4);
+            const flatGeo = new THREE.PlaneGeometry(fitted.width, fitted.height, 1, 1);
             flatGeo.translate(fitted.width * 0.5, 0, 0);
             return flatGeo;
           }
@@ -3296,7 +3399,7 @@ export function createVideoStudioEngine(
       if (flagMesh) {
         flagMesh.position.set(
           0,
-          Math.max(fitted.height * 0.52, actualPoleH - fitted.height * 0.52),
+          Math.max(fitted.height * 0.52, poleHForFlag - fitted.height * 0.52),
           0
         );
       }
@@ -3322,20 +3425,23 @@ export function createVideoStudioEngine(
       }
     });
     const flagTex = flagPoolEntry.tex;
-    const initialRoofFitted = computeFlagPanelDimensions(
-      clothW,
-      maxRoofFlagH,
-      flagPoolEntry.aspectRatio,
-      !flagPoolEntry.hasTransparentCutout
-    );
+    const initialFit = fitRoofFlagForMeta({
+      aspectRatio: flagPoolEntry.aspectRatio,
+      hasTransparentCutout: flagPoolEntry.hasTransparentCutout,
+    });
+    const initialRoofFitted = initialFit.fitted;
+    actualPoleH = initialFit.poleHForFlag;
+    poleMesh.scale.set(poleRadiusScale, actualPoleH, poleRadiusScale);
+    poleMesh.position.y = actualPoleH * 0.5;
+    finialMesh.position.y = actualPoleH + 0.02 * poleRadiusScale;
 
     clothSim =
       flagStyle === 'wavingCloth'
         ? createFlagClothSim(
             initialRoofFitted.width,
             initialRoofFitted.height,
-            20,
-            12,
+            activeTier === 'low' ? 10 : 14,
+            activeTier === 'low' ? 5 : 7,
             idx * 1.17
           )
         : null;
@@ -3349,42 +3455,43 @@ export function createVideoStudioEngine(
           const flatGeo = new THREE.PlaneGeometry(
             initialRoofFitted.width,
             initialRoofFitted.height,
-            8,
-            4
+            1,
+            1
           );
           flatGeo.translate(initialRoofFitted.width * 0.5, 0, 0);
           return flatGeo;
         }
       );
     }
-    flagMat = isBoldTiles
-      ? new THREE.MeshStandardMaterial({
-          color: new THREE.Color('#ffffff'),
-          map: flagTex,
-          emissiveMap: flagTex,
-          emissive: new THREE.Color('#ffffff'),
-          emissiveIntensity: 0.48,
-          roughness: 0.72,
-          metalness: 0.0,
-          transparent: flagPoolEntry.hasTransparentCutout,
-          alphaTest: flagPoolEntry.hasTransparentCutout ? 0.45 : 0,
-          side: THREE.DoubleSide,
-        })
-      : new THREE.MeshPhysicalMaterial({
-          color: new THREE.Color('#e5e7eb'),
-          map: flagTex,
-          emissiveMap: flagTex,
-          emissive: new THREE.Color('#ffffff'),
-          emissiveIntensity: 0.1,
-          roughness: 0.65,
-          metalness: 0.0,
-          sheen: 0.42,
-          sheenRoughness: 0.58,
-          sheenColor: new THREE.Color('#ffffff'),
-          transparent: flagPoolEntry.hasTransparentCutout,
-          alphaTest: flagPoolEntry.hasTransparentCutout ? 0.45 : 0,
-          side: THREE.DoubleSide,
-        });
+    flagMat =
+      isBoldTiles || activeTier === 'low'
+        ? new THREE.MeshStandardMaterial({
+            color: new THREE.Color(isBoldTiles ? '#ffffff' : '#e5e7eb'),
+            map: flagTex,
+            emissiveMap: flagTex,
+            emissive: new THREE.Color('#ffffff'),
+            emissiveIntensity: isBoldTiles ? 0.48 : 0.12,
+            roughness: isBoldTiles ? 0.72 : 0.65,
+            metalness: 0.0,
+            transparent: flagPoolEntry.hasTransparentCutout,
+            alphaTest: flagPoolEntry.hasTransparentCutout ? 0.45 : 0,
+            side: THREE.DoubleSide,
+          })
+        : new THREE.MeshPhysicalMaterial({
+            color: new THREE.Color('#e5e7eb'),
+            map: flagTex,
+            emissiveMap: flagTex,
+            emissive: new THREE.Color('#ffffff'),
+            emissiveIntensity: 0.1,
+            roughness: 0.65,
+            metalness: 0.0,
+            sheen: 0.42,
+            sheenRoughness: 0.58,
+            sheenColor: new THREE.Color('#ffffff'),
+            transparent: flagPoolEntry.hasTransparentCutout,
+            alphaTest: flagPoolEntry.hasTransparentCutout ? 0.45 : 0,
+            side: THREE.DoubleSide,
+          });
     const baseFlagEmissive = flagMat.emissiveIntensity;
     flagMesh = new THREE.Mesh(flagGeo, flagMat);
     flagMesh.position.set(
@@ -3398,7 +3505,7 @@ export function createVideoStudioEngine(
     } else if (poleSide < 0) {
       flagMesh.scale.x = -1;
     }
-    flagMesh.castShadow = true;
+    flagMesh.castShadow = activeTier !== 'low';
     flagMesh.receiveShadow = false;
     markCrispOverlaySubtree(flagMesh);
     poleGroup.add(flagMesh);
@@ -5091,6 +5198,23 @@ export function createVideoStudioEngine(
               res.aspectRatio,
               res.hasTransparentCutout
             );
+            if (rec.boldPanelData && !res.hasTransparentCutout) {
+              const targetPanelAspect =
+                rec.boldPanelData.panel.flagW /
+                Math.max(0.01, rec.boldPanelData.panel.flagH);
+              const curCanvasAspect =
+                rec.headerCanvas.width / Math.max(1, rec.headerCanvas.height);
+              if (Math.abs(targetPanelAspect - curCanvasAspect) > 0.015) {
+                updateBoldTilesFlagPanelCanvas(
+                  rec.headerCanvas,
+                  rec.entry,
+                  config,
+                  imageCache,
+                  videoFrame,
+                  targetPanelAspect
+                );
+              }
+            }
           }
           if (rec.boldPanelData) {
             rec.boldPanelData.applyNameText(isMysteryMasked ? 'MYSTERY #1' : rec.entry.name);

@@ -1034,7 +1034,7 @@ function createPillarStyleSurfaceSet(
   const bCanvas = document.createElement('canvas');
   bCanvas.width = size;
   bCanvas.height = size;
-  const bCtx = bCanvas.getContext('2d')!;
+  const bCtx = bCanvas.getContext('2d', { willReadFrequently: true })!;
 
   const rCanvas = document.createElement('canvas');
   rCanvas.width = 512;
@@ -1087,29 +1087,40 @@ function createPillarStyleSurfaceSet(
       rCtx.fill();
     }
 
-    // Fine interlocking natural stone micro-grain (restrained contrast, realistic roughness)
+    // Fine interlocking natural stone micro-grain (batched per mineral class to avoid 22,000 state changes)
     const count = isCoarse ? 6800 : 11000;
+    const colorStyles = [
+      'rgba(34, 41, 50, 0.19)', // subtle dark biotite mica
+      'rgba(255, 253, 248, 0.20)', // fine quartz crystal
+      'rgba(128, 136, 146, 0.14)', // feldspar mid-grain
+      'rgba(216, 222, 228, 0.12)',
+    ];
+    const bumpStyles = ['#6c6c6c', '#9a9a9a', '#787878', '#8c8c8c'];
+    const buckets: number[][] = [[], [], [], []];
     for (let i = 0; i < count; i++) {
       const px = hash2D(i * 1.13, 29) * size;
       const py = hash2D(i * 1.71, 41) * size;
       const gw = (isCoarse ? 1.6 + hash2D(i, 53) * 3.8 : 0.9 + hash2D(i, 53) * 1.9) * s;
       const gh = gw * (0.72 + hash2D(i, 67) * 0.56);
       const kind = i % 6;
-      if (kind === 0) {
-        ctx.fillStyle = 'rgba(34, 41, 50, 0.19)'; // subtle dark biotite mica
-        bCtx.fillStyle = '#6c6c6c';
-      } else if (kind === 1) {
-        ctx.fillStyle = 'rgba(255, 253, 248, 0.20)'; // fine quartz crystal
-        bCtx.fillStyle = '#9a9a9a';
-      } else if (kind === 2 || kind === 3) {
-        ctx.fillStyle = 'rgba(128, 136, 146, 0.14)'; // feldspar mid-grain
-        bCtx.fillStyle = '#787878';
-      } else {
-        ctx.fillStyle = 'rgba(216, 222, 228, 0.12)';
-        bCtx.fillStyle = '#8c8c8c';
+      const bucket = kind === 0 ? 0 : kind === 1 ? 1 : kind === 2 || kind === 3 ? 2 : 3;
+      buckets[bucket].push(px, py, gw, gh);
+    }
+    for (let bk = 0; bk < 4; bk++) {
+      const arr = buckets[bk];
+      ctx.fillStyle = colorStyles[bk];
+      ctx.beginPath();
+      for (let j = 0; j < arr.length; j += 4) {
+        ctx.rect(arr[j], arr[j + 1], arr[j + 2], arr[j + 3]);
       }
-      ctx.fillRect(px, py, gw, gh);
-      bCtx.fillRect(px, py, gw, gh);
+      ctx.fill();
+
+      bCtx.fillStyle = bumpStyles[bk];
+      bCtx.beginPath();
+      for (let j = 0; j < arr.length; j += 4) {
+        bCtx.rect(arr[j], arr[j + 1], arr[j + 2], arr[j + 3]);
+      }
+      bCtx.fill();
     }
     normalStrength = isCoarse ? 1.35 : 0.85;
   } else if (styleId === 'glossyPlain') {

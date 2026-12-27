@@ -51,6 +51,7 @@ export const INITIAL_PROJECT_PRESETS: ReadonlyArray<{ key: string; name: string 
   { key: 'highestPaidFootballers2026', name: 'Top 30 Highest Paid Footballers' },
   { key: 'topFootballTransfers2026', name: 'Top 30 Football Transfers' },
   { key: 'techGiants2026', name: 'Top 50 Tech Giants (2026)' },
+  { key: 'mostPlayedRobloxGames', name: 'Most Played Roblox Games' },
 ];
 
 export const PROJECTS_STORAGE_KEY = 'monolith_studio_projects_v1';
