@@ -65,6 +65,7 @@ import {
 import {
   computeFlagPanelDimensions,
   DEFAULT_FLAG_ASPECT_RATIO,
+  resolveRooftopFlagAspectRatio,
 } from './flagUtils';
 import {
   createPooledText3DLine,
@@ -3202,11 +3203,15 @@ export async function renderVideoThumbnailToCanvas(
                 flagMeta = updateFlagTextureFromImage(flagTex, loadedFlag);
               }
             }
-            const maxClothW = Math.max(1.25, spec.width * 0.42);
+            const maxClothW = Math.max(1.25, spec.width * 0.45);
+            const roofAspect = resolveRooftopFlagAspectRatio(
+              flagMeta.aspectRatio,
+              flagMeta.hasTransparentCutout
+            );
             const fittedCloth = computeFlagPanelDimensions(
               maxClothW,
               maxClothW * 0.9,
-              flagMeta.aspectRatio
+              roofAspect
             );
             const clothW = fittedCloth.width;
             const clothH = fittedCloth.height;

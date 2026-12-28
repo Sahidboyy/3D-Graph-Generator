@@ -37,7 +37,11 @@ import {
   type ReferenceCubePlacement,
   type ResolvedPillarLayoutSettings,
 } from '../engine/pillarLayout';
-import { computePillarLabelLayout } from '../engine/pillarLabels';
+import {
+  computePillarLabelLayout,
+  computeRooftopFlagPoleHeight,
+  computeRooftopFlagWidth,
+} from '../engine/pillarLabels';
 
 export type {
   LayoutFootprintBounds,
@@ -638,10 +642,10 @@ export function getCalloutCardLayout(
   const rScale = clamp(rankSizeScale, 0.6, 1.6);
   const poleScale = clamp(headScale / Math.max(0.01, maxHeaderScaleByWidth), 0.72, 1.0);
   const shaftW = 4.8 * widthScale;
-  const poleFlagW = shaftW * 0.45 * fScale;
+  const poleFlagW = computeRooftopFlagWidth(shaftW, fScale);
   const poleFlagH = poleFlagW / (3 / 2);
-  const basePoleTop = Math.max(shaftW * 0.35 * fScale, poleFlagH + 0.08 * shaftW * fScale);
-  const flagClearTopY = Math.max(basePoleTop * poleScale, 2.3 * fScale);
+  const basePoleTop = computeRooftopFlagPoleHeight(shaftW, poleFlagH, fScale);
+  const flagClearTopY = Math.max(basePoleTop * poleScale, 2.2 * fScale);
   const rankHeight = clamp(shaftW * 0.28 * rScale, 0.85, 2.35) * clamp(poleScale, 0.78, 1.0);
   const rankBottomY = flagClearTopY + 0.34;
   const rankCenterY = rankBottomY + rankHeight * 0.5;

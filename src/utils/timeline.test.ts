@@ -990,19 +990,28 @@ test('splitDisplayUnitSuffix places compact magnitude letter beside number and k
   });
 });
 
-test('rooftop flag (45% width baseline uncapped, 3:2 landscape ratio, 0.5x-3.0x slider) scales proportionally with pillar width', () => {
+test('rooftop flag shrinks proportionally on large/wide pillars while preserving 3:2 landscape ratio and 0.5x-3.0x slider', () => {
   for (const aspect of [16 / 9, 9 / 16]) {
     const baseBold = getBoldTilesPanelLayout(14.5, 1.0, aspect, true, true, 1.0);
     assert.ok(
-      Math.abs(baseBold.poleFlagW - baseBold.shaftW * 0.45) < 1e-6,
-      `Bold Tiles baseline rooftop flag (${baseBold.poleFlagW}) should be 45% of pillar width uncapped`
+      Math.abs(baseBold.poleFlagW - baseBold.shaftW * 0.5) < 1e-6,
+      `Standard rooftop flag (${baseBold.poleFlagW}) should be 50% of base pillar width`
     );
-    assert.ok(Math.abs(baseBold.poleFlagW / baseBold.poleFlagH - 1.5) < 1e-5, 'Default rooftop flag ratio should be 3:2');
-    assert.ok(baseBold.poleH >= baseBold.poleFlagH + 0.08 * baseBold.shaftW - 1e-5, 'Pole clears flag height proportionally');
+    assert.ok(Math.abs(baseBold.poleFlagW / baseBold.poleFlagH - 5 / 3) < 1e-5, 'Default rooftop flag ratio should be rectangular 5:3');
+    assert.ok(baseBold.poleH >= baseBold.poleFlagH + 0.08 * baseBold.shaftW - 1e-5, 'Pole clears flag height');
+
+    const wideBold = getBoldTilesPanelLayout(48.0, 2.8, aspect, true, true, 1.0);
+    assert.ok(
+      wideBold.poleFlagW > baseBold.poleFlagW * 1.8 && wideBold.poleFlagW < 8.6,
+      `Wide tower rooftop flag (${wideBold.poleFlagW}) should scale larger than normal pillar without ballooning`
+    );
+    assert.ok(
+      wideBold.poleFlagW / wideBold.shaftW < baseBold.poleFlagW / baseBold.shaftW,
+      'Large wide towers must damp flag-to-pillar width ratio downward'
+    );
 
     const scaledBold = getBoldTilesPanelLayout(14.5, 1.0, aspect, true, true, 2.2);
-    assert.ok(Math.abs(scaledBold.poleFlagW - baseBold.shaftW * 0.45 * 2.2) < 1e-6);
-    assert.ok(scaledBold.poleFlagW > 3.2, 'Scaled rooftop flag must not be capped at 3.2u');
+    assert.ok(Math.abs(scaledBold.poleFlagW - baseBold.poleFlagW * 2.2) < 1e-6);
     assert.ok(scaledBold.poleH >= baseBold.poleH);
     assert.ok(scaledBold.rankBottomOffset > scaledBold.poleH + 0.2);
 

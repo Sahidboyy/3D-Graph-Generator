@@ -9,12 +9,6 @@ import type {
 } from '../types/template';
 import { DEFAULT_CAMERA_CONTROL } from '../types/template';
 import {
-  createFlagClothSim,
-  resizeFlagClothSim,
-  updateClothSimAtTime,
-  type ClothSim,
-} from '../utils/cloth';
-import {
   BOLD_TILES_FOV_DEG,
   buildPlacementOptionsFromConfig,
   CASH_TILE_WORLD_HEIGHT,
@@ -71,6 +65,11 @@ import {
   getLogoCategory,
   isFlagPanelEntry,
   isLogoImageUrl,
+  isNormalizedFlagSvgBlobUrl,
+  isSvgFlagUrl,
+  loadNormalizedFlagSvgIntoImage,
+  MIN_ROOF_FLAG_ASPECT_RATIO,
+  resolveRooftopFlagAspectRatio,
 } from './flagUtils';
 import {
   computeTightShadowBounds,
@@ -165,12 +164,20 @@ import {
 import {
   compute3DNameLineLayout,
   computePillarLabelLayout,
+  computeRooftopFlagPoleHeight,
+  computeRooftopFlagWidth,
   evaluateInfoCardState,
   normalizeInfoCardCorner,
   normalizePillarLabelLayout,
   resolveInfoCardPlacement,
   type ScreenRect,
 } from './pillarLabels';
+import {
+  createFlagClothSim,
+  resizeFlagClothSim,
+  updateClothSimAtTime,
+  type ClothSim,
+} from '../utils/cloth';
 
 const _vec3A = new THREE.Vector3();
 const _vec3B = new THREE.Vector3();
@@ -453,14 +460,15 @@ export function createVideoStudioEngine(
     isSoftwareGl
   );
   dirLight.shadow.mapSize.set(shadowMapSize, shadowMapSize);
-  dirLight.shadow.camera.left = isBoldTiles ? -42 : -28;
-  dirLight.shadow.camera.right = isBoldTiles ? 48 : 28;
-  dirLight.shadow.camera.top = isBoldTiles ? 46 : 44;
-  dirLight.shadow.camera.bottom = isBoldTiles ? -34 : -26;
+  dirLight.shadow.camera.left = isBoldTiles ? -56 : -42;
+  dirLight.shadow.camera.right = isBoldTiles ? 56 : 42;
+  dirLight.shadow.camera.top = isBoldTiles ? 58 : 54;
+  dirLight.shadow.camera.bottom = isBoldTiles ? -38 : -30;
   dirLight.shadow.camera.near = 10;
   dirLight.shadow.camera.far = Math.max(420, Math.ceil(shadowSunDist * 2.4));
+  dirLight.shadow.camera.updateProjectionMatrix();
   dirLight.shadow.bias = sceneLighting.shadowBias;
-  dirLight.shadow.normalBias = sceneLighting.shadowNormalBias;
+  dirLight.shadow.normalBias = Math.max(sceneLighting.shadowNormalBias, 0.035);
   dirLight.shadow.radius = sceneLighting.shadowRadius;
   dirLight.layers.enableAll();
   scene.add(dirLight);
@@ -1838,17 +1846,21 @@ export function createVideoStudioEngine(
     disposables.push(tex);
     if (flagUrl) {
       const cachedFlagImg = imageCache.get(flagUrl);
-      if (cachedFlagImg && cachedFlagImg.complete && cachedFlagImg.naturalWidth > 0) {
+      const isSvg = isSvgFlagUrl(flagUrl);
+      const cachedRawSrc = cachedFlagImg ? cachedFlagImg.currentSrc || cachedFlagImg.src : '';
+      const cachedIsNormalizedSvg = !isSvg || isNormalizedFlagSvgBlobUrl(cachedRawSrc);
+      if (
+        cachedFlagImg &&
+        cachedFlagImg.complete &&
+        cachedFlagImg.naturalWidth > 0 &&
+        cachedFlagImg.naturalHeight > 0 &&
+        cachedIsNormalizedSvg
+      ) {
         const res = updateFlagTextureFromImage(tex, cachedFlagImg);
         poolEntry.aspectRatio = res.aspectRatio;
         poolEntry.hasTransparentCutout = res.hasTransparentCutout;
       } else {
         const flagImg = cachedFlagImg ?? new Image();
-        if (!cachedFlagImg) {
-          flagImg.crossOrigin = 'anonymous';
-          flagImg.src = flagUrl;
-          imageCache.set(flagUrl, flagImg);
-        }
         flagImg.addEventListener(
           'load',
           () => {
@@ -1867,6 +1879,17 @@ export function createVideoStudioEngine(
           },
           { once: true }
         );
+        if (!cachedFlagImg) {
+          imageCache.set(flagUrl, flagImg);
+        }
+        if (isSvg) {
+          if (!cachedIsNormalizedSvg) {
+            loadNormalizedFlagSvgIntoImage(flagUrl, flagImg);
+          }
+        } else if (!cachedFlagImg) {
+          flagImg.crossOrigin = 'anonymous';
+          flagImg.src = flagUrl;
+        }
       }
     }
     return {
@@ -2444,6 +2467,7 @@ export function createVideoStudioEngine(
       );
       const crownReveal = new THREE.Mesh(revealCollarGeo, revealMat);
       crownReveal.position.y = isCashTheme ? -0.02 : -0.04;
+      crownReveal.receiveShadow = true;
       const capMesh = new THREE.Mesh(capGeo, capRimMat);
       capMesh.castShadow = true;
       capMesh.receiveShadow = true;
@@ -2540,7 +2564,7 @@ export function createVideoStudioEngine(
           isFlag: isEntryFlagPanel,
           isLogo: isEntryLogoPanel,
           flagAspectRatio: DEFAULT_FLAG_ASPECT_RATIO,
-          roofFlagAspectRatio: DEFAULT_FLAG_ASPECT_RATIO,
+          roofFlagAspectRatio: MIN_ROOF_FLAG_ASPECT_RATIO,
           logoCardAspect: entryLogoCardAspect,
           flagSizeScale,
           rankSizeScale: rankStyleCfg.sizeScale,
@@ -2625,7 +2649,7 @@ export function createVideoStudioEngine(
         isFlag: isEntryFlagPanel,
         isLogo: isEntryLogoPanel,
         flagAspectRatio: curFlagAspect,
-        roofFlagAspectRatio: DEFAULT_FLAG_ASPECT_RATIO,
+        roofFlagAspectRatio: MIN_ROOF_FLAG_ASPECT_RATIO,
         logoCardAspect: entryLogoCardAspect,
         flagSizeScale,
         rankSizeScale: rankStyleCfg.sizeScale,
@@ -3306,18 +3330,18 @@ export function createVideoStudioEngine(
       }
     }
 
-    // 5. Bigger Rooftop Flagpole Mount + Real Cloth Physics or Flat Banner
+    // 5. Proportional Rooftop Flagpole Mount + Verlet Cloth Physics or Flat Banner
     const poleX = isBoldTiles
       ? poleSide * (shaftW * 0.5 - 0.24)
       : poleSide * (shaftW * 0.5 - 0.12);
-    const poleZ = isBoldTiles ? -shaftD * 0.24 : shaftD * 0.08;
-    const poleScale = isBoldTiles ? 1.0 : clamp(headScale / maxHeaderScaleByWidth, 0.72, 1.0);
-    const poleRadiusScale = clamp(shaftW / 4.8, 0.7, 2.2);
-    const clothW = boldPanel ? boldPanel.poleFlagW : shaftW * 0.45 * flagSizeScale;
-    const clothH = boldPanel ? boldPanel.poleFlagH : clothW / DEFAULT_FLAG_ASPECT_RATIO;
+    const poleZ = isBoldTiles ? -shaftD * 0.12 : shaftD * 0.08;
+    const poleScale = 1.0;
+    const poleRadiusScale = clamp(Math.min(shaftW, 13.5) / 4.8, 0.75, 2.0);
+    const clothW = boldPanel ? boldPanel.poleFlagW : computeRooftopFlagWidth(shaftW, flagSizeScale);
+    const clothH = boldPanel ? boldPanel.poleFlagH : clothW / MIN_ROOF_FLAG_ASPECT_RATIO;
     let actualPoleH = boldPanel
       ? boldPanel.poleH
-      : Math.max(shaftW * 0.40 * flagSizeScale, clothH + 0.10 * shaftW * flagSizeScale);
+      : computeRooftopFlagPoleHeight(shaftW, clothH, flagSizeScale);
 
     const poleFlange = new THREE.Mesh(poleFlangeGeo, poleMat);
     const flangeBase = poleScale * poleRadiusScale * (isBoldTiles ? 0.92 : 1.08);
@@ -3336,40 +3360,44 @@ export function createVideoStudioEngine(
     const poleMesh = new THREE.Mesh(poleGeo, poleMat);
     poleMesh.scale.set(poleRadiusScale, actualPoleH, poleRadiusScale);
     poleMesh.position.y = actualPoleH * 0.5;
-    poleMesh.castShadow = true;
+    poleMesh.castShadow = activeTier !== 'low';
     const finialMesh = new THREE.Mesh(finialGeo, finialMat);
     finialMesh.scale.setScalar(poleRadiusScale);
     finialMesh.position.y = actualPoleH + 0.02 * poleRadiusScale;
+    finialMesh.castShadow = activeTier !== 'low';
     poleGroup.add(poleSocket, poleMesh, finialMesh);
 
     const flagUrl = getFlagAssetUrl(entry.country);
+    const isWavingFlag = flagStyle === 'wavingCloth';
     let clothSim: ClothSim | null = null;
     let flagGeo: THREE.BufferGeometry;
     let flagMesh: THREE.Mesh;
     let flagMat: THREE.MeshStandardMaterial | THREE.MeshPhysicalMaterial;
 
+    const acquireRoofFlagGeo = (width: number, height: number) =>
+      acquirePooledGeo(`flatFlag_${width.toFixed(3)}_${height.toFixed(3)}`, () => {
+        const geo = new THREE.PlaneGeometry(width, height, 1, 1);
+        geo.translate(width * 0.5, 0, 0);
+        return geo;
+      });
+
     const fitRoofFlagForMeta = (meta: { aspectRatio: number; hasTransparentCutout: boolean }) => {
+      const roofAspect = resolveRooftopFlagAspectRatio(
+        meta.aspectRatio,
+        meta.hasTransparentCutout
+      );
       const targetMaxH = meta.hasTransparentCutout
         ? clothW / 0.72
-        : Math.max(clothH, clothW / 0.9);
+        : Math.max(clothH, clothW);
       const fitted = computeFlagPanelDimensions(
         clothW,
         targetMaxH,
-        meta.aspectRatio,
+        roofAspect,
         false
       );
       const poleHForFlag = Math.max(
         actualPoleH,
-        fitted.height +
-          (isBoldTiles
-            ? meta.hasTransparentCutout
-              ? 0.42
-              : 0.36
-            : meta.hasTransparentCutout
-              ? 0.22
-              : 0.08) *
-            shaftW *
-            flagSizeScale
+        computeRooftopFlagPoleHeight(shaftW, fitted.height, flagSizeScale)
       );
       return { fitted, poleHForFlag };
     };
@@ -3387,14 +3415,7 @@ export function createVideoStudioEngine(
       if (clothSim) {
         resizeFlagClothSim(clothSim, fitted.width, fitted.height);
       } else if (flagMesh) {
-        flagMesh.geometry = acquirePooledGeo(
-          `flatFlag_${fitted.width.toFixed(3)}_${fitted.height.toFixed(3)}`,
-          () => {
-            const flatGeo = new THREE.PlaneGeometry(fitted.width, fitted.height, 1, 1);
-            flatGeo.translate(fitted.width * 0.5, 0, 0);
-            return flatGeo;
-          }
-        );
+        flagMesh.geometry = acquireRoofFlagGeo(fitted.width, fitted.height);
       }
       if (flagMesh) {
         flagMesh.position.set(
@@ -3435,79 +3456,75 @@ export function createVideoStudioEngine(
     poleMesh.position.y = actualPoleH * 0.5;
     finialMesh.position.y = actualPoleH + 0.02 * poleRadiusScale;
 
-    clothSim =
-      flagStyle === 'wavingCloth'
-        ? createFlagClothSim(
-            initialRoofFitted.width,
-            initialRoofFitted.height,
-            activeTier === 'low' ? 10 : 14,
-            activeTier === 'low' ? 5 : 7,
-            idx * 1.17
-          )
-        : null;
-    if (clothSim) {
+    if (isWavingFlag) {
+      clothSim = createFlagClothSim(
+        initialRoofFitted.width,
+        initialRoofFitted.height,
+        activeTier === 'low' ? 10 : activeTier === 'medium' ? 14 : 20,
+        activeTier === 'low' ? 6 : activeTier === 'medium' ? 8 : 11,
+        idx * 1.17
+      );
       flagGeo = clothSim.geometry;
       disposables.push(flagGeo);
     } else {
-      flagGeo = acquirePooledGeo(
-        `flatFlag_${initialRoofFitted.width.toFixed(3)}_${initialRoofFitted.height.toFixed(3)}`,
-        () => {
-          const flatGeo = new THREE.PlaneGeometry(
-            initialRoofFitted.width,
-            initialRoofFitted.height,
-            1,
-            1
-          );
-          flatGeo.translate(initialRoofFitted.width * 0.5, 0, 0);
-          return flatGeo;
-        }
-      );
+      flagGeo = acquireRoofFlagGeo(initialRoofFitted.width, initialRoofFitted.height);
     }
+
+    const flagEnvNorm = clamp(0.85 / Math.max(0.22, scene.environmentIntensity), 0.45, 3.0);
     flagMat =
-      isBoldTiles || activeTier === 'low'
+      activeTier === 'low'
         ? new THREE.MeshStandardMaterial({
-            color: new THREE.Color(isBoldTiles ? '#ffffff' : '#e5e7eb'),
+            color: new THREE.Color(isBoldTiles ? '#ffffff' : '#a9adb5'),
             map: flagTex,
             emissiveMap: flagTex,
             emissive: new THREE.Color('#ffffff'),
-            emissiveIntensity: isBoldTiles ? 0.48 : 0.12,
-            roughness: isBoldTiles ? 0.72 : 0.65,
+            emissiveIntensity: isBoldTiles ? 0.34 : 0,
+            roughness: 0.56,
             metalness: 0.0,
+            envMapIntensity: flagEnvNorm,
+            fog: false,
             transparent: flagPoolEntry.hasTransparentCutout,
             alphaTest: flagPoolEntry.hasTransparentCutout ? 0.45 : 0,
             side: THREE.DoubleSide,
+            vertexColors: isWavingFlag,
           })
         : new THREE.MeshPhysicalMaterial({
-            color: new THREE.Color('#e5e7eb'),
+            color: new THREE.Color(isBoldTiles ? '#ffffff' : '#a9adb5'),
             map: flagTex,
             emissiveMap: flagTex,
             emissive: new THREE.Color('#ffffff'),
-            emissiveIntensity: 0.1,
-            roughness: 0.65,
+            emissiveIntensity: isBoldTiles ? 0.34 : 0,
+            roughness: 0.56,
             metalness: 0.0,
-            sheen: 0.42,
+            envMapIntensity: flagEnvNorm,
+            sheen: 0.15,
             sheenRoughness: 0.58,
             sheenColor: new THREE.Color('#ffffff'),
+            fog: false,
             transparent: flagPoolEntry.hasTransparentCutout,
             alphaTest: flagPoolEntry.hasTransparentCutout ? 0.45 : 0,
             side: THREE.DoubleSide,
+            vertexColors: isWavingFlag,
           });
     const baseFlagEmissive = flagMat.emissiveIntensity;
+    flagMat.shadowSide = THREE.DoubleSide;
     flagMesh = new THREE.Mesh(flagGeo, flagMat);
     flagMesh.position.set(
       0,
       Math.max(initialRoofFitted.height * 0.52, actualPoleH - initialRoofFitted.height * 0.52),
       0
     );
-    // Point flag inward over its own pillar roof on Bold Tiles so adjacent flags never overlap
-    if (isBoldTiles) {
-      flagMesh.scale.x = poleSide > 0 ? -1 : 1;
-    } else if (poleSide < 0) {
-      flagMesh.scale.x = -1;
-    }
+    // Point flag inward over its own pillar roof without inverting scale (keeps vertex normals & DoubleSide sunlit lighting intact across all projects)
+    const flipInward = isBoldTiles ? poleSide > 0 : poleSide < 0;
+    flagMesh.rotation.y = flipInward ? Math.PI : 0;
     flagMesh.castShadow = activeTier !== 'low';
-    flagMesh.receiveShadow = false;
-    markCrispOverlaySubtree(flagMesh);
+    flagMesh.receiveShadow = !isBoldTiles && activeTier !== 'low';
+    topAssembly.traverse((obj) => {
+      if (obj instanceof THREE.Mesh && obj !== flagMesh) {
+        obj.receiveShadow = true;
+      }
+    });
+    flagMesh.layers.set(0);
     poleGroup.add(flagMesh);
     disposables.push(flagMat);
 
@@ -3858,7 +3875,7 @@ export function createVideoStudioEngine(
     dirLight.castShadow = resolved.castShadowsEnabled;
     dirLight.shadow.radius = resolved.shadowRadius;
     dirLight.shadow.bias = resolved.shadowBias;
-    dirLight.shadow.normalBias = resolved.shadowNormalBias;
+    dirLight.shadow.normalBias = Math.max(resolved.shadowNormalBias, 0.035);
 
     shadowFloorMat.color.set(resolved.shadowColorHex);
     shadowFloorMat.opacity = resolved.shadowOpacity;
@@ -3948,6 +3965,7 @@ export function createVideoStudioEngine(
     scene.environmentIntensity = effectiveEnvIntensity * overcastEnvMul;
 
     const flagAmbientComp = 1.0 - resolved.hemiIntensity / 0.85;
+    const normFlagEnv = clamp(0.85 / Math.max(0.22, scene.environmentIntensity), 0.45, 3.0);
     for (let i = 0; i < pillarRecords.length; i++) {
       const rec = pillarRecords[i];
       if (rec.styleMatSet) {
@@ -3959,11 +3977,14 @@ export function createVideoStudioEngine(
         }
       }
       const w = i === activeHighlightIdx ? activeHighlightWeight : 0;
-      rec.flagMat.emissiveIntensity = clamp(
-        rec.baseFlagEmissive + flagAmbientComp * 0.08 + w * 0.16,
-        rec.baseFlagEmissive * 0.78,
-        rec.baseFlagEmissive + 0.32
-      );
+      rec.flagMat.envMapIntensity = normFlagEnv;
+      rec.flagMat.emissiveIntensity = isBoldTiles
+        ? clamp(
+            rec.baseFlagEmissive + flagAmbientComp * 0.08 + w * 0.16,
+            rec.baseFlagEmissive * 0.78,
+            rec.baseFlagEmissive + 0.32
+          )
+        : 0;
       if (rec.headerMatRef) {
         rec.headerMatRef.emissiveIntensity = clamp(
           0.22 + flagAmbientComp * 0.06 + w * 0.12,
@@ -5129,13 +5150,17 @@ export function createVideoStudioEngine(
         rec.stepLineGroup.visible = curH >= (rec.prevTargetHeight ?? 0) - 0.04;
       }
 
-      // Real cloth physics step for every visible flag at any LOD distance (deterministic for preview, seek & MP4 export)
-      if (rec.clothSim && visibleAboveFloor && (inFrustum || isOverview || i === activeHeroIdx)) {
-        updateClothSimAtTime(rec.clothSim, t);
+      // Real Velocity Verlet cloth physics: simulate only flags in frustum or within 40 units of camera
+      if (rec.clothSim && visibleAboveFloor) {
+        const flagDx = rec.root.position.x - camera.position.x;
+        const flagDy = curH - camera.position.y;
+        const flagDz = rec.root.position.z - camera.position.z;
+        if (inFrustum || flagDx * flagDx + flagDy * flagDy + flagDz * flagDz <= 1600) {
+          updateClothSimAtTime(rec.clothSim, t);
+        }
       }
-      const distBoost = 1 + clamp((distCam - 22) / 95, 0, 0.36);
-      rec.poleGroup.scale.setScalar(rec.basePoleScale * distBoost);
-      const extraFlagClearanceY = (distBoost - 1) * rec.actualPoleH * rec.basePoleScale;
+      rec.poleGroup.scale.setScalar(rec.basePoleScale);
+      const extraFlagClearanceY = 0;
 
       // 3D rank number sits fixed ON the pillar top face (no floating, fading, pop or bounce)
       rec.rankFloatGroup.visible = rankStyleCfg.style === 'top3d' && rec.hasRankBadge;

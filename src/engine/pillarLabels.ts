@@ -5,7 +5,10 @@ import type {
   TimelineInfo,
 } from '../types/template';
 
-import { clampLandscapeFlagAspect } from './flagUtils';
+import {
+  clampLandscapeFlagAspect,
+  resolveRooftopFlagAspectRatio,
+} from './flagUtils';
 
 export const DEFAULT_PILLAR_LABEL_LAYOUT: PillarLabelLayoutId = 'topStack';
 export const TOP_STACK_PICTURE_WIDTH_FRAC = 1.0;
@@ -14,6 +17,43 @@ export const DEFAULT_SHOW_VERIFIED_BADGE = false;
 export const DEFAULT_INFO_CARD_ENABLED = false;
 export const DEFAULT_INFO_CARD_CORNER: InfoCardCorner = 'bottomRight';
 export const INFO_CARD_DURATION_SEC = 3.5;
+
+export const BASE_ROOF_FLAG_REF_WIDTH = 4.8;
+export const DEFAULT_ROOF_FLAG_BASE_FRAC = 0.5;
+export const MAX_ROOF_FLAG_BASE_WIDTH = 8.6;
+
+/**
+ * Computes rooftop flag width from pillar width so flags grow clearly with
+ * larger/wider towers while damping sublinearly above normal width to prevent
+ * oversized balloons on giant #1 towers.
+ */
+export function computeRooftopFlagWidth(
+  shaftW: number,
+  flagSizeScale = 1.0
+): number {
+  const safeW = Math.max(0.5, shaftW);
+  const fScale = Math.max(0.5, Math.min(3.0, flagSizeScale));
+  const dampedW =
+    safeW <= BASE_ROOF_FLAG_REF_WIDTH
+      ? safeW
+      : BASE_ROOF_FLAG_REF_WIDTH * Math.pow(safeW / BASE_ROOF_FLAG_REF_WIDTH, 0.86);
+  return Math.min(MAX_ROOF_FLAG_BASE_WIDTH, dampedW * DEFAULT_ROOF_FLAG_BASE_FRAC) * fScale;
+}
+
+/**
+ * Computes consistent rooftop flagpole height across all themes so flags clear
+ * both rooftop architecture and front 3D #N rank numbers even on wide #1 towers.
+ */
+export function computeRooftopFlagPoleHeight(
+  shaftW: number,
+  poleFlagH: number,
+  flagSizeScale = 1.0
+): number {
+  const safeW = Math.max(0.5, shaftW);
+  const fScale = Math.max(0.5, Math.min(3.0, flagSizeScale));
+  const poleClear = Math.max(0.26 * safeW, 1.05) * fScale;
+  return Math.max(0.48 * Math.min(safeW, 12.0) * fScale, poleFlagH + poleClear);
+}
 
 export interface LabelLayoutOptionDef {
   id: PillarLabelLayoutId;
@@ -318,8 +358,9 @@ export function computePillarLabelLayout(
   const rawPortraitCornerRadius = isTopStack ? 0 : 0.04 * shaftW;
   const rawPortraitBorderWidth = isTopStack ? 0 : 0.012 * shaftW;
   const flagAspect = clampLandscapeFlagAspect(input.flagAspectRatio);
-  const roofFlagAspect = clampLandscapeFlagAspect(
-    input.roofFlagAspectRatio ?? input.flagAspectRatio
+  const roofFlagAspect = resolveRooftopFlagAspectRatio(
+    input.roofFlagAspectRatio ?? input.flagAspectRatio,
+    false
   );
 
   let rawPortraitVisualW = rawPortraitW;
@@ -533,10 +574,10 @@ export function computePillarLabelLayout(
 
   const numberMaxW = shaftW * 0.9;
 
-  // Rooftop flag: landscape width = 0.45 W scaled proportionally with zero world-unit cap, using the flag's own aspect ratio
-  const poleFlagW = shaftW * 0.45 * fScale;
+  // Rooftop flag: 45% W baseline scaling noticeably with tower width and clearing front #N badge on every width
+  const poleFlagW = computeRooftopFlagWidth(shaftW, fScale);
   const poleFlagH = poleFlagW / roofFlagAspect;
-  const poleH = Math.max(shaftW * 0.46 * fScale, poleFlagH + 0.16 * shaftW * fScale);
+  const poleH = computeRooftopFlagPoleHeight(shaftW, poleFlagH, fScale);
 
   const rankHeight = 0.5 * shaftW * rScale;
   const rankBottomOffset = poleH + Math.max(0.28, 0.08 * shaftW);

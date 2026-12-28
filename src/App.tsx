@@ -24,6 +24,7 @@ import {
   getDefaultPreviewPreset,
   isMobileEnvironment,
 } from './engine/performance';
+import { isSvgFlagUrl, loadNormalizedFlagSvgIntoImage } from './engine/flagUtils';
 import { validatePillarVideoFile } from './engine/pillarVideo';
 import { createVideoStudioEngine, type VideoStudioEngine } from './engine/scene';
 import { getFlagAssetUrl } from './engine/textures';
@@ -364,7 +365,6 @@ export default function App() {
   const preloadImage = useCallback((url?: string) => {
     if (!url || imageCacheRef.current.has(url)) return;
     const img = new Image();
-    img.crossOrigin = 'anonymous';
     img.addEventListener(
       'load',
       () => {
@@ -374,7 +374,12 @@ export default function App() {
       },
       { once: true }
     );
-    img.src = url;
+    if (isSvgFlagUrl(url)) {
+      loadNormalizedFlagSvgIntoImage(url, img);
+    } else {
+      img.crossOrigin = 'anonymous';
+      img.src = url;
+    }
     imageCacheRef.current.set(url, img);
   }, []);
 

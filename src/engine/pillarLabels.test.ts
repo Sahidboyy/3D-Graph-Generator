@@ -5,6 +5,7 @@ import { computeTimeline } from '../utils/timeline';
 import {
   compute3DNameLineLayout,
   computePillarLabelLayout,
+  computeRooftopFlagWidth,
   DEFAULT_PILLAR_LABEL_LAYOUT,
   DEFAULT_SHOW_VERIFIED_BADGE,
   evaluateInfoCardState,
@@ -39,9 +40,9 @@ test('Top stack is the default label layout with flush 1.0*W picture alignment, 
   assert.ok(Math.abs(top.nameFontH - 0.115 * W) < 1e-6);
   assert.ok(Math.abs(top.numberScale - 0.26 * W) < 1e-6);
   assert.ok(Math.abs(top.unitFontH - 0.075 * W) < 1e-6);
-  assert.ok(Math.abs(top.poleFlagW - 0.45 * W) < 1e-6);
-  assert.ok(Math.abs(top.poleFlagW / top.poleFlagH - 1.5) < 1e-6);
-  assert.ok(top.poleH >= Math.max(0.35 * W, top.poleFlagH + 0.08 * W) - 1e-6);
+  assert.ok(Math.abs(top.poleFlagW - computeRooftopFlagWidth(W, 1.0)) < 1e-6);
+  assert.ok(Math.abs(top.poleFlagW / top.poleFlagH - 5 / 3) < 1e-6);
+  assert.ok(top.poleH >= Math.max(0.35 * Math.min(W, 7.5), top.poleFlagH + 0.08 * Math.min(W, 8.5)) - 1e-6);
 
   const heroFlag = computePillarLabelLayout({
     pillarWidth: 13.0,
@@ -51,14 +52,21 @@ test('Top stack is the default label layout with flush 1.0*W picture alignment, 
     logoCardAspect: 1.0,
     roofFlagAspectRatio: 1.5,
   });
-  assert.ok(Math.abs(heroFlag.poleFlagW - 0.45 * 13.0) < 1e-6, 'rooftop flag should scale uncapped at 0.45*W in every mode');
-  assert.ok(heroFlag.poleFlagW > 3.2, 'large pillar flag must not be capped at 3.2u');
   assert.ok(
-    Math.abs(heroFlag.poleFlagW / heroFlag.poleFlagH - 1.5) < 1e-6,
-    'rooftop flag must use roofFlagAspectRatio rather than front club logo ratio'
+    Math.abs(heroFlag.poleFlagW - computeRooftopFlagWidth(13.0, 1.0)) < 1e-6,
+    'wide pillar rooftop flag must use sublinearly damped sizing'
   );
   assert.ok(
-    Math.abs(heroFlag.poleFlagW / heroFlag.shaftW - top.poleFlagW / top.shaftW) < 1e-6
+    heroFlag.poleFlagW > top.poleFlagW * 1.8 && heroFlag.poleFlagW < 8.6,
+    `wide pillar flag (${heroFlag.poleFlagW.toFixed(2)}) should scale visibly larger than small pillar (${top.poleFlagW.toFixed(2)}) without ballooning`
+  );
+  assert.ok(
+    Math.abs(heroFlag.poleFlagW / heroFlag.poleFlagH - 5 / 3) < 1e-6,
+    'rooftop flag must use rectangular roofFlagAspectRatio rather than front club logo ratio'
+  );
+  assert.ok(
+    heroFlag.poleFlagW / heroFlag.shaftW < top.poleFlagW / top.shaftW,
+    'wider pillar flag width fraction should damp downward as towers grow larger'
   );
   assert.ok(Math.abs(heroFlag.rankHeight - 6.5) < 1e-6, 'rankHeight should scale at 0.5*W');
 
