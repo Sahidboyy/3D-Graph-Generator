@@ -33,7 +33,16 @@ export type PillarStyleId =
   | 'concrete'
   | 'frostedGlass'
   | 'neonGrid'
-  | 'boldTiles';
+  | 'boldTiles'
+  | 'redGranite'
+  | 'blackMarble'
+  | 'terrazzo'
+  | 'sandstone'
+  | 'basalt'
+  | 'rustedMetal'
+  | 'patinaCopper'
+  | 'darkWood'
+  | 'brick';
 
 export type PillarSolidFinish = 'matte' | 'satin' | 'gloss';
 export type PillarMetalVariant = 'chrome' | 'steel' | 'gold' | 'copper' | 'titanium';
@@ -74,12 +83,14 @@ export type CameraLayout =
   | 'serpentine';
 export type RowSplitMode = 'split' | 'alternate';
 export type ScaleCurve =
+  | 'realComparison'
+  | 'fixedStep'
+  | 'growingStep'
+  // Legacy mode IDs (mapped to 'realComparison' by normalizeScaleCurve)
   | 'realDataLook'
   | 'realDataStyle'
-  | 'realComparison'
   | 'linear'
   | 'rangeStretch'
-  | 'fixedStep'
   | 'blend'
   | 'sqrt'
   | 'log'
@@ -89,11 +100,12 @@ export type ScaleCurve =
   | 'manual';
 
 export type UnitMode = 'auto' | 'manual';
-export type UnitPresetId = 'thousand' | 'million' | 'billion' | 'trillion' | 'custom';
+export type UnitPresetId = 'auto' | 'thousand' | 'million' | 'billion' | 'trillion' | 'custom';
 
 export type PillarEntranceMode =
   | 'preRendered'
   | 'growFromGround'
+  | 'growUntilCamera'
   | 'growFromSetHeight'
   | 'riseFromUnderground'
   | 'slideIn'
@@ -331,8 +343,11 @@ export interface VideoTemplateConfig {
   realDataSlendernessMax?: number; // 1.5..8.0, default 4.2
   realComparisonSlendernessTarget?: number; // 1.5..6.0, default 3.0
   realComparisonFitToRange?: boolean; // default false (true scale, unclamped)
+  stepStartPct?: number; // 5..60 (%), default 20
+  stepGrowthPct?: number; // 0..40 (%), default 10
+  minNeighbourGapPct?: number; // 0..25 (%), default 6
   unitMode?: UnitMode; // default 'auto'
-  unitPreset?: UnitPresetId; // manual preset: thousand/million/billion/trillion/custom
+  unitPreset?: UnitPresetId; // 'auto' or manual preset: thousand/million/billion/trillion/custom
   unitValue?: number; // manual absolute unit value (e.g. 1_000_000)
   unitLabel?: string; // manual unit label (e.g. '1 MILLION')
   unitCubeSide?: number; // s0 default 2.0 (slider 1..4)

@@ -30,9 +30,564 @@ import {
   type ThemeSurfaceSet,
 } from './textures';
 
+function hash2Int(ix: number, iy: number, seed: number): number {
+  let h = Math.imul(ix, 374761393) + Math.imul(iy, 668265263) + Math.imul(seed, 1442695041);
+  h = Math.imul(h ^ (h >>> 13), 1274126177);
+  return ((h ^ (h >>> 16)) >>> 0) / 4294967296;
+}
+
 function hash2D(x: number, y: number): number {
-  const n = Math.sin(x * 127.1 + y * 311.7) * 43758.5453123;
-  return n - Math.floor(n);
+  const ix = Math.floor(x * 131.7);
+  const iy = Math.floor(y * 197.3);
+  return hash2Int(ix, iy, 17);
+}
+
+function clamp01(v: number): number {
+  return v <= 0 ? 0 : v >= 1 ? 1 : v;
+}
+
+function lerpNum(a: number, b: number, t: number): number {
+  return a + (b - a) * t;
+}
+
+function smoothstep01(e0: number, e1: number, x: number): number {
+  const t = clamp01((x - e0) / (e1 - e0 || 1e-6));
+  return t * t * (3 - 2 * t);
+}
+
+function fadeQuintic(t: number): number {
+  return t * t * t * (t * (t * 6 - 15) + 10);
+}
+
+function wrapMod(n: number, period: number): number {
+  const r = n % period;
+  return r < 0 ? r + period : r;
+}
+
+/**
+ * Seamlessly tileable 2D value noise with quintic interpolation and integer wrap periods.
+ */
+export function tileableNoise2D(
+  x: number,
+  y: number,
+  periodX: number,
+  periodY = periodX,
+  seed = 0
+): number {
+  const px = Math.max(1, Math.round(periodX));
+  const py = Math.max(1, Math.round(periodY));
+  const fx0 = Math.floor(x);
+  const fy0 = Math.floor(y);
+  const tx = fadeQuintic(x - fx0);
+  const ty = fadeQuintic(y - fy0);
+  const x0 = wrapMod(fx0, px);
+  const y0 = wrapMod(fy0, py);
+  const x1 = x0 + 1 === px ? 0 : x0 + 1;
+  const y1 = y0 + 1 === py ? 0 : y0 + 1;
+
+  const v00 = hash2Int(x0, y0, seed);
+  const v10 = hash2Int(x1, y0, seed);
+  const v01 = hash2Int(x0, y1, seed);
+  const v11 = hash2Int(x1, y1, seed);
+
+  const a = v00 + (v10 - v00) * tx;
+  const b = v01 + (v11 - v01) * tx;
+  return a + (b - a) * ty;
+}
+
+/**
+ * Normalized [0, 1] seamlessly tileable fractional Brownian motion.
+ */
+export function fbm(
+  x: number,
+  y: number,
+  periodX: number,
+  periodY = periodX,
+  octaves = 5,
+  lacunarity = 2,
+  gain = 0.5,
+  seed = 0
+): number {
+  let sum = 0;
+  let amp = 1;
+  let norm = 0;
+  let freqX = Math.max(1, Math.round(periodX));
+  let freqY = Math.max(1, Math.round(periodY));
+  const lacInt = Math.max(1, Math.round(lacunarity));
+
+  for (let i = 0; i < octaves; i++) {
+    sum += amp * tileableNoise2D(x * freqX, y * freqY, freqX, freqY, seed + i * 31);
+    norm += amp;
+    amp *= gain;
+    freqX *= lacInt;
+    freqY *= lacInt;
+  }
+  return norm > 0 ? sum / norm : 0;
+}
+
+const _worleyOut = { f1: 0, f2: 0, cellId: 0 };
+
+/**
+ * Seamlessly tileable cellular/Worley noise. Reuses a module scratch object to avoid per-pixel GC.
+ */
+export function tileableWorley2D(
+  x: number,
+  y: number,
+  periodX: number,
+  periodY = periodX,
+  seed = 0
+): { f1: number; f2: number; cellId: number } {
+  const px = Math.max(1, Math.round(periodX));
+  const py = Math.max(1, Math.round(periodY));
+  const sx = x * px;
+  const sy = y * py;
+  const ix = Math.floor(sx);
+  const iy = Math.floor(sy);
+  const fx = sx - ix;
+  const fy = sy - iy;
+
+  let f1 = 1e9;
+  let f2 = 1e9;
+  let bestId = 0;
+
+  for (let dy = -1; dy <= 1; dy++) {
+    const cy = wrapMod(iy + dy, py);
+    for (let dx = -1; dx <= 1; dx++) {
+      const cx = wrapMod(ix + dx, px);
+      const jx = hash2Int(cx, cy, seed);
+      const jy = hash2Int(cx, cy, seed + 53);
+      const ddx = dx + jx - fx;
+      const ddy = dy + jy - fy;
+      const d2 = ddx * ddx + ddy * ddy;
+      if (d2 < f1) {
+        f2 = f1;
+        f1 = d2;
+        bestId = hash2Int(cx, cy, seed + 97);
+      } else if (d2 < f2) {
+        f2 = d2;
+      }
+    }
+  }
+  _worleyOut.f1 = Math.sqrt(f1);
+  _worleyOut.f2 = Math.sqrt(f2);
+  _worleyOut.cellId = bestId;
+  return _worleyOut;
+}
+
+const _warpOut: [number, number] = [0, 0];
+
+/**
+ * Tileable domain warp: offsets normalized (u, v) lookup coordinates by two fBm fields.
+ */
+export function domainWarp(
+  u: number,
+  v: number,
+  periodX: number,
+  periodY = periodX,
+  strength = 0.08,
+  octaves = 3,
+  seed = 101
+): [number, number] {
+  const wx = fbm(u, v, periodX, periodY, octaves, 2, 0.5, seed) - 0.5;
+  const wy = fbm(u + 0.37, v + 0.61, periodX, periodY, octaves, 2, 0.5, seed + 71) - 0.5;
+  _warpOut[0] = u + wx * strength;
+  _warpOut[1] = v + wy * strength;
+  return _warpOut;
+}
+
+function finalizeHeightFieldMaps(
+  size: number,
+  heightField: Float32Array,
+  roughField: Float32Array,
+  cData: Uint8ClampedArray<ArrayBuffer>,
+  bCanvas: HTMLCanvasElement,
+  bCtx: CanvasRenderingContext2D,
+  cCanvas: HTMLCanvasElement,
+  ctx: CanvasRenderingContext2D,
+  rCanvas: HTMLCanvasElement,
+  rCtx: CanvasRenderingContext2D,
+  aoRadius: number,
+  aoStrength: number
+): void {
+  const cImg = new ImageData(cData, size, size);
+  const bImg = bCtx.createImageData(size, size);
+  const rImg = rCtx.createImageData(size, size);
+  const bData = bImg.data;
+  const rData = rImg.data;
+  const rad = Math.max(1, Math.round(aoRadius));
+
+  for (let y = 0; y < size; y++) {
+    const ym = wrapMod(y - rad, size) * size;
+    const yp = wrapMod(y + rad, size) * size;
+    const y0 = y * size;
+    for (let x = 0; x < size; x++) {
+      const idx = y0 + x;
+      const p4 = idx * 4;
+      const h = clamp01(heightField[idx]);
+      const xm = wrapMod(x - rad, size);
+      const xp = wrapMod(x + rad, size);
+
+      const hAvg =
+        (heightField[y0 + xm] +
+          heightField[y0 + xp] +
+          heightField[ym + x] +
+          heightField[yp + x] +
+          heightField[ym + xm] +
+          heightField[ym + xp] +
+          heightField[yp + xm] +
+          heightField[yp + xp]) *
+        0.125;
+      // Darken concave crevices where neighbors sit higher than the center pixel
+      const occ = clamp01((hAvg - h) * 4.5);
+      const ao = 1 - occ * aoStrength;
+
+      cData[p4] = Math.max(0, Math.min(255, Math.round(cData[p4] * ao)));
+      cData[p4 + 1] = Math.max(0, Math.min(255, Math.round(cData[p4 + 1] * ao)));
+      cData[p4 + 2] = Math.max(0, Math.min(255, Math.round(cData[p4 + 2] * ao)));
+      cData[p4 + 3] = 255;
+
+      const bv = Math.round(h * 255);
+      bData[p4] = bv;
+      bData[p4 + 1] = bv;
+      bData[p4 + 2] = bv;
+      bData[p4 + 3] = 255;
+
+      const rv = Math.round(clamp01(roughField[idx]) * 255);
+      rData[p4] = rv;
+      rData[p4 + 1] = rv;
+      rData[p4 + 2] = rv;
+      rData[p4 + 3] = 255;
+    }
+  }
+
+  ctx.putImageData(cImg, 0, 0);
+  bCtx.putImageData(bImg, 0, 0);
+  rCtx.putImageData(rImg, 0, 0);
+}
+
+const surfaceSetCache = new Map<string, ThemeSurfaceSet>();
+const microDetailCache = new Map<number, THREE.CanvasTexture>();
+
+export interface PhotoPbrUrlSet {
+  assetId: string;
+  diff: string;
+  normal: string; // OpenGL normal map (nor_gl)
+  rough: string;
+  ao: string;
+  normalScale: number;
+}
+
+/**
+ * Verified CC0 1K JPG PBR texture sets from Poly Haven (all confirmed HTTP 200 with CORS `*`).
+ */
+export const PILLAR_PHOTO_PBR_SETS: Partial<Record<PillarStyleId, PhotoPbrUrlSet>> = {
+  graniteSpeckle: {
+    assetId: 'granite_tile',
+    diff: 'https://dl.polyhaven.org/file/ph-assets/Textures/jpg/1k/granite_tile/granite_tile_diff_1k.jpg',
+    normal: 'https://dl.polyhaven.org/file/ph-assets/Textures/jpg/1k/granite_tile/granite_tile_nor_gl_1k.jpg',
+    rough: 'https://dl.polyhaven.org/file/ph-assets/Textures/jpg/1k/granite_tile/granite_tile_rough_1k.jpg',
+    ao: 'https://dl.polyhaven.org/file/ph-assets/Textures/jpg/1k/granite_tile/granite_tile_ao_1k.jpg',
+    normalScale: 1.55,
+  },
+  marble: {
+    assetId: 'marble_01',
+    diff: 'https://dl.polyhaven.org/file/ph-assets/Textures/jpg/1k/marble_01/marble_01_diff_1k.jpg',
+    normal: 'https://dl.polyhaven.org/file/ph-assets/Textures/jpg/1k/marble_01/marble_01_nor_gl_1k.jpg',
+    rough: 'https://dl.polyhaven.org/file/ph-assets/Textures/jpg/1k/marble_01/marble_01_rough_1k.jpg',
+    ao: 'https://dl.polyhaven.org/file/ph-assets/Textures/jpg/1k/marble_01/marble_01_ao_1k.jpg',
+    normalScale: 1.2,
+  },
+  concrete: {
+    assetId: 'concrete',
+    diff: 'https://dl.polyhaven.org/file/ph-assets/Textures/jpg/1k/concrete/concrete_diff_1k.jpg',
+    normal: 'https://dl.polyhaven.org/file/ph-assets/Textures/jpg/1k/concrete/concrete_nor_gl_1k.jpg',
+    rough: 'https://dl.polyhaven.org/file/ph-assets/Textures/jpg/1k/concrete/concrete_rough_1k.jpg',
+    ao: 'https://dl.polyhaven.org/file/ph-assets/Textures/jpg/1k/concrete/concrete_ao_1k.jpg',
+    normalScale: 1.6,
+  },
+  brushedSteel: {
+    assetId: 'metal_plate_02',
+    diff: 'https://dl.polyhaven.org/file/ph-assets/Textures/jpg/1k/metal_plate_02/metal_plate_02_diff_1k.jpg',
+    normal: 'https://dl.polyhaven.org/file/ph-assets/Textures/jpg/1k/metal_plate_02/metal_plate_02_nor_gl_1k.jpg',
+    rough: 'https://dl.polyhaven.org/file/ph-assets/Textures/jpg/1k/metal_plate_02/metal_plate_02_rough_1k.jpg',
+    ao: 'https://dl.polyhaven.org/file/ph-assets/Textures/jpg/1k/metal_plate_02/metal_plate_02_ao_1k.jpg',
+    normalScale: 1.2,
+  },
+  polishedMetal: {
+    assetId: 'metal_plate',
+    diff: 'https://dl.polyhaven.org/file/ph-assets/Textures/jpg/1k/metal_plate/metal_plate_diff_1k.jpg',
+    normal: 'https://dl.polyhaven.org/file/ph-assets/Textures/jpg/1k/metal_plate/metal_plate_nor_gl_1k.jpg',
+    rough: 'https://dl.polyhaven.org/file/ph-assets/Textures/jpg/1k/metal_plate/metal_plate_rough_1k.jpg',
+    ao: 'https://dl.polyhaven.org/file/ph-assets/Textures/jpg/1k/metal_plate/metal_plate_ao_1k.jpg',
+    normalScale: 1.15,
+  },
+  grayTiles: {
+    assetId: 'large_grey_tiles',
+    diff: 'https://dl.polyhaven.org/file/ph-assets/Textures/jpg/1k/large_grey_tiles/large_grey_tiles_diff_1k.jpg',
+    normal: 'https://dl.polyhaven.org/file/ph-assets/Textures/jpg/1k/large_grey_tiles/large_grey_tiles_nor_gl_1k.jpg',
+    rough: 'https://dl.polyhaven.org/file/ph-assets/Textures/jpg/1k/large_grey_tiles/large_grey_tiles_rough_1k.jpg',
+    ao: 'https://dl.polyhaven.org/file/ph-assets/Textures/jpg/1k/large_grey_tiles/large_grey_tiles_ao_1k.jpg',
+    normalScale: 1.25,
+  },
+  redGranite: {
+    assetId: 'red_sandstone_tiles',
+    diff: 'https://dl.polyhaven.org/file/ph-assets/Textures/jpg/1k/red_sandstone_tiles/red_sandstone_tiles_diff_1k.jpg',
+    normal: 'https://dl.polyhaven.org/file/ph-assets/Textures/jpg/1k/red_sandstone_tiles/red_sandstone_tiles_nor_gl_1k.jpg',
+    rough: 'https://dl.polyhaven.org/file/ph-assets/Textures/jpg/1k/red_sandstone_tiles/red_sandstone_tiles_rough_1k.jpg',
+    ao: 'https://dl.polyhaven.org/file/ph-assets/Textures/jpg/1k/red_sandstone_tiles/red_sandstone_tiles_ao_1k.jpg',
+    normalScale: 1.55,
+  },
+  blackMarble: {
+    assetId: 'slate_floor',
+    diff: 'https://dl.polyhaven.org/file/ph-assets/Textures/jpg/1k/slate_floor/slate_floor_diff_1k.jpg',
+    normal: 'https://dl.polyhaven.org/file/ph-assets/Textures/jpg/1k/slate_floor/slate_floor_nor_gl_1k.jpg',
+    rough: 'https://dl.polyhaven.org/file/ph-assets/Textures/jpg/1k/slate_floor/slate_floor_rough_1k.jpg',
+    ao: 'https://dl.polyhaven.org/file/ph-assets/Textures/jpg/1k/slate_floor/slate_floor_ao_1k.jpg',
+    normalScale: 1.2,
+  },
+  terrazzo: {
+    assetId: 'terrazzo_tiles',
+    diff: 'https://dl.polyhaven.org/file/ph-assets/Textures/jpg/1k/terrazzo_tiles/terrazzo_tiles_diff_1k.jpg',
+    normal: 'https://dl.polyhaven.org/file/ph-assets/Textures/jpg/1k/terrazzo_tiles/terrazzo_tiles_nor_gl_1k.jpg',
+    rough: 'https://dl.polyhaven.org/file/ph-assets/Textures/jpg/1k/terrazzo_tiles/terrazzo_tiles_rough_1k.jpg',
+    ao: 'https://dl.polyhaven.org/file/ph-assets/Textures/jpg/1k/terrazzo_tiles/terrazzo_tiles_ao_1k.jpg',
+    normalScale: 1.2,
+  },
+  basalt: {
+    assetId: 'volcanic_rock_tiles',
+    diff: 'https://dl.polyhaven.org/file/ph-assets/Textures/jpg/1k/volcanic_rock_tiles/volcanic_rock_tiles_diff_1k.jpg',
+    normal: 'https://dl.polyhaven.org/file/ph-assets/Textures/jpg/1k/volcanic_rock_tiles/volcanic_rock_tiles_nor_gl_1k.jpg',
+    rough: 'https://dl.polyhaven.org/file/ph-assets/Textures/jpg/1k/volcanic_rock_tiles/volcanic_rock_tiles_rough_1k.jpg',
+    ao: 'https://dl.polyhaven.org/file/ph-assets/Textures/jpg/1k/volcanic_rock_tiles/volcanic_rock_tiles_ao_1k.jpg',
+    normalScale: 1.55,
+  },
+  sandstone: {
+    assetId: 'sandstone_blocks_04',
+    diff: 'https://dl.polyhaven.org/file/ph-assets/Textures/jpg/1k/sandstone_blocks_04/sandstone_blocks_04_diff_1k.jpg',
+    normal: 'https://dl.polyhaven.org/file/ph-assets/Textures/jpg/1k/sandstone_blocks_04/sandstone_blocks_04_nor_gl_1k.jpg',
+    rough: 'https://dl.polyhaven.org/file/ph-assets/Textures/jpg/1k/sandstone_blocks_04/sandstone_blocks_04_rough_1k.jpg',
+    ao: 'https://dl.polyhaven.org/file/ph-assets/Textures/jpg/1k/sandstone_blocks_04/sandstone_blocks_04_ao_1k.jpg',
+    normalScale: 1.45,
+  },
+  rustedMetal: {
+    assetId: 'rusty_metal_04',
+    diff: 'https://dl.polyhaven.org/file/ph-assets/Textures/jpg/1k/rusty_metal_04/rusty_metal_04_diff_1k.jpg',
+    normal: 'https://dl.polyhaven.org/file/ph-assets/Textures/jpg/1k/rusty_metal_04/rusty_metal_04_nor_gl_1k.jpg',
+    rough: 'https://dl.polyhaven.org/file/ph-assets/Textures/jpg/1k/rusty_metal_04/rusty_metal_04_rough_1k.jpg',
+    ao: 'https://dl.polyhaven.org/file/ph-assets/Textures/jpg/1k/rusty_metal_04/rusty_metal_04_ao_1k.jpg',
+    normalScale: 1.45,
+  },
+  patinaCopper: {
+    assetId: 'green_metal_rust',
+    diff: 'https://dl.polyhaven.org/file/ph-assets/Textures/jpg/1k/green_metal_rust/green_metal_rust_diff_1k.jpg',
+    normal: 'https://dl.polyhaven.org/file/ph-assets/Textures/jpg/1k/green_metal_rust/green_metal_rust_nor_gl_1k.jpg',
+    rough: 'https://dl.polyhaven.org/file/ph-assets/Textures/jpg/1k/green_metal_rust/green_metal_rust_rough_1k.jpg',
+    ao: 'https://dl.polyhaven.org/file/ph-assets/Textures/jpg/1k/green_metal_rust/green_metal_rust_ao_1k.jpg',
+    normalScale: 1.25,
+  },
+  darkWood: {
+    assetId: 'dark_wood',
+    diff: 'https://dl.polyhaven.org/file/ph-assets/Textures/jpg/1k/dark_wood/dark_wood_diff_1k.jpg',
+    normal: 'https://dl.polyhaven.org/file/ph-assets/Textures/jpg/1k/dark_wood/dark_wood_nor_gl_1k.jpg',
+    rough: 'https://dl.polyhaven.org/file/ph-assets/Textures/jpg/1k/dark_wood/dark_wood_rough_1k.jpg',
+    ao: 'https://dl.polyhaven.org/file/ph-assets/Textures/jpg/1k/dark_wood/dark_wood_ao_1k.jpg',
+    normalScale: 1.2,
+  },
+  brick: {
+    assetId: 'red_brick_03',
+    diff: 'https://dl.polyhaven.org/file/ph-assets/Textures/jpg/1k/red_brick_03/red_brick_03_diff_1k.jpg',
+    normal: 'https://dl.polyhaven.org/file/ph-assets/Textures/jpg/1k/red_brick_03/red_brick_03_nor_gl_1k.jpg',
+    rough: 'https://dl.polyhaven.org/file/ph-assets/Textures/jpg/1k/red_brick_03/red_brick_03_rough_1k.jpg',
+    ao: 'https://dl.polyhaven.org/file/ph-assets/Textures/jpg/1k/red_brick_03/red_brick_03_ao_1k.jpg',
+    normalScale: 1.6,
+  },
+};
+
+function getPhotoPbrEntry(
+  styleId: PillarStyleId,
+  marbleVariant?: PillarMarbleVariant
+): PhotoPbrUrlSet | null {
+  if (styleId === 'marble' && marbleVariant === 'black') {
+    return PILLAR_PHOTO_PBR_SETS.blackMarble ?? null;
+  }
+  return PILLAR_PHOTO_PBR_SETS[styleId] ?? null;
+}
+
+export function isPhotoPbrPillarStyle(styleId: PillarStyleId): boolean {
+  return Boolean(PILLAR_PHOTO_PBR_SETS[styleId]);
+}
+
+interface PhotoCacheEntry {
+  assetId: string;
+  diffImg: HTMLImageElement | null;
+  normalImg: HTMLImageElement | null;
+  roughImg: HTMLImageElement | null;
+  aoTex: THREE.Texture | null;
+  startedCore: boolean;
+  startedAo: boolean;
+  failed: Record<'diff' | 'normal' | 'rough' | 'ao', boolean>;
+  listeners: Set<() => void>;
+}
+
+const photoPbrCache = new Map<string, PhotoCacheEntry>();
+const poolPhotoMap = new WeakMap<PillarBaseTexturePool, { entry: PhotoCacheEntry | null; includeAo: boolean }>();
+
+let sharedPhotoLoader: THREE.TextureLoader | null = null;
+function getPhotoTextureLoader(): THREE.TextureLoader {
+  if (!sharedPhotoLoader) {
+    sharedPhotoLoader = new THREE.TextureLoader();
+    sharedPhotoLoader.setCrossOrigin('anonymous');
+  }
+  return sharedPhotoLoader;
+}
+
+function configureLoadedTexture(
+  tex: THREE.Texture,
+  anisotropy: number,
+  isSrgb: boolean,
+  channel = 0
+): void {
+  tex.wrapS = THREE.RepeatWrapping;
+  tex.wrapT = THREE.RepeatWrapping;
+  tex.colorSpace = isSrgb ? THREE.SRGBColorSpace : THREE.NoColorSpace;
+  tex.generateMipmaps = true;
+  tex.minFilter = THREE.LinearMipmapLinearFilter;
+  tex.magFilter = THREE.LinearFilter;
+  tex.anisotropy = Math.min(4, Math.max(1, anisotropy));
+  tex.channel = channel;
+  tex.needsUpdate = true;
+}
+
+function applyPhotoImagesToSurfaceSet(entry: PhotoCacheEntry, surfaceSet: ThemeSurfaceSet, aniso: number): void {
+  if (entry.diffImg) {
+    (surfaceSet.map as unknown as THREE.Texture).image = entry.diffImg;
+    surfaceSet.map.colorSpace = THREE.SRGBColorSpace;
+    surfaceSet.map.anisotropy = aniso;
+    surfaceSet.map.needsUpdate = true;
+  }
+  if (entry.normalImg && surfaceSet.normalMap) {
+    (surfaceSet.normalMap as unknown as THREE.Texture).image = entry.normalImg;
+    surfaceSet.normalMap.colorSpace = THREE.NoColorSpace;
+    surfaceSet.normalMap.anisotropy = aniso;
+    surfaceSet.normalMap.needsUpdate = true;
+  }
+  if (entry.roughImg && surfaceSet.roughnessMap) {
+    (surfaceSet.roughnessMap as unknown as THREE.Texture).image = entry.roughImg;
+    surfaceSet.roughnessMap.colorSpace = THREE.NoColorSpace;
+    surfaceSet.roughnessMap.anisotropy = aniso;
+    surfaceSet.roughnessMap.needsUpdate = true;
+  }
+}
+
+function notifyPhotoListeners(entry: PhotoCacheEntry): void {
+  entry.listeners.forEach((cb) => {
+    try {
+      cb();
+    } catch {
+      // ignore listener errors
+    }
+  });
+}
+
+function ensurePhotoPbrLoaded(
+  urls: PhotoPbrUrlSet,
+  surfaceSet: ThemeSurfaceSet,
+  aniso: number,
+  includeAo: boolean
+): PhotoCacheEntry {
+  let entry = photoPbrCache.get(urls.assetId);
+  if (!entry) {
+    entry = {
+      assetId: urls.assetId,
+      diffImg: null,
+      normalImg: null,
+      roughImg: null,
+      aoTex: null,
+      startedCore: false,
+      startedAo: false,
+      failed: { diff: false, normal: false, rough: false, ao: false },
+      listeners: new Set(),
+    };
+    photoPbrCache.set(urls.assetId, entry);
+  }
+
+  // Immediately attach any already-cached images
+  applyPhotoImagesToSurfaceSet(entry, surfaceSet, aniso);
+
+  if (typeof window === 'undefined' || typeof Image === 'undefined') {
+    return entry;
+  }
+
+  const loader = getPhotoTextureLoader();
+
+  if (!entry.startedCore) {
+    entry.startedCore = true;
+
+    loader.load(
+      urls.diff,
+      (tex) => {
+        entry!.diffImg = tex.image as HTMLImageElement;
+        tex.dispose();
+        applyPhotoImagesToSurfaceSet(entry!, surfaceSet, aniso);
+        notifyPhotoListeners(entry!);
+      },
+      undefined,
+      () => {
+        entry!.failed.diff = true;
+      }
+    );
+
+    loader.load(
+      urls.normal,
+      (tex) => {
+        entry!.normalImg = tex.image as HTMLImageElement;
+        tex.dispose();
+        applyPhotoImagesToSurfaceSet(entry!, surfaceSet, aniso);
+        notifyPhotoListeners(entry!);
+      },
+      undefined,
+      () => {
+        entry!.failed.normal = true;
+      }
+    );
+
+    loader.load(
+      urls.rough,
+      (tex) => {
+        entry!.roughImg = tex.image as HTMLImageElement;
+        tex.dispose();
+        applyPhotoImagesToSurfaceSet(entry!, surfaceSet, aniso);
+        notifyPhotoListeners(entry!);
+      },
+      undefined,
+      () => {
+        entry!.failed.rough = true;
+      }
+    );
+  }
+
+  if (includeAo && !entry.startedAo) {
+    entry.startedAo = true;
+    loader.load(
+      urls.ao,
+      (tex) => {
+        configureLoadedTexture(tex, aniso, false, 1);
+        entry!.aoTex = tex;
+        notifyPhotoListeners(entry!);
+      },
+      undefined,
+      () => {
+        entry!.failed.ao = true;
+      }
+    );
+  }
+
+  return entry;
+}
+
+function ensureUv1Attribute(geometry: THREE.BufferGeometry | undefined): void {
+  if (!geometry || !geometry.attributes?.uv || geometry.attributes.uv1) return;
+  geometry.setAttribute('uv1', geometry.attributes.uv);
 }
 
 const FLOOR_MODE_INDEX: Record<FloorStyleDef['id'], number> = {
@@ -541,15 +1096,20 @@ export interface PillarPoolOptions {
 
 export interface PillarMicroVariation {
   uvOffset: [number, number];
+  uvRotationSteps: 0 | 1 | 2 | 3;
   uvAngle: number;
-  brightnessJitter: number; // -0.015..+0.015
-  hueJitter: number; // always 0 to prevent artificial hue shifts across pillars
-  roughnessJitter: number; // -0.03..+0.03
+  mirrorX: 1 | -1;
+  mirrorY: 1 | -1;
+  repeatScaleJitter: number; // 0.85..1.15 (±15%)
+  brightnessJitter: number; // -0.08..+0.08 (±8%)
+  hueJitter: number; // -0.02..+0.02 (slight hue shift)
+  roughnessMultiplier: number; // 0.88..1.12 (±12%)
+  roughnessJitter: number; // kept for legacy non-photo styles
 }
 
 /**
  * Deterministic per-pillar micro-variation derived strictly from pillar index so
- * no two pillars share identical texture coordinates while preserving exact chosen hue.
+ * no two pillars match and preview/export produce identical surfaces.
  */
 export function computePillarMicroSeed(pillarIndex: number): PillarMicroVariation {
   const s = Math.max(0, Math.floor(pillarIndex)) + 1;
@@ -557,12 +1117,22 @@ export function computePillarMicroSeed(pillarIndex: number): PillarMicroVariatio
   const r2 = hash2D(s * 2.91, 47.19);
   const r3 = hash2D(s * 4.13, 83.41);
   const r4 = hash2D(s * 5.77, 19.83);
+  const r5 = hash2D(s * 6.53, 61.29);
+  const r6 = hash2D(s * 8.41, 29.13);
+  const r7 = hash2D(s * 9.17, 73.61);
+  const r8 = hash2D(s * 11.09, 37.97);
+  const uvRotationSteps = (Math.floor(r3 * 4) & 3) as 0 | 1 | 2 | 3;
   return {
     uvOffset: [r1, r2],
-    uvAngle: r3 * Math.PI * 2,
-    brightnessJitter: (r4 - 0.5) * 0.03, // ±1.5% subtle tonal variance
-    hueJitter: 0, // Zero hue drift: preserve exact chosen or per-item pillar hue
-    roughnessJitter: (hash2D(s * 8.41, 29.13) - 0.5) * 0.06, // ±0.03 subtle sheen variance
+    uvRotationSteps,
+    uvAngle: uvRotationSteps * (Math.PI * 0.5),
+    mirrorX: r5 < 0.5 ? -1 : 1,
+    mirrorY: r7 < 0.5 ? -1 : 1,
+    repeatScaleJitter: 0.85 + r8 * 0.3, // ±15%
+    brightnessJitter: (r4 - 0.5) * 0.16, // ±8%
+    hueJitter: (hash2D(s * 13.31, 53.17) - 0.5) * 0.04, // slight hue shift (±7.2°)
+    roughnessMultiplier: 0.88 + r6 * 0.24, // ±12%
+    roughnessJitter: (r6 - 0.5) * 0.06,
   };
 }
 
@@ -586,6 +1156,7 @@ export interface ResolvedPillarMaterialSpec {
   emissiveHex: string | null;
   emissiveIntensity: number;
   brushedTopBand: boolean;
+  isPhotoPbr: boolean;
 }
 
 export function resolvePillarMaterialSpec(params: {
@@ -646,67 +1217,57 @@ export function resolvePillarMaterialSpec(params: {
   }
 
   const clampNum = (v: number, lo: number, hi: number) => Math.max(lo, Math.min(hi, v));
-  const roughness = clampNum(baseRoughness + clampNum(roughnessOffset, -0.4, 0.4), 0.04, 0.98);
+  const photoEntry = getPhotoPbrEntry(styleId, marbleVariant);
+  const isPhotoPbr = Boolean(photoEntry);
+
+  // For photo PBR styles, material roughness MUST be 1 so the roughness map controls the surface
+  const roughness = isPhotoPbr
+    ? 1.0
+    : clampNum(baseRoughness + clampNum(roughnessOffset, -0.4, 0.4), 0.04, 0.98);
   const metalness = clampNum(baseMetalness + clampNum(metalnessOffset, -0.5, 0.5), 0.0, 1.0);
   const isMetallicSurface =
-    styleId === 'brushedSteel' || styleId === 'polishedMetal' || metalness >= 0.35;
+    styleId === 'brushedSteel' ||
+    styleId === 'polishedMetal' ||
+    styleId === 'rustedMetal' ||
+    styleId === 'patinaCopper' ||
+    metalness >= 0.35;
 
-  // Prompt constraint: Low preset -> no environment reflections on metals
+  // Keep environment lighting ON for photo PBR styles so glossy and rough areas visibly differ
   let envMapIntensity =
-    quality === 'low' && isMetallicSurface
+    !isPhotoPbr && quality === 'low' && isMetallicSurface
       ? 0
       : isThumbnail && styleId === 'boldTiles'
         ? 0.18
-        : baseEnvIntensity;
+        : isPhotoPbr
+          ? Math.max(0.55, baseEnvIntensity)
+          : baseEnvIntensity;
 
   const accentCol = new THREE.Color(primaryHex);
   const bottomCol = new THREE.Color(bottomHex);
   let topCol = accentCol.clone();
   let botCol = bottomCol.clone();
 
-  if (styleId === 'graniteSpeckle') {
-    // Architectural mineral granite preserving chosen pillar color without cartoon oversaturation
-    topCol = accentCol.clone();
-    botCol = bottomCol.clone();
+  if (isPhotoPbr) {
+    if (def.supportsAccent) {
+      // Tinted photo styles: desaturate photo map in shader and multiply by exact item colour
+      topCol = accentCol.clone();
+      botCol = bottomCol.clone();
+    } else {
+      // Natural photo styles keep their original photographed colours verbatim
+      topCol = new THREE.Color('#ffffff');
+      botCol = new THREE.Color('#ffffff');
+    }
   } else if (styleId === 'glossyPlain') {
     topCol = accentCol.clone();
     botCol = bottomCol.clone();
-  } else if (styleId === 'brushedSteel') {
-    const isPerItem = colorMode === 'perItem';
-    topCol = brushedTopBand
-      ? new THREE.Color('#dce2ea').lerp(accentCol, isPerItem ? 0.28 : 0.16)
-      : new THREE.Color('#ccd5e0').lerp(accentCol, isPerItem ? 0.36 : 0.22);
-    botCol = brushedTopBand
-      ? new THREE.Color('#d2dae4').lerp(bottomCol, isPerItem ? 0.28 : 0.16)
-      : new THREE.Color('#c2ccd8').lerp(bottomCol, isPerItem ? 0.36 : 0.22);
   } else if (styleId === 'moneyStack') {
-    // Keep cotton banknote stacks believable ivory/sage paper while preserving subtle per-item identity
     const tint = colorMode === 'perItem' ? 0.27 : 0.1;
     topCol = new THREE.Color('#f7f4ea').lerp(accentCol, tint);
     botCol = new THREE.Color('#f7f4ea').lerp(bottomCol, tint);
-  } else if (styleId === 'grayTiles') {
-    // Keep architectural grey tiles consistently grey with restrained subtle per-item accent wash
-    const tint = colorMode === 'perItem' ? 0.27 : 0.12;
-    topCol = new THREE.Color('#dde2e8').lerp(accentCol, tint);
-    botCol = new THREE.Color('#dde2e8').lerp(bottomCol, tint);
-  } else if (styleId === 'polishedMetal') {
-    const mDef =
-      METAL_VARIANT_OPTIONS.find((m) => m.id === metalVariant) ?? METAL_VARIANT_OPTIONS[0];
-    const tint = colorMode === 'perItem' ? 0.35 : 0.16;
-    topCol = new THREE.Color(mDef.hex).lerp(accentCol, tint);
-    botCol = new THREE.Color(mDef.hex).lerp(bottomCol, tint);
-  } else if (styleId === 'marble') {
-    const tint = colorMode === 'perItem' ? 0.32 : 0.14;
-    topCol = new THREE.Color('#f8f9fb').lerp(accentCol, tint);
-    botCol = new THREE.Color('#f8f9fb').lerp(bottomCol, tint);
   } else if (styleId === 'carbonFibre') {
     const tint = colorMode === 'perItem' ? 0.36 : colorMode === 'singleAccent' ? 0.24 : 0.18;
     topCol = new THREE.Color('#d6dde6').lerp(accentCol, tint);
     botCol = new THREE.Color('#d6dde6').lerp(bottomCol, tint);
-  } else if (styleId === 'concrete') {
-    const tint = colorMode === 'perItem' ? 0.28 : 0.14;
-    topCol = new THREE.Color('#e6eaef').lerp(accentCol, tint);
-    botCol = new THREE.Color('#e6eaef').lerp(bottomCol, tint);
   } else if (styleId === 'frostedGlass') {
     const glassBase = new THREE.Color('#8cd1f6');
     topCol =
@@ -723,62 +1284,43 @@ export function resolvePillarMaterialSpec(params: {
     botCol = new THREE.Color('#dce3ec').lerp(bottomCol, tint);
   }
 
-  if (boostHighlight && styleId !== 'moneyStack' && styleId !== 'marble') {
+  if (boostHighlight && styleId !== 'moneyStack' && styleId !== 'marble' && !isPhotoPbr) {
     topCol.offsetHSL(0, 0, 0.03);
   }
 
-  const baseSpan =
-    styleId === 'graniteSpeckle'
-      ? 2.0
-      : styleId === 'glossyPlain'
-        ? 2.4
-        : styleId === 'moneyStack'
-          ? 2.2
-          : styleId === 'brushedSteel'
-            ? 2.2
-            : styleId === 'grayTiles'
-              ? 1.8
-              : styleId === 'solidColor'
-                ? 2.4
-                : styleId === 'polishedMetal'
-                  ? 2.4
-                  : styleId === 'marble'
-                    ? 3.2
-                    : styleId === 'carbonFibre'
-                      ? 0.95
-                      : styleId === 'concrete'
-                        ? 2.6
-                        : styleId === 'frostedGlass'
-                          ? 2.4
-                          : styleId === 'neonGrid'
-                            ? 1.8
-                            : isThumbnail
-                              ? 1.05
-                              : 1.6;
+  // Photo PBR styles use ~1 texture tile per 3 world units so tall pillars show more tile
+  const baseSpan = isPhotoPbr
+    ? 3.0
+    : styleId === 'glossyPlain'
+      ? 2.4
+      : styleId === 'moneyStack'
+        ? 2.2
+        : styleId === 'solidColor'
+          ? 2.4
+          : styleId === 'carbonFibre'
+            ? 0.95
+            : styleId === 'frostedGlass'
+              ? 2.4
+              : styleId === 'neonGrid'
+                ? 1.8
+                : isThumbnail
+                  ? 1.05
+                  : 1.6;
   const tileWorldSpan = baseSpan * clampNum(textureScale, 0.4, 2.5);
 
-  const normalScale =
-    styleId === 'graniteSpeckle'
-      ? 0.38
-      : styleId === 'glossyPlain'
-        ? 0.06
-        : styleId === 'moneyStack'
-          ? 0.68
-          : styleId === 'carbonFibre'
-            ? 0.82
-            : styleId === 'grayTiles'
-              ? 0.62
-              : styleId === 'concrete'
-                ? 0.56
-                : styleId === 'brushedSteel'
-                  ? 0.34
-                  : styleId === 'polishedMetal'
-                    ? 0.1
-                    : styleId === 'solidColor'
-                      ? solidFinish === 'gloss'
-                        ? 0.04
-                        : 0.1
-                      : 0.58;
+  const normalScale = isPhotoPbr
+    ? photoEntry!.normalScale
+    : styleId === 'glossyPlain'
+      ? 0.06
+      : styleId === 'moneyStack'
+        ? 0.68
+        : styleId === 'carbonFibre'
+          ? 0.82
+          : styleId === 'solidColor'
+            ? solidFinish === 'gloss'
+              ? 0.04
+              : 0.1
+            : 0.58;
 
   let emissiveHex: string | null = null;
   let emissiveIntensity = 0;
@@ -788,10 +1330,6 @@ export function resolvePillarMaterialSpec(params: {
   } else if (boostHighlight) {
     emissiveHex = `#${accentCol.getHexString()}`;
     emissiveIntensity = 0.14;
-  }
-
-  if (quality === 'low' && isMetallicSurface) {
-    envMapIntensity = 0;
   }
 
   return {
@@ -814,6 +1352,7 @@ export function resolvePillarMaterialSpec(params: {
     emissiveHex,
     emissiveIntensity,
     brushedTopBand: styleId === 'brushedSteel' ? brushedTopBand : false,
+    isPhotoPbr,
   };
 }
 
@@ -1020,11 +1559,29 @@ function createPillarStyleSurfaceSet(
   options: PillarPoolOptions = {}
 ): ThemeSurfaceSet {
   const aniso = Math.min(4, Math.max(1, maxAnisotropy));
-  if (styleId === 'boldTiles') {
-    return createThemePillarTextures('boldTiles', aniso, '#0ea5e9', textureSize);
+  const size = textureSize <= 512 ? 512 : 1024;
+  const variantKey =
+    styleId === 'graniteSpeckle'
+      ? options.graniteVariant === 'coarse'
+        ? 'coarse'
+        : 'fine'
+      : styleId === 'marble'
+        ? options.marbleVariant === 'black'
+          ? 'black'
+          : 'white'
+        : '';
+  const cacheKey = `${styleId}:${size}:${variantKey}`;
+  const cached = surfaceSetCache.get(cacheKey);
+  if (cached) {
+    return cached;
   }
 
-  const size = textureSize <= 512 ? 512 : 1024;
+  if (styleId === 'boldTiles') {
+    const set = createThemePillarTextures('boldTiles', aniso, '#0ea5e9', size);
+    surfaceSetCache.set(cacheKey, set);
+    return set;
+  }
+
   const s = size / 1024;
   const cCanvas = document.createElement('canvas');
   cCanvas.width = size;
@@ -1037,12 +1594,12 @@ function createPillarStyleSurfaceSet(
   const bCtx = bCanvas.getContext('2d', { willReadFrequently: true })!;
 
   const rCanvas = document.createElement('canvas');
-  rCanvas.width = 512;
-  rCanvas.height = 512;
+  rCanvas.width = size;
+  rCanvas.height = size;
   const rCtx = rCanvas.getContext('2d')!;
 
   rCtx.fillStyle = '#909090';
-  rCtx.fillRect(0, 0, 512, 512);
+  rCtx.fillRect(0, 0, size, size);
   bCtx.fillStyle = '#808080';
   bCtx.fillRect(0, 0, size, size);
 
@@ -1051,78 +1608,94 @@ function createPillarStyleSurfaceSet(
 
   if (styleId === 'graniteSpeckle') {
     const isCoarse = options.graniteVariant === 'coarse';
-    ctx.fillStyle = '#e5e9ee';
-    ctx.fillRect(0, 0, size, size);
-    bCtx.fillStyle = '#808080';
-    bCtx.fillRect(0, 0, size, size);
-    rCtx.fillStyle = '#929292';
-    rCtx.fillRect(0, 0, 512, 512);
+    const px = size * size;
+    const heightField = new Float32Array(px);
+    const roughField = new Float32Array(px);
+    const cData = new Uint8ClampedArray(px * 4);
+    const scaleBase = isCoarse ? 14 : 22;
 
-    // Subtle feathered natural mineral tonal variation (no hard circular polka-dots)
-    const cloudCount = isCoarse ? 80 : 60;
-    for (let i = 0; i < cloudCount; i++) {
-      const cx = hash2D(i, 3) * size;
-      const cy = hash2D(i, 11) * size;
-      const rad = (isCoarse ? 26 + hash2D(i, 17) * 58 : 20 + hash2D(i, 17) * 44) * s;
-      const cg = ctx.createRadialGradient(cx, cy, 0, cx, cy, rad);
-      if (i % 2 === 0) {
-        cg.addColorStop(0, 'rgba(255,255,255,0.055)');
-        cg.addColorStop(1, 'rgba(255,255,255,0)');
-      } else {
-        cg.addColorStop(0, 'rgba(28,36,46,0.05)');
-        cg.addColorStop(1, 'rgba(28,36,46,0)');
+    for (let y = 0; y < size; y++) {
+      const v = y / size;
+      const row = y * size;
+      for (let x = 0; x < size; x++) {
+        const u = x / size;
+        const idx = row + x;
+        const p4 = idx * 4;
+
+        // Macro feldspar wash + domain-warped grain clumping (3 mineral sizes)
+        const warp = domainWarp(u, v, 4, 4, 0.06, 3, 19);
+        const wu = warp[0];
+        const wv = warp[1];
+        const macro = fbm(u, v, 3, 3, 5, 2, 0.5, 11);
+
+        const wCoarse = tileableWorley2D(wu, wv, scaleBase, scaleBase, 29);
+        const edgeCoarse = smoothstep01(0.0, 0.14, wCoarse.f2 - wCoarse.f1);
+        const cId = wCoarse.cellId;
+
+        const wMed = tileableWorley2D(wu, wv, scaleBase * 2, scaleBase * 2, 67);
+        const edgeMed = smoothstep01(0.0, 0.18, wMed.f2 - wMed.f1);
+        const mId = wMed.cellId;
+
+        const wFine = tileableWorley2D(u, v, scaleBase * 4, scaleBase * 4, 131);
+        const fId = wFine.cellId;
+
+        // Clump mask biases dark biotite grains into natural clusters instead of uniform dots
+        const clump = fbm(u, v, 6, 6, 4, 2, 0.5, 211);
+        const biotite =
+          (mId < 0.24 && clump > 0.42 ? 1 : 0) * 0.72 +
+          (fId < 0.18 && clump > 0.36 ? 1 : 0) * 0.55;
+        const quartz =
+          (cId > 0.68 ? 1 : 0) * 0.65 +
+          (mId > 0.78 ? 1 : 0) * 0.45 +
+          (fId > 0.86 ? 1 : 0) * 0.35;
+        const feldspar = 1 - clamp01(biotite * 0.85 + quartz * 0.6);
+
+        let r = 198 + (macro - 0.5) * 28;
+        let g = 202 + (macro - 0.5) * 26;
+        let b = 208 + (macro - 0.5) * 24;
+
+        r = r * feldspar + 46 * (1 - feldspar) * clamp01(biotite);
+        g = g * feldspar + 52 * (1 - feldspar) * clamp01(biotite);
+        b = b * feldspar + 60 * (1 - feldspar) * clamp01(biotite);
+
+        const qMix = clamp01(quartz * 0.65);
+        r = lerpNum(r, 246, qMix);
+        g = lerpNum(g, 245, qMix);
+        b = lerpNum(b, 240, qMix);
+
+        const grainEdge = edgeCoarse * 0.55 + edgeMed * 0.45;
+        const h = clamp01(
+          0.32 +
+            grainEdge * 0.26 +
+            macro * 0.16 +
+            quartz * 0.16 -
+            biotite * 0.14 -
+            (1 - edgeCoarse) * 0.08
+        );
+        heightField[idx] = h;
+        roughField[idx] = clamp01(0.56 - quartz * 0.2 + biotite * 0.16 + (1 - grainEdge) * 0.22);
+
+        cData[p4] = Math.round(clamp01(r / 255) * 255);
+        cData[p4 + 1] = Math.round(clamp01(g / 255) * 255);
+        cData[p4 + 2] = Math.round(clamp01(b / 255) * 255);
       }
-      ctx.fillStyle = cg;
-      ctx.beginPath();
-      ctx.arc(cx, cy, rad, 0, Math.PI * 2);
-      ctx.fill();
-
-      const rRad = (rad / size) * 512;
-      const rg = rCtx.createRadialGradient((cx / size) * 512, (cy / size) * 512, 0, (cx / size) * 512, (cy / size) * 512, rRad);
-      rg.addColorStop(0, i % 2 === 0 ? 'rgba(132,132,132,0.14)' : 'rgba(164,164,164,0.14)');
-      rg.addColorStop(1, 'rgba(146,146,146,0)');
-      rCtx.fillStyle = rg;
-      rCtx.beginPath();
-      rCtx.arc((cx / size) * 512, (cy / size) * 512, rRad, 0, Math.PI * 2);
-      rCtx.fill();
     }
 
-    // Fine interlocking natural stone micro-grain (batched per mineral class to avoid 22,000 state changes)
-    const count = isCoarse ? 6800 : 11000;
-    const colorStyles = [
-      'rgba(34, 41, 50, 0.19)', // subtle dark biotite mica
-      'rgba(255, 253, 248, 0.20)', // fine quartz crystal
-      'rgba(128, 136, 146, 0.14)', // feldspar mid-grain
-      'rgba(216, 222, 228, 0.12)',
-    ];
-    const bumpStyles = ['#6c6c6c', '#9a9a9a', '#787878', '#8c8c8c'];
-    const buckets: number[][] = [[], [], [], []];
-    for (let i = 0; i < count; i++) {
-      const px = hash2D(i * 1.13, 29) * size;
-      const py = hash2D(i * 1.71, 41) * size;
-      const gw = (isCoarse ? 1.6 + hash2D(i, 53) * 3.8 : 0.9 + hash2D(i, 53) * 1.9) * s;
-      const gh = gw * (0.72 + hash2D(i, 67) * 0.56);
-      const kind = i % 6;
-      const bucket = kind === 0 ? 0 : kind === 1 ? 1 : kind === 2 || kind === 3 ? 2 : 3;
-      buckets[bucket].push(px, py, gw, gh);
-    }
-    for (let bk = 0; bk < 4; bk++) {
-      const arr = buckets[bk];
-      ctx.fillStyle = colorStyles[bk];
-      ctx.beginPath();
-      for (let j = 0; j < arr.length; j += 4) {
-        ctx.rect(arr[j], arr[j + 1], arr[j + 2], arr[j + 3]);
-      }
-      ctx.fill();
-
-      bCtx.fillStyle = bumpStyles[bk];
-      bCtx.beginPath();
-      for (let j = 0; j < arr.length; j += 4) {
-        bCtx.rect(arr[j], arr[j + 1], arr[j + 2], arr[j + 3]);
-      }
-      bCtx.fill();
-    }
-    normalStrength = isCoarse ? 1.35 : 0.85;
+    finalizeHeightFieldMaps(
+      size,
+      heightField,
+      roughField,
+      cData,
+      bCanvas,
+      bCtx,
+      cCanvas,
+      ctx,
+      rCanvas,
+      rCtx,
+      isCoarse ? 2 : 1,
+      0.38
+    );
+    normalStrength = isCoarse ? 2.1 : 1.45;
   } else if (styleId === 'glossyPlain') {
     // Ultra-clean glossy base with soft vertical sheen variation
     const g = ctx.createLinearGradient(0, 0, 0, size);
@@ -1137,58 +1710,59 @@ function createPillarStyleSurfaceSet(
     rCtx.fillRect(0, 0, 512, 512);
     normalStrength = 0.2;
   } else if (styleId === 'brushedSteel') {
-    // Fine directional satin brushed metal with seamless edge wrapping & realistic sheen
-    const g = ctx.createLinearGradient(0, 0, 0, size);
-    g.addColorStop(0, '#d2d9e1');
-    g.addColorStop(0.32, '#c5cdd7');
-    g.addColorStop(0.68, '#cfd6de');
-    g.addColorStop(1, '#c2cad4');
-    ctx.fillStyle = g;
-    ctx.fillRect(0, 0, size, size);
+    const px = size * size;
+    const heightField = new Float32Array(px);
+    const roughField = new Float32Array(px);
+    const cData = new Uint8ClampedArray(px * 4);
 
-    bCtx.fillStyle = '#808080';
-    bCtx.fillRect(0, 0, size, size);
-    rCtx.fillStyle = '#5c5c5c'; // controlled satin roughness baseline
-    rCtx.fillRect(0, 0, 512, 512);
+    for (let y = 0; y < size; y++) {
+      const v = y / size;
+      const row = y * size;
+      const sheenBand = fbm(0.25, v, 1, 6, 4, 2, 0.5, 43);
+      for (let x = 0; x < size; x++) {
+        const u = x / size;
+        const idx = row + x;
+        const p4 = idx * 4;
 
-    // Dense fine directional horizontal brushed grain streaks with seamless wrapping
-    for (let i = 0; i < 2600; i++) {
-      const y = hash2D(i, 3) * size;
-      const x = hash2D(i, 7) * size;
-      const len = (140 + hash2D(i, 11) * 520) * s;
-      const thick = (0.55 + hash2D(i, 13) * 0.95) * s;
-      const light = i % 2 === 0;
-      const alpha = 0.045 + hash2D(i, 19) * 0.045;
-      ctx.fillStyle = light ? `rgba(255,255,255,${alpha.toFixed(3)})` : `rgba(28,36,48,${(alpha * 0.9).toFixed(3)})`;
-      ctx.fillRect(x, y, len, thick);
-      if (x + len > size) {
-        ctx.fillRect(0, y, x + len - size, thick);
-      }
+        // Heavily stretched tileable fBm produces long seamless anisotropic brushed streaks
+        const streakPrimary = fbm(u, v, 2, 64, 5, 2, 0.5, 13);
+        const streakFine = fbm(u + 0.19, v + 0.31, 4, 160, 3, 2, 0.5, 89);
 
-      bCtx.fillStyle = light ? '#909090' : '#707070';
-      bCtx.fillRect(x, y, len, thick);
-      if (x + len > size) {
-        bCtx.fillRect(0, y, x + len - size, thick);
-      }
+        // Light diagonal micro-scratches from subtle warped ridge noise
+        const sCoord = u + v * 0.25;
+        const scratchNoise = fbm(sCoord, v - u * 0.125, 3, 48, 3, 2, 0.5, 173);
+        const scratch = smoothstep01(0.76, 0.86, scratchNoise) * 0.18;
 
-      rCtx.fillStyle = light ? '#525252' : '#656565';
-      const rx = (x / size) * 512;
-      const rw = (len / size) * 512;
-      const ry = (y / size) * 512;
-      const rh = Math.max(0.75, (thick / size) * 512);
-      rCtx.fillRect(rx, ry, rw, rh);
-      if (rx + rw > 512) {
-        rCtx.fillRect(0, ry, rx + rw - 512, rh);
+        // Subtle machined horizontal seam line wrapping cleanly
+        const seamDist = Math.abs(v - 0.5);
+        const seam = (1 - smoothstep01(0.0, 0.004, seamDist)) * 0.28;
+
+        const h = clamp01(0.5 + (streakPrimary - 0.5) * 0.42 + (streakFine - 0.5) * 0.28 - scratch - seam);
+        heightField[idx] = h;
+        roughField[idx] = clamp01(0.32 + (0.5 - h) * 0.24 + scratch * 0.28 + seam * 0.22);
+
+        const lum = lerpNum(188, 222, h) + (sheenBand - 0.5) * 14 - scratch * 26 - seam * 38;
+        cData[p4] = Math.round(clamp01((lum - 3) / 255) * 255);
+        cData[p4 + 1] = Math.round(clamp01(lum / 255) * 255);
+        cData[p4 + 2] = Math.round(clamp01((lum + 6) / 255) * 255);
       }
     }
-    // Restrained machined plate horizontal seam line
-    ctx.fillStyle = 'rgba(22, 30, 42, 0.11)';
-    ctx.fillRect(0, size * 0.5 - 1 * s, size, 2 * s);
-    ctx.fillStyle = 'rgba(255, 255, 255, 0.08)';
-    ctx.fillRect(0, size * 0.5 + 1 * s, size, 1 * s);
-    bCtx.fillStyle = '#505050';
-    bCtx.fillRect(0, size * 0.5 - 1.5 * s, size, 3 * s);
-    normalStrength = 1.25;
+
+    finalizeHeightFieldMaps(
+      size,
+      heightField,
+      roughField,
+      cData,
+      bCanvas,
+      bCtx,
+      cCanvas,
+      ctx,
+      rCanvas,
+      rCtx,
+      1,
+      0.26
+    );
+    normalStrength = 1.65;
   } else if (styleId === 'moneyStack') {
     // Realistic stacked cotton-paper banknote edges with restrained cream/sage strata & clean micro depth
     ctx.fillStyle = '#d5d8ca';
@@ -1321,80 +1895,75 @@ function createPillarStyleSurfaceSet(
     normalStrength = 0.5;
   } else if (styleId === 'marble') {
     const isBlack = options.marbleVariant === 'black';
-    ctx.fillStyle = isBlack ? '#13161f' : '#f1f3f7';
-    ctx.fillRect(0, 0, size, size);
-    bCtx.fillStyle = '#dcdcdc';
-    bCtx.fillRect(0, 0, size, size);
-    rCtx.fillStyle = isBlack ? '#343434' : '#3a3a3a';
-    rCtx.fillRect(0, 0, 512, 512);
+    const px = size * size;
+    const heightField = new Float32Array(px);
+    const roughField = new Float32Array(px);
+    const cData = new Uint8ClampedArray(px * 4);
 
-    // Soft cloudy mineral depth blobs
-    for (let i = 0; i < 90; i++) {
-      const cx = hash2D(i, 3) * size;
-      const cy = hash2D(i, 7) * size;
-      const rad = (70 + hash2D(i, 11) * 160) * s;
-      const cg = ctx.createRadialGradient(cx, cy, 0, cx, cy, rad);
-      if (isBlack) {
-        cg.addColorStop(0, i % 3 === 0 ? 'rgba(42, 46, 58, 0.25)' : 'rgba(10, 12, 18, 0.28)');
-        cg.addColorStop(1, 'rgba(19, 22, 31, 0)');
-      } else {
-        cg.addColorStop(0, i % 2 === 0 ? 'rgba(195, 204, 218, 0.22)' : 'rgba(255, 255, 255, 0.24)');
-        cg.addColorStop(1, 'rgba(241, 243, 247, 0)');
-      }
-      ctx.fillStyle = cg;
-      ctx.beginPath();
-      ctx.arc(cx, cy, rad, 0, Math.PI * 2);
-      ctx.fill();
-    }
+    for (let y = 0; y < size; y++) {
+      const v = y / size;
+      const row = y * size;
+      for (let x = 0; x < size; x++) {
+        const u = x / size;
+        const idx = row + x;
+        const p4 = idx * 4;
 
-    // Organic fractal marble veins (wrap seamlessly across edges by drawing periodic offsets)
-    const veinCount = 16;
-    for (let v = 0; v < veinCount; v++) {
-      const startY = (v / veinCount) * size;
-      const slope = (hash2D(v, 19) - 0.5) * 0.85;
-      const isPrimary = v % 3 === 0;
-      const pts: Array<[number, number]> = [];
-      for (let step = 0; step <= 48; step++) {
-        const t = step / 48;
-        const x = t * size;
-        const warp =
-          Math.sin(t * Math.PI * 4 + v * 1.9) * 34 * s +
-          Math.sin(t * Math.PI * 10 + v * 3.7) * 14 * s +
-          Math.cos(t * Math.PI * 22 + v * 5.3) * 5 * s;
-        const y = startY + t * slope * size + warp;
-        pts.push([x, y]);
-      }
+        // Domain-warped multi-octave fBm drives natural mineral veins & soft calcite depth
+        const warp1 = domainWarp(u, v, 3, 3, 0.28, 5, 23);
+        const warp2 = domainWarp(warp1[0], warp1[1], 4, 4, 0.12, 4, 73);
+        const depthCloud = fbm(warp1[0], warp1[1], 3, 3, 5, 2, 0.5, 41);
+        const fineCloud = fbm(u, v, 6, 6, 4, 2, 0.5, 97);
 
-      for (const offsetY of [-size, 0, size]) {
-        ctx.beginPath();
-        pts.forEach(([x, y], idx) => {
-          if (idx === 0) ctx.moveTo(x, y + offsetY);
-          else ctx.lineTo(x, y + offsetY);
-        });
+        const primaryWave = Math.sin((u * 2 + v * 1 + fbm(warp2[0], warp2[1], 3, 3, 5, 2, 0.5, 131) * 2.4) * Math.PI * 2);
+        const primaryVein = Math.pow(1 - Math.abs(primaryWave), 10);
+
+        const branchWave = Math.sin((u * 1 - v * 2 + fbm(warp2[0] + 0.4, warp2[1] - 0.2, 5, 5, 4, 2, 0.5, 191) * 1.9) * Math.PI * 2);
+        const secondaryVein = Math.pow(1 - Math.abs(branchWave), 16) * 0.62;
+        const veinTotal = clamp01(primaryVein + secondaryVein);
+
+        const h = clamp01(0.76 - primaryVein * 0.28 - secondaryVein * 0.14 + (depthCloud - 0.5) * 0.14 + (fineCloud - 0.5) * 0.06);
+        heightField[idx] = h;
+        // Polished stone body stays glossy; vein fissures are slightly rougher
+        roughField[idx] = clamp01((isBlack ? 0.14 : 0.16) + veinTotal * 0.32 + (1 - depthCloud) * 0.06);
+
+        let r: number;
+        let g: number;
+        let b: number;
         if (isBlack) {
-          ctx.strokeStyle = isPrimary ? 'rgba(226, 178, 62, 0.88)' : 'rgba(182, 138, 44, 0.52)';
+          const base = lerpNum(18, 42, depthCloud * 0.75 + fineCloud * 0.25);
+          r = lerpNum(base, 224, primaryVein * 0.92);
+          g = lerpNum(base + 2, 178, primaryVein * 0.92);
+          b = lerpNum(base + 7, 78, primaryVein * 0.85);
+          r = lerpNum(r, 176, secondaryVein * 0.55);
+          g = lerpNum(g, 146, secondaryVein * 0.55);
+          b = lerpNum(b, 84, secondaryVein * 0.48);
         } else {
-          ctx.strokeStyle = isPrimary ? 'rgba(98, 108, 124, 0.62)' : 'rgba(148, 158, 174, 0.42)';
+          const base = lerpNum(214, 246, depthCloud * 0.7 + fineCloud * 0.3);
+          r = lerpNum(base, 112, veinTotal * 0.78);
+          g = lerpNum(base + 1, 120, veinTotal * 0.78);
+          b = lerpNum(base + 4, 134, veinTotal * 0.76);
         }
-        ctx.lineWidth = (isPrimary ? 5.5 : 2.4) * s;
-        ctx.stroke();
-
-        // Crisp inner hairline vein + normal micro fissure
-        ctx.strokeStyle = isBlack ? 'rgba(253, 230, 138, 0.82)' : 'rgba(72, 82, 98, 0.48)';
-        ctx.lineWidth = (isPrimary ? 1.8 : 0.9) * s;
-        ctx.stroke();
-
-        bCtx.beginPath();
-        pts.forEach(([x, y], idx) => {
-          if (idx === 0) bCtx.moveTo(x, y + offsetY);
-          else bCtx.lineTo(x, y + offsetY);
-        });
-        bCtx.strokeStyle = '#9e9e9e';
-        bCtx.lineWidth = 3 * s;
-        bCtx.stroke();
+        cData[p4] = Math.round(clamp01(r / 255) * 255);
+        cData[p4 + 1] = Math.round(clamp01(g / 255) * 255);
+        cData[p4 + 2] = Math.round(clamp01(b / 255) * 255);
       }
     }
-    normalStrength = 1.4;
+
+    finalizeHeightFieldMaps(
+      size,
+      heightField,
+      roughField,
+      cData,
+      bCanvas,
+      bCtx,
+      cCanvas,
+      ctx,
+      rCanvas,
+      rCtx,
+      2,
+      0.34
+    );
+    normalStrength = 1.25;
   } else if (styleId === 'carbonFibre') {
     // Diagonal 2x2 twill carbon weave
     ctx.fillStyle = '#151922';
@@ -1445,44 +2014,80 @@ function createPillarStyleSurfaceSet(
     }
     normalStrength = 2.8;
   } else if (styleId === 'concrete') {
-    // Clean, fine-grain, slightly rough architectural poured concrete
-    ctx.fillStyle = '#b4bcc6';
-    ctx.fillRect(0, 0, size, size);
-    bCtx.fillStyle = '#888888';
-    bCtx.fillRect(0, 0, size, size);
-    rCtx.fillStyle = '#e4e4e4';
-    rCtx.fillRect(0, 0, 512, 512);
+    const px = size * size;
+    const heightField = new Float32Array(px);
+    const roughField = new Float32Array(px);
+    const cData = new Uint8ClampedArray(px * 4);
 
-    // Subtle aggregate mottling clouds
-    for (let i = 0; i < 650; i++) {
-      const px = hash2D(i, 7) * size;
-      const py = hash2D(i, 13) * size;
-      const rad = (4 + hash2D(i, 19) * 20) * s;
-      ctx.fillStyle = i % 2 === 0 ? 'rgba(65,75,88,0.06)' : 'rgba(255,255,255,0.07)';
-      ctx.beginPath();
-      ctx.arc(px, py, rad, 0, Math.PI * 2);
-      ctx.fill();
+    for (let y = 0; y < size; y++) {
+      const v = y / size;
+      const row = y * size;
+      for (let x = 0; x < size; x++) {
+        const u = x / size;
+        const idx = row + x;
+        const p4 = idx * 4;
+
+        // Large soft blotches + subtle damp downward streaks
+        const blotch = fbm(u, v, 3, 3, 5, 2, 0.5, 17);
+        const stain = fbm(u, v, 5, 2, 4, 2, 0.5, 59);
+        const stainMask = smoothstep01(0.56, 0.78, stain);
+        const fineGrain = fbm(u, v, 16, 16, 4, 2, 0.5, 103);
+
+        // Tiny air-pocket pores (Worley cavities)
+        const poreCell = tileableWorley2D(u, v, 32, 32, 149);
+        const pore = (1 - smoothstep01(0.06, 0.19, poreCell.f1)) * (poreCell.cellId > 0.62 ? 1 : 0);
+
+        // Hairline cracks from domain-warped fBm ridge
+        const cw = domainWarp(u, v, 3, 3, 0.14, 4, 223);
+        const crackField = Math.abs(fbm(cw[0], cw[1], 4, 4, 5, 2, 0.5, 271) - 0.5);
+        const crack = 1 - smoothstep01(0.0, 0.011, crackField);
+
+        // Subtle panel joint wrapping cleanly across tile borders
+        const seamDist = Math.min(Math.abs(v - 0.5), v, 1 - v);
+        const seam = (1 - smoothstep01(0.0, 0.0045, seamDist)) * 0.45;
+
+        const h = clamp01(
+          0.6 +
+            (blotch - 0.5) * 0.22 +
+            (fineGrain - 0.5) * 0.18 -
+            pore * 0.42 -
+            crack * 0.34 -
+            seam * 0.36
+        );
+        heightField[idx] = h;
+        roughField[idx] = clamp01(0.76 + (0.6 - h) * 0.26 + pore * 0.16 + crack * 0.12 - stainMask * 0.08);
+
+        let r = lerpNum(150, 198, blotch * 0.65 + fineGrain * 0.35);
+        let g = lerpNum(154, 202, blotch * 0.65 + fineGrain * 0.35);
+        let b = lerpNum(160, 208, blotch * 0.65 + fineGrain * 0.35);
+
+        // Subtle brownish-grey moisture stains
+        r = lerpNum(r, r * 0.84, stainMask * 0.45);
+        g = lerpNum(g, g * 0.82, stainMask * 0.45);
+        b = lerpNum(b, b * 0.78, stainMask * 0.45);
+
+        const darken = clamp01(pore * 0.38 + crack * 0.46 + seam * 0.42);
+        cData[p4] = Math.round(clamp01((r * (1 - darken)) / 255) * 255);
+        cData[p4 + 1] = Math.round(clamp01((g * (1 - darken)) / 255) * 255);
+        cData[p4 + 2] = Math.round(clamp01((b * (1 - darken)) / 255) * 255);
+      }
     }
-    // Fine sand mineral stipple & micro-pores
-    for (let i = 0; i < 2200; i++) {
-      const px = hash2D(i, 29) * size;
-      const py = hash2D(i, 37) * size;
-      const rad = (0.9 + hash2D(i, 41) * 2.2) * s;
-      const dark = i % 3 === 0;
-      ctx.fillStyle = dark ? 'rgba(42,49,58,0.20)' : 'rgba(245,248,252,0.16)';
-      ctx.fillRect(px, py, rad * 1.4, rad * 1.4);
-      bCtx.fillStyle = dark ? '#585858' : '#b8b8b8';
-      bCtx.fillRect(px, py, rad * 1.4, rad * 1.4);
-    }
-    // Faint architectural panel seam
-    ctx.strokeStyle = 'rgba(72, 82, 94, 0.28)';
-    ctx.lineWidth = 3 * s;
-    ctx.strokeRect(1.5 * s, 1.5 * s, size - 3 * s, size * 0.5 - 3 * s);
-    ctx.strokeRect(1.5 * s, size * 0.5 + 1.5 * s, size - 3 * s, size * 0.5 - 3 * s);
-    bCtx.strokeStyle = '#3c3c3c';
-    bCtx.lineWidth = 4 * s;
-    bCtx.strokeRect(2 * s, 2 * s, size - 4 * s, size * 0.5 - 4 * s);
-    normalStrength = 1.9;
+
+    finalizeHeightFieldMaps(
+      size,
+      heightField,
+      roughField,
+      cData,
+      bCanvas,
+      bCtx,
+      cCanvas,
+      ctx,
+      rCanvas,
+      rCtx,
+      2,
+      0.52
+    );
+    normalStrength = 2.05;
   } else if (styleId === 'frostedGlass') {
     // Blue-tinted frosted micro-etch grain for cheap translucent glass (Fresnel rim + gradient in shader)
     const g = ctx.createLinearGradient(0, 0, size, size);
@@ -1508,6 +2113,36 @@ function createPillarStyleSurfaceSet(
       bCtx.fillRect(px, py, sz, sz);
     }
     normalStrength = 0.85;
+  } else if (
+    styleId === 'redGranite' ||
+    styleId === 'blackMarble' ||
+    styleId === 'terrazzo' ||
+    styleId === 'sandstone' ||
+    styleId === 'basalt' ||
+    styleId === 'rustedMetal' ||
+    styleId === 'patinaCopper' ||
+    styleId === 'darkWood' ||
+    styleId === 'brick'
+  ) {
+    // Lightweight solid-toned fallback canvas used only while the CC0 photo PBR set loads (or if CDN fails)
+    const def = PILLAR_STYLE_MAP[styleId];
+    ctx.fillStyle = def?.swatchPrimary ?? '#888888';
+    ctx.fillRect(0, 0, size, size);
+    ctx.fillStyle = def?.swatchSecondary ?? '#666666';
+    ctx.globalAlpha = 0.25;
+    for (let i = 0; i < 64; i++) {
+      const rx = hash2D(i * 1.7, 3.1) * size;
+      const ry = hash2D(i * 2.3, 9.7) * size;
+      const rs = (18 + hash2D(i, 5.3) * 44) * s;
+      ctx.fillRect(rx, ry, rs, rs * 0.65);
+    }
+    ctx.globalAlpha = 1;
+    bCtx.fillStyle = '#808080';
+    bCtx.fillRect(0, 0, size, size);
+    rCtx.fillStyle =
+      styleId === 'blackMarble' ? '#383838' : styleId === 'terrazzo' || styleId === 'darkWood' ? '#7a7a7a' : '#b8b8b8';
+    rCtx.fillRect(0, 0, size, size);
+    normalStrength = 0.6;
   } else {
     // neonGrid: dark obsidian tech body with crisp glowing grid lines (tinted by pillar accent colour)
     ctx.fillStyle = '#0c1220';
@@ -1515,7 +2150,7 @@ function createPillarStyleSurfaceSet(
     bCtx.fillStyle = '#909090';
     bCtx.fillRect(0, 0, size, size);
     rCtx.fillStyle = '#686868';
-    rCtx.fillRect(0, 0, 512, 512);
+    rCtx.fillRect(0, 0, size, size);
 
     eCanvas = document.createElement('canvas');
     eCanvas.width = 512;
@@ -1615,10 +2250,16 @@ function createPillarStyleSurfaceSet(
     emissiveMap.anisotropy = aniso;
   }
 
-  return { map, bumpMap, normalMap, roughnessMap, emissiveMap };
+  const surfaceSet: ThemeSurfaceSet = { map, bumpMap, normalMap, roughnessMap, emissiveMap };
+  surfaceSetCache.set(cacheKey, surfaceSet);
+  return surfaceSet;
 }
 
 function createSharedMicroDetailTexture(anisotropy: number): THREE.CanvasTexture {
+  const aniso = Math.min(4, Math.max(1, anisotropy));
+  const cached = microDetailCache.get(aniso);
+  if (cached) return cached;
+
   const size = 512;
   const canvas = document.createElement('canvas');
   canvas.width = size;
@@ -1627,26 +2268,22 @@ function createSharedMicroDetailTexture(anisotropy: number): THREE.CanvasTexture
   const img = ctx.createImageData(size, size);
   const d = img.data;
 
-  // R: fine granite speckle noise (albedo ±6% & bump 0.15)
-  // G: soft blotchy roughness variation (±0.12)
-  // B: medium mineral cluster variation
+  // R: tileable multi-scale micro grain (albedo & subtle bump)
+  // G: tileable soft blotchy roughness variation
+  // B: tileable Worley mineral cluster variation
   for (let y = 0; y < size; y++) {
+    const ny = y / size;
     for (let x = 0; x < size; x++) {
       const idx = (y * size + x) * 4;
       const nx = x / size;
-      const ny = y / size;
-      const speckle = hash2D(x * 1.13 + 3.7, y * 1.71 + 9.2);
-      const med =
-        (Math.sin(nx * Math.PI * 10 + Math.cos(ny * Math.PI * 8) * 1.7) * 0.5 + 0.5) * 0.5 +
-        hash2D(Math.floor(x / 8) * 2.1, Math.floor(y / 8) * 3.3) * 0.5;
-      const blotch =
-        (Math.sin(nx * Math.PI * 4 + 0.7) * Math.cos(ny * Math.PI * 4 - 0.5) * 0.5 + 0.5) * 0.45 +
-        (Math.sin((nx + ny) * Math.PI * 6 - 1.1) * 0.5 + 0.5) * 0.35 +
-        hash2D(Math.floor(x / 16) * 5.3, Math.floor(y / 16) * 7.1) * 0.2;
+      const grain = fbm(nx, ny, 16, 16, 4, 2, 0.5, 907);
+      const blotch = fbm(nx + 0.27, ny + 0.53, 4, 4, 5, 2, 0.5, 929);
+      const cell = tileableWorley2D(nx, ny, 12, 12, 953);
+      const cluster = clamp01(1 - cell.f1 * 0.85) * 0.6 + cell.cellId * 0.4;
 
-      d[idx] = Math.round(speckle * 255);
+      d[idx] = Math.round(grain * 255);
       d[idx + 1] = Math.round(blotch * 255);
-      d[idx + 2] = Math.round(med * 255);
+      d[idx + 2] = Math.round(cluster * 255);
       d[idx + 3] = 255;
     }
   }
@@ -1658,7 +2295,8 @@ function createSharedMicroDetailTexture(anisotropy: number): THREE.CanvasTexture
   tex.generateMipmaps = true;
   tex.minFilter = THREE.LinearMipmapLinearFilter;
   tex.magFilter = THREE.LinearFilter;
-  tex.anisotropy = Math.min(4, Math.max(1, anisotropy));
+  tex.anisotropy = aniso;
+  microDetailCache.set(aniso, tex);
   return tex;
 }
 
@@ -1683,17 +2321,20 @@ export function createPillarStyleBasePool(
   const microDetailTex = createSharedMicroDetailTexture(anisotropy);
 
   let topCapTex: THREE.CanvasTexture;
+  const photoUrls = getPhotoPbrEntry(styleId, options.marbleVariant);
+  let photoEntry: PhotoCacheEntry | null = null;
+  let redrawTopCap: (() => void) | null = null;
+
   if (styleId === 'moneyStack') {
     topCapTex = createMoneyStackBanknoteTexture(textureSize, anisotropy);
   } else if (styleId === 'boldTiles') {
     topCapTex = createBoldTilesTopCapTexture(anisotropy, textureSize);
   } else {
-    // Share the crisp material surface pattern on top caps cleanly (no stretched separate clone)
     const cloneCanvas = document.createElement('canvas');
-    const src = surfaceSet.map.image as HTMLCanvasElement;
-    cloneCanvas.width = src.width;
-    cloneCanvas.height = src.height;
-    cloneCanvas.getContext('2d')!.drawImage(src, 0, 0);
+    const src = surfaceSet.map.image as HTMLCanvasElement | HTMLImageElement;
+    cloneCanvas.width = (src && (src as HTMLImageElement).naturalWidth) || src.width || textureSize;
+    cloneCanvas.height = (src && (src as HTMLImageElement).naturalHeight) || src.height || textureSize;
+    cloneCanvas.getContext('2d')!.drawImage(src, 0, 0, cloneCanvas.width, cloneCanvas.height);
     topCapTex = new THREE.CanvasTexture(cloneCanvas);
     topCapTex.wrapS = THREE.RepeatWrapping;
     topCapTex.wrapT = THREE.RepeatWrapping;
@@ -1702,36 +2343,61 @@ export function createPillarStyleBasePool(
     topCapTex.minFilter = THREE.LinearMipmapLinearFilter;
     topCapTex.magFilter = THREE.LinearFilter;
     topCapTex.anisotropy = anisotropy;
+
+    if (photoUrls) {
+      redrawTopCap = () => {
+        if (!photoEntry?.diffImg) return;
+        const w = photoEntry.diffImg.naturalWidth || photoEntry.diffImg.width || cloneCanvas.width;
+        const h = photoEntry.diffImg.naturalHeight || photoEntry.diffImg.height || cloneCanvas.height;
+        if (cloneCanvas.width !== w || cloneCanvas.height !== h) {
+          cloneCanvas.width = w;
+          cloneCanvas.height = h;
+        }
+        cloneCanvas.getContext('2d')!.drawImage(photoEntry.diffImg, 0, 0, w, h);
+        topCapTex.needsUpdate = true;
+      };
+    }
   }
 
-  return {
+  const includeAo = quality !== 'low';
+  if (photoUrls) {
+    photoEntry = ensurePhotoPbrLoaded(photoUrls, surfaceSet, anisotropy, includeAo);
+    if (redrawTopCap) {
+      if (photoEntry.diffImg) redrawTopCap();
+      photoEntry.listeners.add(redrawTopCap);
+    }
+  }
+
+  const pool: PillarBaseTexturePool = {
     surfaceSet,
     topCapTex,
     microDetailTex,
     textureSize,
     anisotropy,
     dispose: () => {
-      surfaceSet.map.dispose();
-      surfaceSet.bumpMap.dispose();
-      surfaceSet.normalMap.dispose();
-      surfaceSet.roughnessMap.dispose();
-      surfaceSet.emissiveMap?.dispose();
+      if (photoEntry && redrawTopCap) {
+        photoEntry.listeners.delete(redrawTopCap);
+      }
+      // Cached surfaceSet, photo textures, and microDetailTex are shared across pools; only dispose per-pool topCapTex.
       topCapTex.dispose();
-      microDetailTex.dispose();
     },
   };
+  poolPhotoMap.set(pool, { entry: photoEntry, includeAo });
+  return pool;
 }
 
 interface PillarFaceUniforms {
   uFaceRepeat: { value: THREE.Vector2 };
   uCurHeight: { value: number };
   uSideShadeMul: { value: number };
+  uPhotoTint: { value: THREE.Color };
 }
 
 /**
  * Configures world-scale UV scaling (on shared GPU textures with zero texture cloning),
- * optional brushedSteel coloured top collar, moneyStack world-centered belly strap,
- * frostedGlass cheap Fresnel rim + edge frosting, and optional two-tone gradient.
+ * per-pillar deterministic UV offset/rotation/mirror/scale jitter, desaturate+multiply tinting
+ * for accented photo PBR styles, brushedSteel top collar, moneyStack belly strap, frostedGlass Fresnel,
+ * and optional two-tone gradient.
  */
 function configureWorldScalePillarMaterial(params: {
   mat: THREE.MeshPhysicalMaterial;
@@ -1747,6 +2413,9 @@ function configureWorldScalePillarMaterial(params: {
   microStrength: number; // 0..1 (0 in low preset)
   microSeed: PillarMicroVariation;
   worldSpaceUv?: boolean;
+  isPhotoPbr?: boolean;
+  desaturatePhoto?: boolean;
+  userRoughnessOffset?: number;
 }): PillarFaceUniforms {
   const {
     mat,
@@ -1762,12 +2431,16 @@ function configureWorldScalePillarMaterial(params: {
     microStrength,
     microSeed,
     worldSpaceUv = false,
+    isPhotoPbr = false,
+    desaturatePhoto = false,
+    userRoughnessOffset = 0,
   } = params;
 
   const uFaceRepeat = { value: new THREE.Vector2(1, 1) };
   const uCurHeight = { value: 10.0 };
   const uSideShadeMul = { value: 1.0 };
   const uUseWorldUv = { value: worldSpaceUv && !isRoof ? 1.0 : 0.0 };
+  const uPhotoTint = { value: topColor.clone().multiplyScalar(sideScale) };
 
   const hasTopBand = styleId === 'brushedSteel' && brushedTopBand && !isRoof;
   const hasMoneyStrap = styleId === 'moneyStack' && !isRoof;
@@ -1775,12 +2448,22 @@ function configureWorldScalePillarMaterial(params: {
   const isGlossyPlain = styleId === 'glossyPlain' && !isRoof;
   const cosA = Math.cos(microSeed.uvAngle);
   const sinA = Math.sin(microSeed.uvAngle);
+  const photoBrightness = 1.0 + microSeed.brightnessJitter;
+  const photoHueRad = microSeed.hueJitter * Math.PI * 2.0;
 
-  mat.userData.pillarUniforms = { uFaceRepeat, uCurHeight, uSideShadeMul, uUseWorldUv };
+  mat.userData.pillarUniforms = { uFaceRepeat, uCurHeight, uSideShadeMul, uUseWorldUv, uPhotoTint };
   mat.customProgramCacheKey = () =>
-    `pillar_v4_${styleId}_${isRoof ? 'roof' : 'side'}_${isTwoTone ? '2t' : '1c'}_${
+    `pillar_v5_${styleId}_${isRoof ? 'roof' : 'side'}_${isTwoTone ? '2t' : '1c'}_${
       hasTopBand ? 'tb' : 'nb'
-    }_${worldSpaceUv && !isRoof ? 'wuv' : 'nuv'}`;
+    }_${worldSpaceUv && !isRoof ? 'wuv' : 'nuv'}_${isPhotoPbr ? 'pbr' : 'gen'}_${
+      desaturatePhoto ? 'ds' : 'og'
+    }`;
+
+  if (isPhotoPbr) {
+    mat.onBeforeRender = (_r, _s, _c, geometry) => {
+      ensureUv1Attribute(geometry);
+    };
+  }
 
   mat.onBeforeCompile = (shader) => {
     shader.uniforms.uFaceRepeat = uFaceRepeat;
@@ -1795,10 +2478,17 @@ function configureWorldScalePillarMaterial(params: {
     shader.uniforms.uMicroStrength = { value: microStrength };
     shader.uniforms.uMicroOffset = { value: new THREE.Vector2(microSeed.uvOffset[0], microSeed.uvOffset[1]) };
     shader.uniforms.uMicroRot = { value: new THREE.Vector2(cosA, sinA) };
+    shader.uniforms.uPhotoMirror = { value: new THREE.Vector2(microSeed.mirrorX, microSeed.mirrorY) };
+    shader.uniforms.uRepeatJitter = { value: microSeed.repeatScaleJitter };
+    shader.uniforms.uPhotoTint = uPhotoTint;
+    shader.uniforms.uPhotoBrightness = { value: photoBrightness };
+    shader.uniforms.uPhotoHueRad = { value: photoHueRad };
+    shader.uniforms.uRoughMul = { value: microSeed.roughnessMultiplier };
+    shader.uniforms.uRoughOffset = { value: userRoughnessOffset };
     shader.uniforms.uApplyAO = { value: isRoof ? 0.0 : 1.0 };
 
     shader.vertexShader =
-      'uniform vec2 uFaceRepeat;\nuniform float uCurHeight;\nuniform float uUseWorldUv;\nvarying float vLocalY;\nvarying vec2 vBaseUv;\nvarying vec2 vMicroUv;\nvarying vec3 vGlassNormal;\nvarying vec3 vGlassViewPos;\n' +
+      'uniform vec2 uFaceRepeat;\nuniform float uCurHeight;\nuniform float uUseWorldUv;\nuniform vec2 uMicroOffset;\nuniform vec2 uMicroRot;\nuniform vec2 uPhotoMirror;\nuniform float uRepeatJitter;\nvarying float vLocalY;\nvarying vec2 vBaseUv;\nvarying vec2 vMicroUv;\nvarying vec3 vGlassNormal;\nvarying vec3 vGlassViewPos;\n' +
       shader.vertexShader;
 
     shader.vertexShader = shader.vertexShader.replace(
@@ -1811,10 +2501,28 @@ function configureWorldScalePillarMaterial(params: {
       vGlassViewPos = (modelViewMatrix * vec4(transformed, 1.0)).xyz;`
     );
 
-    shader.vertexShader = shader.vertexShader.replace(
-      '#include <uv_vertex>',
-      `#include <uv_vertex>
+    const uvTransformBlock = isPhotoPbr
+      ? `vec2 _pUv = uv * uFaceRepeat * uRepeatJitter * uPhotoMirror;
+      _pUv = vec2(_pUv.x * uMicroRot.x - _pUv.y * uMicroRot.y, _pUv.x * uMicroRot.y + _pUv.y * uMicroRot.x) + uMicroOffset;
       #ifdef USE_MAP
+        vMapUv = _pUv;
+      #endif
+      #ifdef USE_NORMALMAP
+        vNormalMapUv = _pUv;
+      #endif
+      #ifdef USE_ROUGHNESSMAP
+        vRoughnessMapUv = _pUv;
+      #endif
+      #ifdef USE_AOMAP
+        vAoMapUv = _pUv;
+      #endif
+      #ifdef USE_EMISSIVEMAP
+        vEmissiveMapUv = _pUv;
+      #endif
+      #ifdef USE_BUMPMAP
+        vBumpMapUv = _pUv;
+      #endif`
+      : `#ifdef USE_MAP
         vMapUv *= uFaceRepeat;
       #endif
       #ifdef USE_NORMALMAP
@@ -1823,64 +2531,103 @@ function configureWorldScalePillarMaterial(params: {
       #ifdef USE_ROUGHNESSMAP
         vRoughnessMapUv *= uFaceRepeat;
       #endif
+      #ifdef USE_AOMAP
+        vAoMapUv *= uFaceRepeat;
+      #endif
       #ifdef USE_EMISSIVEMAP
         vEmissiveMapUv *= uFaceRepeat;
       #endif
       #ifdef USE_BUMPMAP
         vBumpMapUv *= uFaceRepeat;
-      #endif`
+      #endif`;
+
+    shader.vertexShader = shader.vertexShader.replace(
+      '#include <uv_vertex>',
+      `#include <uv_vertex>\n${uvTransformBlock}`
     );
 
     shader.fragmentShader =
-      'uniform float uCurHeight;\nuniform float uSideShadeMul;\nuniform vec3 uGradBottom;\nuniform vec3 uGradTop;\nuniform vec3 uAccentCol;\nuniform float uSideMul;\nuniform sampler2D uMicroTex;\nuniform float uMicroStrength;\nuniform vec2 uMicroOffset;\nuniform vec2 uMicroRot;\nuniform float uApplyAO;\nvarying float vLocalY;\nvarying vec2 vBaseUv;\nvarying vec2 vMicroUv;\nvarying vec3 vGlassNormal;\nvarying vec3 vGlassViewPos;\n' +
+      'uniform float uCurHeight;\nuniform float uSideShadeMul;\nuniform vec3 uGradBottom;\nuniform vec3 uGradTop;\nuniform vec3 uAccentCol;\nuniform float uSideMul;\nuniform sampler2D uMicroTex;\nuniform float uMicroStrength;\nuniform vec2 uMicroOffset;\nuniform vec2 uMicroRot;\nuniform vec3 uPhotoTint;\nuniform float uPhotoBrightness;\nuniform float uPhotoHueRad;\nuniform float uRoughMul;\nuniform float uRoughOffset;\nuniform float uApplyAO;\nvarying float vLocalY;\nvarying vec2 vBaseUv;\nvarying vec2 vMicroUv;\nvarying vec3 vGlassNormal;\nvarying vec3 vGlassViewPos;\n' +
+      'vec3 pillarHueShift(vec3 col, float angle) {\n  const vec3 k = vec3(0.577350269, 0.577350269, 0.577350269);\n  float cosAngle = cos(angle);\n  return max(vec3(0.0), col * cosAngle + cross(k, col) * sin(angle) + k * dot(k, col) * (1.0 - cosAngle));\n}\n' +
       shader.fragmentShader;
 
-    let colorInjection = `
+    if (isPhotoPbr) {
+      let photoPostMap = `
+      // Deterministic per-pillar slight hue shift and ±8% brightness variation
+      ${
+        desaturatePhoto
+          ? `float _pLum = dot(diffuseColor.rgb, vec3(0.2126, 0.7152, 0.0722));
+      float _pNorm = clamp(_pLum * 1.38 + 0.14, 0.12, 1.0);
+      vec3 _pBaseTint = ${
+        isTwoTone
+          ? 'mix(uGradBottom, uGradTop, smoothstep(0.05, 0.95, clamp(vLocalY + 0.5, 0.0, 1.0))) * uSideShadeMul'
+          : 'uPhotoTint'
+      };
+      diffuseColor.rgb = pillarHueShift(vec3(_pNorm) * _pBaseTint * uPhotoBrightness, uPhotoHueRad);`
+          : `diffuseColor.rgb = pillarHueShift(diffuseColor.rgb * uPhotoBrightness, uPhotoHueRad);`
+      }
+      if (uApplyAO > 0.5) {
+        float bottomAo = mix(0.80, 1.0, smoothstep(0.0, 0.08, vLocalY + 0.5));
+        float edgeDistX = min(vBaseUv.x, 1.0 - vBaseUv.x);
+        float cornerAo = mix(0.92, 1.0, smoothstep(0.0, 0.06, edgeDistX));
+        diffuseColor.rgb *= bottomAo * cornerAo;
+      }
+      `;
+      if (hasTopBand) {
+        photoPostMap += `
+      float distFromTopW = (0.5 - vLocalY) * max(0.5, uCurHeight);
+      float bandH = min(0.62, max(0.22, uCurHeight * 0.14));
+      float seamLine = smoothstep(bandH - 0.04, bandH, distFromTopW) * (1.0 - smoothstep(bandH, bandH + 0.05, distFromTopW));
+      float inBand = 1.0 - smoothstep(bandH - 0.025, bandH + 0.025, distFromTopW);
+      vec3 bandCol = uAccentCol * uSideMul * uSideShadeMul;
+      diffuseColor.rgb = mix(diffuseColor.rgb, bandCol, inBand * 0.85);
+      diffuseColor.rgb *= (1.0 - seamLine * 0.52);
+      `;
+      }
+      shader.fragmentShader = shader.fragmentShader.replace(
+        '#include <map_fragment>',
+        `#include <map_fragment>\n${photoPostMap}`
+      );
+
+      shader.fragmentShader = shader.fragmentShader.replace(
+        '#include <roughnessmap_fragment>',
+        `#include <roughnessmap_fragment>
+        roughnessFactor = clamp(roughnessFactor * uRoughMul + uRoughOffset, 0.04, 1.0);`
+      );
+    } else {
+      let colorInjection = `
       vec2 mUv = vec2(
         vMicroUv.x * uMicroRot.x - vMicroUv.y * uMicroRot.y,
         vMicroUv.x * uMicroRot.y + vMicroUv.y * uMicroRot.x
       ) + uMicroOffset;
       vec3 mSample = texture2D(uMicroTex, mUv).rgb;
       if (uMicroStrength > 0.001) {
-        // Restrained fine micro-grain albedo variation (±2.5%) + gentle micro bump shading (0.06)
         float lumVar = (mSample.r * 0.65 + mSample.b * 0.35 - 0.5) * 0.05 * uMicroStrength;
         float bumpGrad = (texture2D(uMicroTex, mUv + vec2(0.015, 0.0)).r - mSample.r) * 0.06 * uMicroStrength;
         diffuseColor.rgb *= (1.0 + lumVar + bumpGrad);
       }
       if (uApplyAO > 0.5 && uMicroStrength > 0.001) {
-        // Soft bottom 8% ambient occlusion gradient + corner AO
         float bottomAo = mix(0.76, 1.0, smoothstep(0.0, 0.08, vLocalY + 0.5));
         float edgeDistX = min(vBaseUv.x, 1.0 - vBaseUv.x);
         float cornerAo = mix(0.90, 1.0, smoothstep(0.0, 0.065, edgeDistX));
         diffuseColor.rgb *= mix(1.0, bottomAo * cornerAo, min(1.0, 0.55 + uMicroStrength * 0.45));
       }
-    `;
-    if (isGlossyPlain) {
-      colorInjection += `
+      `;
+      if (isGlossyPlain) {
+        colorInjection += `
       float gpT = smoothstep(-0.5, 0.5, vLocalY);
       diffuseColor.rgb *= mix(0.88, 1.08, gpT);
       `;
-    }
-    if (isTwoTone) {
-      colorInjection += `
+      }
+      if (isTwoTone) {
+        colorInjection += `
       float gradT = clamp(vLocalY + 0.5, 0.0, 1.0);
       vec3 twoToneCol = mix(uGradBottom, uGradTop, smoothstep(0.05, 0.95, gradT)) * uSideShadeMul;
       diffuseColor.rgb *= twoToneCol;
       `;
-    }
-    if (hasTopBand) {
-      colorInjection += `
-      float distFromTopW = (0.5 - vLocalY) * max(0.5, uCurHeight);
-      float bandH = min(0.62, max(0.22, uCurHeight * 0.14));
-      float seamLine = smoothstep(bandH - 0.04, bandH, distFromTopW) * (1.0 - smoothstep(bandH, bandH + 0.05, distFromTopW));
-      float inBand = 1.0 - smoothstep(bandH - 0.025, bandH + 0.025, distFromTopW);
-      vec3 bandCol = uAccentCol * uSideMul * uSideShadeMul;
-      diffuseColor.rgb = mix(diffuseColor.rgb, bandCol, inBand * 0.88);
-      diffuseColor.rgb *= (1.0 - seamLine * 0.52);
-      `;
-    }
-    if (hasMoneyStrap) {
-      colorInjection += `
+      }
+      if (hasMoneyStrap) {
+        colorInjection += `
       float midDistW = abs(vLocalY) * max(0.5, uCurHeight);
       float strapHalf = clamp(uCurHeight * 0.085, 0.16, 0.44);
       float strapMask = 1.0 - smoothstep(strapHalf - 0.02, strapHalf + 0.02, midDistW);
@@ -1890,9 +2637,9 @@ function configureWorldScalePillarMaterial(params: {
       vec3 accentStripe = mix(vec3(0.82, 0.62, 0.14), uAccentCol, 0.45) * uSideMul * uSideShadeMul;
       diffuseColor.rgb = mix(diffuseColor.rgb, mix(creamStrap, accentStripe, stripeMask * 0.82), strapMask * 0.94);
       `;
-    }
-    if (isFrosted) {
-      colorInjection += `
+      }
+      if (isFrosted) {
+        colorInjection += `
       float edgeX = min(vBaseUv.x, 1.0 - vBaseUv.x);
       float edgeY = min(vBaseUv.y, 1.0 - vBaseUv.y);
       float borderFrost = 1.0 - smoothstep(0.0, 0.14, min(edgeX, edgeY));
@@ -1900,21 +2647,21 @@ function configureWorldScalePillarMaterial(params: {
       vec3 gradFrost = mix(uGradBottom, uGradTop, vertGrad);
       diffuseColor.rgb = mix(diffuseColor.rgb * gradFrost, vec3(0.86, 0.95, 1.0), borderFrost * 0.34);
       `;
+      }
+
+      shader.fragmentShader = shader.fragmentShader.replace(
+        '#include <color_fragment>',
+        `#include <color_fragment>\n${colorInjection}`
+      );
+
+      shader.fragmentShader = shader.fragmentShader.replace(
+        '#include <roughnessmap_fragment>',
+        `#include <roughnessmap_fragment>
+        if (uMicroStrength > 0.001) {
+          roughnessFactor = clamp(roughnessFactor + (mSample.g - 0.5) * 0.11 * uMicroStrength, 0.04, 0.98);
+        }`
+      );
     }
-
-    shader.fragmentShader = shader.fragmentShader.replace(
-      '#include <color_fragment>',
-      `#include <color_fragment>\n${colorInjection}`
-    );
-
-    // Subtle roughness breakup (±0.055 around base value)
-    shader.fragmentShader = shader.fragmentShader.replace(
-      '#include <roughnessmap_fragment>',
-      `#include <roughnessmap_fragment>
-      if (uMicroStrength > 0.001) {
-        roughnessFactor = clamp(roughnessFactor + (mSample.g - 0.5) * 0.11 * uMicroStrength, 0.04, 0.98);
-      }`
-    );
 
     if (isFrosted) {
       shader.fragmentShader = shader.fragmentShader.replace(
@@ -1929,7 +2676,7 @@ function configureWorldScalePillarMaterial(params: {
     }
   };
 
-  return { uFaceRepeat, uCurHeight, uSideShadeMul };
+  return { uFaceRepeat, uCurHeight, uSideShadeMul, uPhotoTint };
 }
 
 export interface PillarMaterialInstanceSet {
@@ -2006,7 +2753,7 @@ export function createStyledPillarMaterials(params: {
     colorMode,
     quality,
     maxAnisotropy: pool.anisotropy,
-    roughnessOffset: roughnessOffset + (microStrength > 0 ? microSeed.roughnessJitter : 0),
+    roughnessOffset,
     metalnessOffset,
     textureScale,
     solidFinish,
@@ -2018,23 +2765,18 @@ export function createStyledPillarMaterials(params: {
     isThumbnail,
   });
 
-  const isTwoTone = colorMode === 'twoToneGradient' && (PILLAR_STYLE_MAP[styleId]?.supportsAccent ?? false);
+  const isPhotoPbr = spec.isPhotoPbr;
+  const defSupportsAccent = PILLAR_STYLE_MAP[styleId]?.supportsAccent ?? false;
+  const desaturatePhoto = isPhotoPbr && defSupportsAccent;
+  const isTwoTone = colorMode === 'twoToneGradient' && defSupportsAccent;
   const accentColor = new THREE.Color(primaryHex);
   const effectiveTopColor = new THREE.Color(spec.baseHex);
   const effectiveBottomColor = new THREE.Color(spec.bottomHex);
 
-  // Deterministic luminance-only micro-variation (±1.5%), zero hue drift
-  if (microStrength > 0) {
-    effectiveTopColor.offsetHSL(
-      0,
-      0,
-      microSeed.brightnessJitter * microStrength
-    );
-    effectiveBottomColor.offsetHSL(
-      0,
-      0,
-      microSeed.brightnessJitter * microStrength
-    );
+  // Non-photo styles apply legacy subtle luminance jitter directly on material color
+  if (!isPhotoPbr && microStrength > 0) {
+    effectiveTopColor.offsetHSL(0, 0, microSeed.brightnessJitter * 0.25 * microStrength);
+    effectiveBottomColor.offsetHSL(0, 0, microSeed.brightnessJitter * 0.25 * microStrength);
   }
 
   // Use shared GPU textures directly across ALL pillars (zero per-pillar texture cloning!)
@@ -2043,11 +2785,18 @@ export function createStyledPillarMaterials(params: {
   const sharedRough = pool.surfaceSet.roughnessMap;
   const sharedEmissive = pool.surfaceSet.emissiveMap;
   const sharedRoofTex = pool.topCapTex;
+  const photoMeta = poolPhotoMap.get(pool);
+  const activeAoTex = photoMeta?.includeAo ? photoMeta.entry?.aoTex ?? null : null;
 
+  // When shader desaturates + multiplies photo color map, keep mat.color white so it doesn't double-multiply
   const frontMatColor =
-    isTwoTone ? new THREE.Color('#ffffff') : effectiveTopColor.clone();
+    isTwoTone || desaturatePhoto ? new THREE.Color('#ffffff') : effectiveTopColor.clone();
   const sideMatColor =
-    isTwoTone ? new THREE.Color('#ffffff') : effectiveTopColor.clone().multiplyScalar(sideScale);
+    isTwoTone
+      ? new THREE.Color('#ffffff')
+      : desaturatePhoto
+        ? new THREE.Color('#ffffff')
+        : effectiveTopColor.clone().multiplyScalar(sideScale);
 
   const frontMat = new THREE.MeshPhysicalMaterial({
     color: frontMatColor,
@@ -2055,6 +2804,7 @@ export function createStyledPillarMaterials(params: {
     normalMap: sharedNorm,
     normalScale: new THREE.Vector2(spec.normalScale, spec.normalScale),
     roughnessMap: sharedRough,
+    ...(activeAoTex ? { aoMap: activeAoTex, aoMapIntensity: 0.85 } : {}),
     metalness: spec.metalness,
     roughness: spec.roughness,
     clearcoat: spec.clearcoat,
@@ -2078,8 +2828,8 @@ export function createStyledPillarMaterials(params: {
     spec.envMapIntensity === 0
       ? 0
       : styleId === 'polishedMetal' || styleId === 'brushedSteel'
-        ? spec.envMapIntensity * 0.72
-        : spec.envMapIntensity * 0.55;
+        ? spec.envMapIntensity * 0.78
+        : spec.envMapIntensity * 0.68;
 
   const sideMat = new THREE.MeshPhysicalMaterial({
     color: sideMatColor,
@@ -2087,8 +2837,9 @@ export function createStyledPillarMaterials(params: {
     normalMap: sharedNorm,
     normalScale: new THREE.Vector2(spec.normalScale, spec.normalScale),
     roughnessMap: sharedRough,
+    ...(activeAoTex ? { aoMap: activeAoTex, aoMapIntensity: 0.85 } : {}),
     metalness: spec.metalness,
-    roughness: Math.min(0.98, spec.roughness + 0.05),
+    roughness: isPhotoPbr ? 1.0 : Math.min(0.98, spec.roughness + 0.05),
     clearcoat: spec.clearcoat * 0.85,
     clearcoatRoughness: Math.min(0.95, spec.clearcoatRoughness + 0.05),
     envMapIntensity: sideEnvIntensity,
@@ -2109,19 +2860,28 @@ export function createStyledPillarMaterials(params: {
         : {}),
   });
 
-  const roofColor =
-    styleId === 'brushedSteel' && brushedTopBand
+  const roofColor = desaturatePhoto
+    ? new THREE.Color('#ffffff')
+    : styleId === 'brushedSteel' && brushedTopBand
       ? new THREE.Color('#dbe4ef').lerp(accentColor, 0.35)
       : styleId === 'neonGrid'
         ? new THREE.Color('#131b2e')
         : effectiveTopColor.clone();
 
   const roofEnvIntensity =
-    spec.envMapIntensity === 0 ? 0 : Math.max(0.2, spec.envMapIntensity);
+    spec.envMapIntensity === 0 ? 0 : Math.max(0.35, spec.envMapIntensity);
 
   const roofMat = new THREE.MeshPhysicalMaterial({
     color: roofColor,
     map: sharedRoofTex,
+    ...(isPhotoPbr
+      ? {
+          normalMap: sharedNorm,
+          normalScale: new THREE.Vector2(spec.normalScale * 0.75, spec.normalScale * 0.75),
+          roughnessMap: sharedRough,
+          ...(activeAoTex ? { aoMap: activeAoTex, aoMapIntensity: 0.8 } : {}),
+        }
+      : {}),
     metalness: spec.metalness,
     roughness: spec.roughness,
     clearcoat: spec.clearcoat,
@@ -2132,8 +2892,9 @@ export function createStyledPillarMaterials(params: {
     depthWrite: true,
   });
 
-  const bevelColor =
-    styleId === 'neonGrid'
+  const bevelColor = desaturatePhoto
+    ? new THREE.Color('#ffffff')
+    : styleId === 'neonGrid'
       ? accentColor.clone().multiplyScalar(0.85)
       : effectiveTopColor.clone().multiplyScalar(0.94);
 
@@ -2141,13 +2902,14 @@ export function createStyledPillarMaterials(params: {
     color: bevelColor,
     map: sharedMap,
     normalMap: sharedNorm,
-    normalScale: new THREE.Vector2(spec.normalScale * 0.6, spec.normalScale * 0.6),
+    normalScale: new THREE.Vector2(spec.normalScale * 0.7, spec.normalScale * 0.7),
     roughnessMap: sharedRough,
+    ...(activeAoTex ? { aoMap: activeAoTex, aoMapIntensity: 0.85 } : {}),
     metalness: styleId === 'neonGrid' ? Math.max(0.35, spec.metalness) : spec.metalness,
-    roughness: Math.max(0.06, spec.roughness - 0.03),
-    clearcoat: Math.max(0.3, spec.clearcoat),
+    roughness: isPhotoPbr ? 1.0 : Math.max(0.06, spec.roughness - 0.03),
+    clearcoat: Math.max(0.2, spec.clearcoat),
     clearcoatRoughness: Math.max(0.06, spec.clearcoatRoughness),
-    envMapIntensity: spec.envMapIntensity === 0 ? 0 : Math.max(0.28, spec.envMapIntensity),
+    envMapIntensity: spec.envMapIntensity === 0 ? 0 : Math.max(0.35, spec.envMapIntensity),
     transparent: spec.transparent,
     opacity: spec.transparent ? Math.min(0.9, spec.opacity + 0.08) : 1,
     depthWrite: true,
@@ -2170,6 +2932,9 @@ export function createStyledPillarMaterials(params: {
     microStrength,
     microSeed,
     worldSpaceUv,
+    isPhotoPbr,
+    desaturatePhoto,
+    userRoughnessOffset: roughnessOffset,
   });
   const sideUniforms = configureWorldScalePillarMaterial({
     mat: sideMat,
@@ -2185,6 +2950,9 @@ export function createStyledPillarMaterials(params: {
     microStrength,
     microSeed,
     worldSpaceUv,
+    isPhotoPbr,
+    desaturatePhoto,
+    userRoughnessOffset: roughnessOffset,
   });
   const roofUniforms = configureWorldScalePillarMaterial({
     mat: roofMat,
@@ -2200,6 +2968,9 @@ export function createStyledPillarMaterials(params: {
     microStrength,
     microSeed,
     worldSpaceUv: false,
+    isPhotoPbr,
+    desaturatePhoto,
+    userRoughnessOffset: roughnessOffset,
   });
   const bevelUniforms = configureWorldScalePillarMaterial({
     mat: bevelMat,
@@ -2215,7 +2986,30 @@ export function createStyledPillarMaterials(params: {
     microStrength,
     microSeed,
     worldSpaceUv,
+    isPhotoPbr,
+    desaturatePhoto,
+    userRoughnessOffset: roughnessOffset,
   });
+
+  // Subscribe to async AO map arrival (skipped on Low tier)
+  let onPhotoAoReady: (() => void) | null = null;
+  if (photoMeta?.includeAo && photoMeta.entry && !activeAoTex) {
+    onPhotoAoReady = () => {
+      const ao = photoMeta.entry?.aoTex;
+      if (!ao) return;
+      for (const m of [frontMat, sideMat, roofMat, bevelMat]) {
+        if (m.aoMap !== ao) {
+          m.aoMap = ao;
+          m.aoMapIntensity = m === roofMat ? 0.8 : 0.85;
+          m.needsUpdate = true;
+        }
+      }
+      if (photoMeta.entry && onPhotoAoReady) {
+        photoMeta.entry.listeners.delete(onPhotoAoReady);
+      }
+    };
+    photoMeta.entry.listeners.add(onPhotoAoReady);
+  }
 
   const tileWorldSpan = spec.tileWorldSpan;
 
@@ -2227,7 +3021,6 @@ export function createStyledPillarMaterials(params: {
     const repFX = Math.max(0.35, frontW / tileWorldSpan);
     const repSX = Math.max(0.35, sideD / tileWorldSpan);
     const repBX = Math.max(0.06, bevelW / tileWorldSpan);
-    // For dynamic world-space UV geometry, uv.y is already in world units [0..height]
     const repY = worldSpaceUv ? 1 / tileWorldSpan : Math.max(0.25, height / tileWorldSpan);
 
     frontUniforms.uFaceRepeat.value.set(repFX, repY);
@@ -2239,7 +3032,6 @@ export function createStyledPillarMaterials(params: {
     bevelUniforms.uFaceRepeat.value.set(repBX, repY);
     bevelUniforms.uCurHeight.value = height;
 
-    // Money Stack top cap displays EXACTLY ONE bill without repeating across the cap
     if (styleId === 'moneyStack') {
       roofUniforms.uFaceRepeat.value.set(1, 1);
     } else {
@@ -2255,12 +3047,15 @@ export function createStyledPillarMaterials(params: {
   const baseSideColor = sideMat.color.clone();
   const baseRoofColor = roofMat.color.clone();
   const baseBevelColor = bevelMat.color.clone();
+  const baseSideTint = effectiveTopColor.clone().multiplyScalar(sideScale);
   let currentSideMul = 1.0;
 
   const setSideDarknessMultiplier = (mul: number) => {
     currentSideMul = mul;
     sideUniforms.uSideShadeMul.value = mul;
-    if (!isTwoTone) {
+    if (desaturatePhoto) {
+      sideUniforms.uPhotoTint.value.copy(baseSideTint).multiplyScalar(mul);
+    } else if (!isTwoTone) {
       sideMat.color.copy(baseSideColor).multiplyScalar(mul);
     }
   };
@@ -2309,6 +3104,9 @@ export function createStyledPillarMaterials(params: {
     setSideDarknessMultiplier,
     setBloomExtractMode,
     dispose: () => {
+      if (photoMeta?.entry && onPhotoAoReady) {
+        photoMeta.entry.listeners.delete(onPhotoAoReady);
+      }
       frontMat.dispose();
       sideMat.dispose();
       roofMat.dispose();

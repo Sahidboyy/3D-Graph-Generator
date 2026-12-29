@@ -43,6 +43,13 @@ export const PILLAR_ENTRANCE_MODES: readonly PillarEntranceModeDef[] = [
     isDefault: true,
   },
   {
+    id: 'growUntilCamera',
+    label: 'Grow Until Camera Arrives',
+    subtitle: 'Every pillar starts growing at the start of the video and reaches full height exactly when the camera arrives at it',
+    defaultDuration: 1.2,
+    defaultEasing: 'easeOut',
+  },
+  {
     id: 'preRendered',
     label: 'Pre-Rendered',
     subtitle: 'All pillars stand at full height immediately with zero rise animation',
@@ -88,12 +95,13 @@ export const PILLAR_ENTRANCE_MODES: readonly PillarEntranceModeDef[] = [
 
 export const PILLAR_ENTRANCE_MODE_MAP: Record<PillarEntranceMode, PillarEntranceModeDef> = {
   growFromGround: PILLAR_ENTRANCE_MODES[0],
-  preRendered: PILLAR_ENTRANCE_MODES[1],
-  growFromSetHeight: PILLAR_ENTRANCE_MODES[2],
-  riseFromUnderground: PILLAR_ENTRANCE_MODES[3],
-  slideIn: PILLAR_ENTRANCE_MODES[4],
-  dropFromAbove: PILLAR_ENTRANCE_MODES[5],
-  scalePop: PILLAR_ENTRANCE_MODES[6],
+  growUntilCamera: PILLAR_ENTRANCE_MODES[1],
+  preRendered: PILLAR_ENTRANCE_MODES[2],
+  growFromSetHeight: PILLAR_ENTRANCE_MODES[3],
+  riseFromUnderground: PILLAR_ENTRANCE_MODES[4],
+  slideIn: PILLAR_ENTRANCE_MODES[5],
+  dropFromAbove: PILLAR_ENTRANCE_MODES[6],
+  scalePop: PILLAR_ENTRANCE_MODES[7],
   // Legacy aliases map cleanly to default Grow from Ground
   tileBuild: PILLAR_ENTRANCE_MODES[0],
   countUpSync: PILLAR_ENTRANCE_MODES[0],
@@ -132,6 +140,7 @@ function clamp(v: number, lo: number, hi: number): number {
 
 const VALID_MODES = new Set<PillarEntranceMode>([
   'growFromGround',
+  'growUntilCamera',
   'preRendered',
   'growFromSetHeight',
   'riseFromUnderground',
@@ -150,7 +159,10 @@ const VALID_SLIDE_DIRS = new Set<PillarEntranceSlideDir>(['left', 'right', 'back
 export function resolvePillarEntranceSettings(
   cfg: Partial<VideoTemplateConfig>
 ): ResolvedPillarEntranceSettings {
-  const rawMode = cfg.pillarEntranceMode;
+  const rawMode =
+    (cfg.pillarEntranceMode as string | undefined) === 'realData'
+      ? 'growFromGround'
+      : cfg.pillarEntranceMode;
   const mode: PillarEntranceMode =
     rawMode && VALID_MODES.has(rawMode) ? rawMode : DEFAULT_PILLAR_ENTRANCE_MODE;
 
@@ -324,6 +336,10 @@ export interface PillarEntranceEvalParams {
   layoutMaxSpan?: number;
   /** Real height of the pillar's label stack (from top padding to bottom of unit line) */
   labelStackHeight?: number;
+  /** Camera arrival time for this pillar's slot (used by growUntilCamera) */
+  arrivalTime?: number;
+  /** Video timeline start time in seconds (default 0, used by growUntilCamera) */
+  timelineStart?: number;
 }
 
 export interface PillarEntranceEval {
@@ -390,6 +406,8 @@ export function evaluatePillarEntranceAtTime(
     settings,
     layoutMaxSpan = 60,
     labelStackHeight = 0,
+    arrivalTime,
+    timelineStart = 0,
   } = params;
 
   const safeTarget = Math.max(0.05, Number.isFinite(targetHeight) ? targetHeight : 0.05);
@@ -399,8 +417,41 @@ export function evaluatePillarEntranceAtTime(
     return makeStaticEval(mode, safeTarget);
   }
 
+  if (mode === 'growUntilCamera') {
+    const start = Number.isFinite(timelineStart) ? timelineStart : 0;
+    const arrival = Number.isFinite(arrivalTime) ? (arrivalTime as number) : triggerTime;
+    const dur = Math.max(0.4, arrival - start);
+    const u = clamp((time - start) / dur, 0, 1);
+    const eased = evaluateEntranceEasing(u, settings.easing);
+    const curHeight = u >= 1 ? safeTarget : Math.max(0.04, safeTarget * eased);
+    return {
+      visible: true,
+      effectiveMode: mode,
+      rawProgress: u,
+      easedProgress: eased,
+      startHeight: 0.04,
+      curHeight,
+      scaleXZ: 1,
+      offsetX: 0,
+      offsetY: 0,
+      offsetZ: 0,
+      shadowScale: 1,
+      shadowOpacity: 1,
+      labelScale: 1,
+      counterProgressOverride: eased,
+      openingRingProgress: 0,
+      tileBuildProgress: -1,
+      tileBuildRows: 0,
+      impactDustAge: -1,
+      undergroundDustAge: -1,
+    };
+  }
+
   const duration = clamp(settings.duration, 0.4, 3.0);
   const dt = time - triggerTime;
+  if (dt < 0) {
+    return { ...makeStaticEval(mode, safeTarget), visible: false, curHeight: 0 };
+  }
   const rawProgress = clamp(dt / duration, 0, 1);
   const complete = rawProgress >= 1;
   const eased = complete ? 1 : evaluateEntranceEasing(rawProgress, settings.easing);

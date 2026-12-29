@@ -41,18 +41,17 @@ export function computeRooftopFlagWidth(
 }
 
 /**
- * Computes consistent rooftop flagpole height across all themes so flags clear
- * both rooftop architecture and front 3D #N rank numbers even on wide #1 towers.
+ * Computes rooftop flagpole height proportional to flag height and pillar width
+ * with no fixed minimum clearance constants.
  */
 export function computeRooftopFlagPoleHeight(
   shaftW: number,
   poleFlagH: number,
-  flagSizeScale = 1.0
+  _flagSizeScale = 1.0
 ): number {
   const safeW = Math.max(0.5, shaftW);
-  const fScale = Math.max(0.5, Math.min(3.0, flagSizeScale));
-  const poleClear = Math.max(0.26 * safeW, 1.05) * fScale;
-  return Math.max(0.48 * Math.min(safeW, 12.0) * fScale, poleFlagH + poleClear);
+  const safeFlagH = Math.max(0, poleFlagH);
+  return safeFlagH * 1.4 + 0.1 * safeW;
 }
 
 export interface LabelLayoutOptionDef {

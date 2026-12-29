@@ -3395,10 +3395,7 @@ export function createVideoStudioEngine(
         roofAspect,
         false
       );
-      const poleHForFlag = Math.max(
-        actualPoleH,
-        computeRooftopFlagPoleHeight(shaftW, fitted.height, flagSizeScale)
-      );
+      const poleHForFlag = computeRooftopFlagPoleHeight(shaftW, fitted.height, flagSizeScale);
       return { fitted, poleHForFlag };
     };
 
@@ -3595,8 +3592,10 @@ export function createVideoStudioEngine(
     const rankZScale = topRankPos.extrusionDepth / 0.28;
     const rankH = actualRankScale;
     const rankPosX = topRankPos.posX;
-    const rankBaseY = topRankPos.posY;
     const rankPosZ = topRankPos.posZ;
+    // Real top surface of pillar body inside topAssembly local space:
+    // boldTiles has no capPlate so shaft top is y = 0; non-bold themes have capPlate (h=0.04) centered at 0.08 (cash) / 0.125 (other).
+    const pillarTopLocalY = isBoldTiles ? 0 : isCashTheme ? 0.1 : 0.145;
 
     const rank3DLine = createPooledText3DLine(
       rankGlyphCache,
@@ -3609,7 +3608,7 @@ export function createVideoStudioEngine(
     rank3DLine.group.position.set(trendLayout.rankOffsetX, 0, 0);
 
     const rankFloatGroup = new THREE.Group();
-    rankFloatGroup.position.set(rankPosX, rankBaseY, rankPosZ);
+    rankFloatGroup.position.set(rankPosX, 0, rankPosZ);
     rankFloatGroup.rotation.set(0, 0, 0);
     if (rankOutlineGlyphCache && rankPal.showOutline) {
       const rankOutlineMat = new THREE.MeshBasicMaterial({
@@ -3673,8 +3672,31 @@ export function createVideoStudioEngine(
     if (rankStyleCfg.glowStrength <= 5 || (rankNum > 3 && rankStyleCfg.glowStrength < 40)) {
       markCrispOverlaySubtree(rank3DLine.group);
     }
+    const rankBounds = new THREE.Box3();
+    rankFloatGroup.updateMatrixWorld(true);
+    const expandVisibleRankMesh = (obj: THREE.Object3D) => {
+      if (!obj.visible) return;
+      if (obj instanceof THREE.Mesh && obj.geometry) {
+        obj.geometry.computeBoundingBox();
+        if (obj.geometry.boundingBox) {
+          rankBounds.expandByObject(obj);
+        }
+      }
+      for (const child of obj.children) {
+        expandVisibleRankMesh(child);
+      }
+    };
+    for (const child of rankFloatGroup.children) {
+      expandVisibleRankMesh(child);
+    }
+    const rankMinLocalY = !rankBounds.isEmpty() && Number.isFinite(rankBounds.min.y)
+      ? rankBounds.min.y
+      : 0;
+    const rankBaseY = pillarTopLocalY + 0.01 - rankMinLocalY;
+    rankFloatGroup.position.set(rankPosX, rankBaseY, rankPosZ);
     rankFloatGroup.visible = rankStyleCfg.style === 'top3d' && hasRankBadge;
-    displayHeadGroup.add(rankFloatGroup);
+    // Parent directly to topAssembly (not displayHeadGroup) so headLift never floats the rank number off the pillar top.
+    topAssembly.add(rankFloatGroup);
 
     const legacyCardLayout = getCalloutCardLayout(
       hasCallout,
@@ -4866,6 +4888,8 @@ export function createVideoStudioEngine(
         settings: entranceSettings,
         layoutMaxSpan: layoutBounds.maxSpan,
         labelStackHeight: rec.labelStackHeight,
+        arrivalTime: activeTl.slotStarts[i],
+        timelineStart: 0,
       })
     );
 

@@ -299,79 +299,83 @@ export const PillarEntranceSection: React.FC<PillarEntranceSectionProps> = ({
         />
       </div>
 
-      {/* Duration */}
-      <div>
-        <div className="flex justify-between text-[11px] mb-1">
-          <label htmlFor={durId} className="text-zinc-400 font-medium">
-            Duration
-          </label>
-          <span className="text-zinc-200 tabular-nums">{settings.duration.toFixed(2)} s</span>
-        </div>
-        <input
-          id={durId}
-          data-testid="entrance-duration-slider"
-          type="range"
-          min={0.4}
-          max={3.0}
-          step={0.05}
-          value={settings.duration}
-          onChange={(e) =>
-            onPatchConfig({ pillarEntranceDuration: parseFloat(e.target.value) })
-          }
-          className="w-full accent-amber-400"
-        />
-      </div>
-
-      {/* Trigger Timing & Group Stagger */}
-      <div className="flex flex-col gap-2.5">
-        <div>
-          <div className="flex justify-between text-[11px] mb-1">
-            <label htmlFor={leadId} className="text-zinc-400 font-medium">
-              Trigger before camera
-            </label>
-            <span className="text-zinc-200 tabular-nums">
-              {settings.triggerLeadSec.toFixed(1)} s
-            </span>
+      {settings.mode !== 'growUntilCamera' && (
+        <>
+          {/* Duration */}
+          <div>
+            <div className="flex justify-between text-[11px] mb-1">
+              <label htmlFor={durId} className="text-zinc-400 font-medium">
+                Duration
+              </label>
+              <span className="text-zinc-200 tabular-nums">{settings.duration.toFixed(2)} s</span>
+            </div>
+            <input
+              id={durId}
+              data-testid="entrance-duration-slider"
+              type="range"
+              min={0.4}
+              max={3.0}
+              step={0.05}
+              value={settings.duration}
+              onChange={(e) =>
+                onPatchConfig({ pillarEntranceDuration: parseFloat(e.target.value) })
+              }
+              className="w-full accent-amber-400"
+            />
           </div>
-          <input
-            id={leadId}
-            data-testid="entrance-lead-slider"
-            type="range"
-            min={0}
-            max={4.0}
-            step={0.1}
-            value={settings.triggerLeadSec}
-            onChange={(e) =>
-              onPatchConfig({ pillarEntranceTriggerLeadSec: parseFloat(e.target.value) })
-            }
-            className="w-full accent-amber-400"
-          />
-        </div>
 
-        <div>
-          <div className="flex justify-between text-[11px] mb-1">
-            <label htmlFor={staggerId} className="text-zinc-400 font-medium">
-              Group stagger
-            </label>
-            <span className="text-zinc-200 tabular-nums">
-              {settings.staggerSec.toFixed(2)} s
-            </span>
+          {/* Trigger Timing & Group Stagger */}
+          <div className="flex flex-col gap-2.5">
+            <div>
+              <div className="flex justify-between text-[11px] mb-1">
+                <label htmlFor={leadId} className="text-zinc-400 font-medium">
+                  Trigger before camera
+                </label>
+                <span className="text-zinc-200 tabular-nums">
+                  {settings.triggerLeadSec.toFixed(1)} s
+                </span>
+              </div>
+              <input
+                id={leadId}
+                data-testid="entrance-lead-slider"
+                type="range"
+                min={0}
+                max={4.0}
+                step={0.1}
+                value={settings.triggerLeadSec}
+                onChange={(e) =>
+                  onPatchConfig({ pillarEntranceTriggerLeadSec: parseFloat(e.target.value) })
+                }
+                className="w-full accent-amber-400"
+              />
+            </div>
+
+            <div>
+              <div className="flex justify-between text-[11px] mb-1">
+                <label htmlFor={staggerId} className="text-zinc-400 font-medium">
+                  Group stagger
+                </label>
+                <span className="text-zinc-200 tabular-nums">
+                  {settings.staggerSec.toFixed(2)} s
+                </span>
+              </div>
+              <input
+                id={staggerId}
+                data-testid="entrance-stagger-slider"
+                type="range"
+                min={0}
+                max={0.8}
+                step={0.05}
+                value={settings.staggerSec}
+                onChange={(e) =>
+                  onPatchConfig({ pillarEntranceStaggerSec: parseFloat(e.target.value) })
+                }
+                className="w-full accent-amber-400"
+              />
+            </div>
           </div>
-          <input
-            id={staggerId}
-            data-testid="entrance-stagger-slider"
-            type="range"
-            min={0}
-            max={0.8}
-            step={0.05}
-            value={settings.staggerSec}
-            onChange={(e) =>
-              onPatchConfig({ pillarEntranceStaggerSec: parseFloat(e.target.value) })
-            }
-            className="w-full accent-amber-400"
-          />
-        </div>
-      </div>
+        </>
+      )}
     </div>
   );
 };
