@@ -2,6 +2,7 @@ import React, { useEffect, useId, useRef, useState } from 'react';
 import {
   AlertTriangle,
   ChevronDown,
+  Layers,
   Palette,
   RotateCcw,
   Shuffle,
@@ -13,16 +14,20 @@ import type {
   PillarGraniteVariant,
   PillarMarbleVariant,
   PillarMetalVariant,
+  PillarReliefTextureId,
   PillarSolidFinish,
   PillarStyleId,
   VideoTemplateConfig,
 } from '../types/template';
 import {
+  DEFAULT_PILLAR_RELIEF_DEPTH,
+  DEFAULT_PILLAR_RELIEF_TEXTURE,
   FLOOR_STYLES,
   GRANITE_VARIANT_OPTIONS,
   LOOK_PRESETS,
   MARBLE_VARIANT_OPTIONS,
   METAL_VARIANT_OPTIONS,
+  PILLAR_RELIEF_TEXTURE_OPTIONS,
   PILLAR_STYLES,
   SOLID_FINISH_OPTIONS,
   buildRandomLookPatch,
@@ -301,14 +306,36 @@ export const LookStylePicker: React.FC<LookStylePickerProps> = ({
   const currentPillar = look.pillarDef;
 
   const [openMenu, setOpenMenu] = useState<'floor' | 'pillar' | null>(null);
+  const [edgeDetailsOpen, setEdgeDetailsOpen] = useState(false);
   const containerRef = useRef<HTMLDivElement | null>(null);
   const reflectionId = useId();
   const roughnessId = useId();
   const metalnessId = useId();
   const texScaleId = useId();
   const microDetailId = useId();
+  const reliefTexId = useId();
+  const reliefDepthId = useId();
   const accentId = useId();
   const secondaryId = useId();
+  const bevelToggleId = useId();
+  const bevelSizeId = useId();
+  const wearToggleId = useId();
+  const wearStrengthId = useId();
+  const grimeToggleId = useId();
+  const grimeStrengthId = useId();
+  const grimeHeightId = useId();
+  const topCapToggleId = useId();
+  const topCapStrengthId = useId();
+
+  const edgeBevelOn = Boolean(config.pillarEdgeBevelEnabled);
+  const edgeBevelSize = config.pillarEdgeBevelSize ?? 0.8;
+  const edgeWearOn = Boolean(config.pillarEdgeWearEnabled);
+  const edgeWearStrength = config.pillarEdgeWearStrength ?? 45;
+  const baseGrimeOn = Boolean(config.pillarBaseGrimeEnabled);
+  const baseGrimeStrength = config.pillarBaseGrimeStrength ?? 45;
+  const baseGrimeHeight = config.pillarBaseGrimeHeight ?? 18;
+  const topCapOn = Boolean(config.pillarTopCapDetailEnabled);
+  const topCapStrength = config.pillarTopCapDetailStrength ?? 55;
 
   useEffect(() => {
     if (!openMenu) return;
@@ -404,6 +431,8 @@ export const LookStylePicker: React.FC<LookStylePickerProps> = ({
                     pillarRoughnessOffset: 0,
                     pillarMetalnessOffset: 0,
                     pillarTextureScale: 1.0,
+                    pillarReliefTexture: DEFAULT_PILLAR_RELIEF_TEXTURE,
+                    pillarReliefDepth: DEFAULT_PILLAR_RELIEF_DEPTH,
                     ...(preset.pillarMetalVariant
                       ? { pillarMetalVariant: preset.pillarMetalVariant }
                       : {}),
@@ -715,6 +744,237 @@ export const LookStylePicker: React.FC<LookStylePickerProps> = ({
         </div>
       )}
 
+      {/* Collapsible Edge details */}
+      <div
+        className="rounded-lg border border-zinc-800 bg-[#09090b] overflow-hidden"
+        data-testid="pillar-edge-details-section"
+      >
+        <button
+          type="button"
+          aria-expanded={edgeDetailsOpen}
+          data-testid="pillar-edge-details-toggle"
+          onClick={() => setEdgeDetailsOpen((prev) => !prev)}
+          className="w-full flex items-center justify-between gap-2 px-2.5 py-2 text-left text-[11px] font-semibold text-zinc-200 hover:bg-zinc-900/80 transition-colors"
+        >
+          <span className="flex items-center gap-1.5">
+            <Layers className="w-3.5 h-3.5 text-sky-400" />
+            <span>Edge details</span>
+          </span>
+          <ChevronDown
+            className={`w-3.5 h-3.5 text-zinc-400 shrink-0 transition-transform ${
+              edgeDetailsOpen ? 'rotate-180' : ''
+            }`}
+          />
+        </button>
+
+        {edgeDetailsOpen && (
+          <div className="border-t border-zinc-800/80 p-2.5 flex flex-col gap-2.5">
+            {/* 1. Edge bevel */}
+            <div className="flex flex-col gap-1">
+              <div className="flex items-center justify-between gap-2 text-[11px]">
+                <label
+                  htmlFor={bevelToggleId}
+                  className="flex items-center gap-1.5 text-zinc-300 cursor-pointer select-none"
+                >
+                  <input
+                    id={bevelToggleId}
+                    data-testid="edge-bevel-checkbox"
+                    type="checkbox"
+                    checked={edgeBevelOn}
+                    onChange={(e) =>
+                      onPatchConfig({
+                        pillarEdgeBevelEnabled: e.target.checked,
+                        ...(config.pillarEdgeBevelSize === undefined
+                          ? { pillarEdgeBevelSize: 0.8 }
+                          : {}),
+                      })
+                    }
+                    className="accent-sky-400 w-3.5 h-3.5"
+                  />
+                  <span>Edge bevel</span>
+                </label>
+                <span className="text-zinc-200 tabular-nums font-medium">
+                  {edgeBevelSize.toFixed(1)}%
+                </span>
+              </div>
+              <input
+                id={bevelSizeId}
+                data-testid="edge-bevel-slider"
+                aria-label="Edge bevel size"
+                type="range"
+                min={0.3}
+                max={2.0}
+                step={0.1}
+                disabled={!edgeBevelOn}
+                value={edgeBevelSize}
+                onChange={(e) =>
+                  onPatchConfig({ pillarEdgeBevelSize: parseFloat(e.target.value) })
+                }
+                className="w-full accent-sky-400 disabled:opacity-40"
+              />
+            </div>
+
+            {/* 2. Edge wear */}
+            <div className="flex flex-col gap-1">
+              <div className="flex items-center justify-between gap-2 text-[11px]">
+                <label
+                  htmlFor={wearToggleId}
+                  className="flex items-center gap-1.5 text-zinc-300 cursor-pointer select-none"
+                >
+                  <input
+                    id={wearToggleId}
+                    data-testid="edge-wear-checkbox"
+                    type="checkbox"
+                    checked={edgeWearOn}
+                    onChange={(e) =>
+                      onPatchConfig({
+                        pillarEdgeWearEnabled: e.target.checked,
+                        ...(config.pillarEdgeWearStrength === undefined
+                          ? { pillarEdgeWearStrength: 45 }
+                          : {}),
+                      })
+                    }
+                    className="accent-sky-400 w-3.5 h-3.5"
+                  />
+                  <span>Edge wear</span>
+                </label>
+                <span className="text-zinc-200 tabular-nums font-medium">
+                  {Math.round(edgeWearStrength)}%
+                </span>
+              </div>
+              <input
+                id={wearStrengthId}
+                data-testid="edge-wear-slider"
+                aria-label="Edge wear strength"
+                type="range"
+                min={0}
+                max={100}
+                step={5}
+                disabled={!edgeWearOn}
+                value={edgeWearStrength}
+                onChange={(e) =>
+                  onPatchConfig({ pillarEdgeWearStrength: parseFloat(e.target.value) })
+                }
+                className="w-full accent-sky-400 disabled:opacity-40"
+              />
+            </div>
+
+            {/* 3. Base grime */}
+            <div className="flex flex-col gap-1">
+              <div className="flex items-center justify-between gap-2 text-[11px]">
+                <label
+                  htmlFor={grimeToggleId}
+                  className="flex items-center gap-1.5 text-zinc-300 cursor-pointer select-none"
+                >
+                  <input
+                    id={grimeToggleId}
+                    data-testid="base-grime-checkbox"
+                    type="checkbox"
+                    checked={baseGrimeOn}
+                    onChange={(e) =>
+                      onPatchConfig({
+                        pillarBaseGrimeEnabled: e.target.checked,
+                        ...(config.pillarBaseGrimeStrength === undefined
+                          ? { pillarBaseGrimeStrength: 45 }
+                          : {}),
+                        ...(config.pillarBaseGrimeHeight === undefined
+                          ? { pillarBaseGrimeHeight: 18 }
+                          : {}),
+                      })
+                    }
+                    className="accent-sky-400 w-3.5 h-3.5"
+                  />
+                  <span>Base grime</span>
+                </label>
+                <span className="text-zinc-200 tabular-nums font-medium">
+                  {Math.round(baseGrimeStrength)}%
+                </span>
+              </div>
+              <input
+                id={grimeStrengthId}
+                data-testid="base-grime-strength-slider"
+                aria-label="Base grime strength"
+                type="range"
+                min={0}
+                max={100}
+                step={5}
+                disabled={!baseGrimeOn}
+                value={baseGrimeStrength}
+                onChange={(e) =>
+                  onPatchConfig({ pillarBaseGrimeStrength: parseFloat(e.target.value) })
+                }
+                className="w-full accent-sky-400 disabled:opacity-40"
+              />
+              <div className="flex items-center justify-between text-[10px]">
+                <label htmlFor={grimeHeightId} className="text-zinc-400">
+                  Fade height
+                </label>
+                <span className="text-zinc-300 tabular-nums">{Math.round(baseGrimeHeight)}%</span>
+              </div>
+              <input
+                id={grimeHeightId}
+                data-testid="base-grime-height-slider"
+                type="range"
+                min={5}
+                max={50}
+                step={1}
+                disabled={!baseGrimeOn}
+                value={baseGrimeHeight}
+                onChange={(e) =>
+                  onPatchConfig({ pillarBaseGrimeHeight: parseFloat(e.target.value) })
+                }
+                className="w-full accent-sky-400 disabled:opacity-40"
+              />
+            </div>
+
+            {/* 4. Top cap detail */}
+            <div className="flex flex-col gap-1">
+              <div className="flex items-center justify-between gap-2 text-[11px]">
+                <label
+                  htmlFor={topCapToggleId}
+                  className="flex items-center gap-1.5 text-zinc-300 cursor-pointer select-none"
+                >
+                  <input
+                    id={topCapToggleId}
+                    data-testid="top-cap-detail-checkbox"
+                    type="checkbox"
+                    checked={topCapOn}
+                    onChange={(e) =>
+                      onPatchConfig({
+                        pillarTopCapDetailEnabled: e.target.checked,
+                        ...(config.pillarTopCapDetailStrength === undefined
+                          ? { pillarTopCapDetailStrength: 55 }
+                          : {}),
+                      })
+                    }
+                    className="accent-sky-400 w-3.5 h-3.5"
+                  />
+                  <span>Top cap detail</span>
+                </label>
+                <span className="text-zinc-200 tabular-nums font-medium">
+                  {Math.round(topCapStrength)}%
+                </span>
+              </div>
+              <input
+                id={topCapStrengthId}
+                data-testid="top-cap-detail-slider"
+                aria-label="Top cap detail strength"
+                type="range"
+                min={0}
+                max={100}
+                step={5}
+                disabled={!topCapOn}
+                value={topCapStrength}
+                onChange={(e) =>
+                  onPatchConfig({ pillarTopCapDetailStrength: parseFloat(e.target.value) })
+                }
+                className="w-full accent-sky-400 disabled:opacity-40"
+              />
+            </div>
+          </div>
+        )}
+      </div>
+
       {/* Material Tuning Sliders: Roughness offset, Metalness offset, Texture scale */}
       <div className="flex flex-col gap-2 bg-[#09090b] border border-zinc-800 rounded-lg p-2.5">
         <div>
@@ -803,6 +1063,55 @@ export const LookStylePicker: React.FC<LookStylePickerProps> = ({
             onChange={(e) => onPatchConfig({ pillarMicroDetail: Number(e.target.value) })}
             className="w-full accent-sky-400 cursor-pointer"
           />
+        </div>
+
+        <div className="pt-1 border-t border-zinc-800/80 flex flex-col gap-2">
+          <div>
+            <div className="flex items-center justify-between mb-1 text-[11px]">
+              <label htmlFor={reliefTexId} className="text-zinc-400 font-medium">
+                3D Texture (High Mode)
+              </label>
+            </div>
+            <select
+              id={reliefTexId}
+              data-testid="pillar-relief-texture-select"
+              value={look.pillarReliefTexture}
+              onChange={(e) =>
+                onPatchConfig({ pillarReliefTexture: e.target.value as PillarReliefTextureId })
+              }
+              className="w-full bg-[#121215] border border-zinc-700/80 rounded-md px-2 py-1 text-[11px] text-zinc-100 focus:outline-none focus:border-zinc-500 cursor-pointer"
+            >
+              {PILLAR_RELIEF_TEXTURE_OPTIONS.map((opt) => (
+                <option key={opt.id} value={opt.id}>
+                  {opt.label}
+                </option>
+              ))}
+            </select>
+          </div>
+
+          {look.pillarReliefTexture !== 'off' && (
+            <div>
+              <div className="flex items-center justify-between mb-0.5 text-[11px]">
+                <label htmlFor={reliefDepthId} className="text-zinc-400 font-medium">
+                  3D Relief Depth
+                </label>
+                <span className="text-zinc-200 font-semibold tabular-nums" data-testid="pillar-relief-depth-value">
+                  {Math.round(look.pillarReliefDepth)}%
+                </span>
+              </div>
+              <input
+                id={reliefDepthId}
+                data-testid="pillar-relief-depth-slider"
+                type="range"
+                min={0}
+                max={200}
+                step={5}
+                value={look.pillarReliefDepth}
+                onChange={(e) => onPatchConfig({ pillarReliefDepth: Number(e.target.value) })}
+                className="w-full accent-[#dc2626] cursor-pointer"
+              />
+            </div>
+          )}
         </div>
       </div>
 

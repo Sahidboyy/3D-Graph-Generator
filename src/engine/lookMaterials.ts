@@ -4,6 +4,7 @@ import type {
   PillarGraniteVariant,
   PillarMarbleVariant,
   PillarMetalVariant,
+  PillarReliefTextureId,
   PillarSolidFinish,
   PillarStyleId,
   PreviewQuality,
@@ -15,6 +16,8 @@ import {
   DEFAULT_PILLAR_MARBLE_VARIANT,
   DEFAULT_PILLAR_METAL_VARIANT,
   DEFAULT_PILLAR_MICRO_DETAIL,
+  DEFAULT_PILLAR_RELIEF_DEPTH,
+  DEFAULT_PILLAR_RELIEF_TEXTURE,
   DEFAULT_PILLAR_SOLID_FINISH,
   FLOOR_STYLE_MAP,
   METAL_VARIANT_OPTIONS,
@@ -274,7 +277,12 @@ export interface PhotoPbrUrlSet {
   normal: string; // OpenGL normal map (nor_gl)
   rough: string;
   ao: string;
+  arm: string; // Packed AO (R) / Roughness (G) / Metalness (B)
+  disp: string; // Height / displacement map
   normalScale: number;
+  pomDepth: number; // Parallax depth in UV units
+  dispScale: number; // World-unit geometric displacement amplitude
+  isMetal?: boolean;
 }
 
 /**
@@ -287,7 +295,11 @@ export const PILLAR_PHOTO_PBR_SETS: Partial<Record<PillarStyleId, PhotoPbrUrlSet
     normal: 'https://dl.polyhaven.org/file/ph-assets/Textures/jpg/1k/granite_tile/granite_tile_nor_gl_1k.jpg',
     rough: 'https://dl.polyhaven.org/file/ph-assets/Textures/jpg/1k/granite_tile/granite_tile_rough_1k.jpg',
     ao: 'https://dl.polyhaven.org/file/ph-assets/Textures/jpg/1k/granite_tile/granite_tile_ao_1k.jpg',
-    normalScale: 1.55,
+    arm: 'https://dl.polyhaven.org/file/ph-assets/Textures/jpg/1k/granite_tile/granite_tile_arm_1k.jpg',
+    disp: 'https://dl.polyhaven.org/file/ph-assets/Textures/jpg/1k/granite_tile/granite_tile_disp_1k.jpg',
+    normalScale: 2.0,
+    pomDepth: 0.05,
+    dispScale: 0.12,
   },
   marble: {
     assetId: 'marble_01',
@@ -295,7 +307,11 @@ export const PILLAR_PHOTO_PBR_SETS: Partial<Record<PillarStyleId, PhotoPbrUrlSet
     normal: 'https://dl.polyhaven.org/file/ph-assets/Textures/jpg/1k/marble_01/marble_01_nor_gl_1k.jpg',
     rough: 'https://dl.polyhaven.org/file/ph-assets/Textures/jpg/1k/marble_01/marble_01_rough_1k.jpg',
     ao: 'https://dl.polyhaven.org/file/ph-assets/Textures/jpg/1k/marble_01/marble_01_ao_1k.jpg',
-    normalScale: 1.2,
+    arm: 'https://dl.polyhaven.org/file/ph-assets/Textures/jpg/1k/marble_01/marble_01_arm_1k.jpg',
+    disp: 'https://dl.polyhaven.org/file/ph-assets/Textures/jpg/1k/marble_01/marble_01_disp_1k.jpg',
+    normalScale: 2.0,
+    pomDepth: 0.05,
+    dispScale: 0.12,
   },
   concrete: {
     assetId: 'concrete',
@@ -303,7 +319,11 @@ export const PILLAR_PHOTO_PBR_SETS: Partial<Record<PillarStyleId, PhotoPbrUrlSet
     normal: 'https://dl.polyhaven.org/file/ph-assets/Textures/jpg/1k/concrete/concrete_nor_gl_1k.jpg',
     rough: 'https://dl.polyhaven.org/file/ph-assets/Textures/jpg/1k/concrete/concrete_rough_1k.jpg',
     ao: 'https://dl.polyhaven.org/file/ph-assets/Textures/jpg/1k/concrete/concrete_ao_1k.jpg',
-    normalScale: 1.6,
+    arm: 'https://dl.polyhaven.org/file/ph-assets/Textures/jpg/1k/concrete/concrete_arm_1k.jpg',
+    disp: 'https://dl.polyhaven.org/file/ph-assets/Textures/jpg/1k/concrete/concrete_disp_1k.jpg',
+    normalScale: 2.0,
+    pomDepth: 0.05,
+    dispScale: 0.12,
   },
   brushedSteel: {
     assetId: 'metal_plate_02',
@@ -311,7 +331,12 @@ export const PILLAR_PHOTO_PBR_SETS: Partial<Record<PillarStyleId, PhotoPbrUrlSet
     normal: 'https://dl.polyhaven.org/file/ph-assets/Textures/jpg/1k/metal_plate_02/metal_plate_02_nor_gl_1k.jpg',
     rough: 'https://dl.polyhaven.org/file/ph-assets/Textures/jpg/1k/metal_plate_02/metal_plate_02_rough_1k.jpg',
     ao: 'https://dl.polyhaven.org/file/ph-assets/Textures/jpg/1k/metal_plate_02/metal_plate_02_ao_1k.jpg',
+    arm: 'https://dl.polyhaven.org/file/ph-assets/Textures/jpg/1k/metal_plate_02/metal_plate_02_arm_1k.jpg',
+    disp: 'https://dl.polyhaven.org/file/ph-assets/Textures/jpg/1k/metal_plate_02/metal_plate_02_disp_1k.jpg',
     normalScale: 1.2,
+    pomDepth: 0.015,
+    dispScale: 0.03,
+    isMetal: true,
   },
   polishedMetal: {
     assetId: 'metal_plate',
@@ -319,7 +344,12 @@ export const PILLAR_PHOTO_PBR_SETS: Partial<Record<PillarStyleId, PhotoPbrUrlSet
     normal: 'https://dl.polyhaven.org/file/ph-assets/Textures/jpg/1k/metal_plate/metal_plate_nor_gl_1k.jpg',
     rough: 'https://dl.polyhaven.org/file/ph-assets/Textures/jpg/1k/metal_plate/metal_plate_rough_1k.jpg',
     ao: 'https://dl.polyhaven.org/file/ph-assets/Textures/jpg/1k/metal_plate/metal_plate_ao_1k.jpg',
-    normalScale: 1.15,
+    arm: 'https://dl.polyhaven.org/file/ph-assets/Textures/jpg/1k/metal_plate/metal_plate_arm_1k.jpg',
+    disp: 'https://dl.polyhaven.org/file/ph-assets/Textures/jpg/1k/metal_plate/metal_plate_disp_1k.jpg',
+    normalScale: 0.6,
+    pomDepth: 0.015,
+    dispScale: 0.03,
+    isMetal: true,
   },
   grayTiles: {
     assetId: 'large_grey_tiles',
@@ -327,7 +357,11 @@ export const PILLAR_PHOTO_PBR_SETS: Partial<Record<PillarStyleId, PhotoPbrUrlSet
     normal: 'https://dl.polyhaven.org/file/ph-assets/Textures/jpg/1k/large_grey_tiles/large_grey_tiles_nor_gl_1k.jpg',
     rough: 'https://dl.polyhaven.org/file/ph-assets/Textures/jpg/1k/large_grey_tiles/large_grey_tiles_rough_1k.jpg',
     ao: 'https://dl.polyhaven.org/file/ph-assets/Textures/jpg/1k/large_grey_tiles/large_grey_tiles_ao_1k.jpg',
-    normalScale: 1.25,
+    arm: 'https://dl.polyhaven.org/file/ph-assets/Textures/jpg/1k/large_grey_tiles/large_grey_tiles_arm_1k.jpg',
+    disp: 'https://dl.polyhaven.org/file/ph-assets/Textures/jpg/1k/large_grey_tiles/large_grey_tiles_disp_1k.jpg',
+    normalScale: 2.4,
+    pomDepth: 0.06,
+    dispScale: 0.1,
   },
   redGranite: {
     assetId: 'red_sandstone_tiles',
@@ -335,7 +369,11 @@ export const PILLAR_PHOTO_PBR_SETS: Partial<Record<PillarStyleId, PhotoPbrUrlSet
     normal: 'https://dl.polyhaven.org/file/ph-assets/Textures/jpg/1k/red_sandstone_tiles/red_sandstone_tiles_nor_gl_1k.jpg',
     rough: 'https://dl.polyhaven.org/file/ph-assets/Textures/jpg/1k/red_sandstone_tiles/red_sandstone_tiles_rough_1k.jpg',
     ao: 'https://dl.polyhaven.org/file/ph-assets/Textures/jpg/1k/red_sandstone_tiles/red_sandstone_tiles_ao_1k.jpg',
-    normalScale: 1.55,
+    arm: 'https://dl.polyhaven.org/file/ph-assets/Textures/jpg/1k/red_sandstone_tiles/red_sandstone_tiles_arm_1k.jpg',
+    disp: 'https://dl.polyhaven.org/file/ph-assets/Textures/jpg/1k/red_sandstone_tiles/red_sandstone_tiles_disp_1k.jpg',
+    normalScale: 2.0,
+    pomDepth: 0.05,
+    dispScale: 0.12,
   },
   blackMarble: {
     assetId: 'slate_floor',
@@ -343,7 +381,11 @@ export const PILLAR_PHOTO_PBR_SETS: Partial<Record<PillarStyleId, PhotoPbrUrlSet
     normal: 'https://dl.polyhaven.org/file/ph-assets/Textures/jpg/1k/slate_floor/slate_floor_nor_gl_1k.jpg',
     rough: 'https://dl.polyhaven.org/file/ph-assets/Textures/jpg/1k/slate_floor/slate_floor_rough_1k.jpg',
     ao: 'https://dl.polyhaven.org/file/ph-assets/Textures/jpg/1k/slate_floor/slate_floor_ao_1k.jpg',
-    normalScale: 1.2,
+    arm: 'https://dl.polyhaven.org/file/ph-assets/Textures/jpg/1k/slate_floor/slate_floor_arm_1k.jpg',
+    disp: 'https://dl.polyhaven.org/file/ph-assets/Textures/jpg/1k/slate_floor/slate_floor_disp_1k.jpg',
+    normalScale: 2.0,
+    pomDepth: 0.05,
+    dispScale: 0.12,
   },
   terrazzo: {
     assetId: 'terrazzo_tiles',
@@ -351,7 +393,11 @@ export const PILLAR_PHOTO_PBR_SETS: Partial<Record<PillarStyleId, PhotoPbrUrlSet
     normal: 'https://dl.polyhaven.org/file/ph-assets/Textures/jpg/1k/terrazzo_tiles/terrazzo_tiles_nor_gl_1k.jpg',
     rough: 'https://dl.polyhaven.org/file/ph-assets/Textures/jpg/1k/terrazzo_tiles/terrazzo_tiles_rough_1k.jpg',
     ao: 'https://dl.polyhaven.org/file/ph-assets/Textures/jpg/1k/terrazzo_tiles/terrazzo_tiles_ao_1k.jpg',
-    normalScale: 1.2,
+    arm: 'https://dl.polyhaven.org/file/ph-assets/Textures/jpg/1k/terrazzo_tiles/terrazzo_tiles_arm_1k.jpg',
+    disp: 'https://dl.polyhaven.org/file/ph-assets/Textures/jpg/1k/terrazzo_tiles/terrazzo_tiles_disp_1k.jpg',
+    normalScale: 2.4,
+    pomDepth: 0.06,
+    dispScale: 0.1,
   },
   basalt: {
     assetId: 'volcanic_rock_tiles',
@@ -359,7 +405,11 @@ export const PILLAR_PHOTO_PBR_SETS: Partial<Record<PillarStyleId, PhotoPbrUrlSet
     normal: 'https://dl.polyhaven.org/file/ph-assets/Textures/jpg/1k/volcanic_rock_tiles/volcanic_rock_tiles_nor_gl_1k.jpg',
     rough: 'https://dl.polyhaven.org/file/ph-assets/Textures/jpg/1k/volcanic_rock_tiles/volcanic_rock_tiles_rough_1k.jpg',
     ao: 'https://dl.polyhaven.org/file/ph-assets/Textures/jpg/1k/volcanic_rock_tiles/volcanic_rock_tiles_ao_1k.jpg',
-    normalScale: 1.55,
+    arm: 'https://dl.polyhaven.org/file/ph-assets/Textures/jpg/1k/volcanic_rock_tiles/volcanic_rock_tiles_arm_1k.jpg',
+    disp: 'https://dl.polyhaven.org/file/ph-assets/Textures/jpg/1k/volcanic_rock_tiles/volcanic_rock_tiles_disp_1k.jpg',
+    normalScale: 2.0,
+    pomDepth: 0.05,
+    dispScale: 0.12,
   },
   sandstone: {
     assetId: 'sandstone_blocks_04',
@@ -367,7 +417,11 @@ export const PILLAR_PHOTO_PBR_SETS: Partial<Record<PillarStyleId, PhotoPbrUrlSet
     normal: 'https://dl.polyhaven.org/file/ph-assets/Textures/jpg/1k/sandstone_blocks_04/sandstone_blocks_04_nor_gl_1k.jpg',
     rough: 'https://dl.polyhaven.org/file/ph-assets/Textures/jpg/1k/sandstone_blocks_04/sandstone_blocks_04_rough_1k.jpg',
     ao: 'https://dl.polyhaven.org/file/ph-assets/Textures/jpg/1k/sandstone_blocks_04/sandstone_blocks_04_ao_1k.jpg',
-    normalScale: 1.45,
+    arm: 'https://dl.polyhaven.org/file/ph-assets/Textures/jpg/1k/sandstone_blocks_04/sandstone_blocks_04_arm_1k.jpg',
+    disp: 'https://dl.polyhaven.org/file/ph-assets/Textures/jpg/1k/sandstone_blocks_04/sandstone_blocks_04_disp_1k.jpg',
+    normalScale: 2.0,
+    pomDepth: 0.05,
+    dispScale: 0.12,
   },
   rustedMetal: {
     assetId: 'rusty_metal_04',
@@ -375,7 +429,12 @@ export const PILLAR_PHOTO_PBR_SETS: Partial<Record<PillarStyleId, PhotoPbrUrlSet
     normal: 'https://dl.polyhaven.org/file/ph-assets/Textures/jpg/1k/rusty_metal_04/rusty_metal_04_nor_gl_1k.jpg',
     rough: 'https://dl.polyhaven.org/file/ph-assets/Textures/jpg/1k/rusty_metal_04/rusty_metal_04_rough_1k.jpg',
     ao: 'https://dl.polyhaven.org/file/ph-assets/Textures/jpg/1k/rusty_metal_04/rusty_metal_04_ao_1k.jpg',
-    normalScale: 1.45,
+    arm: 'https://dl.polyhaven.org/file/ph-assets/Textures/jpg/1k/rusty_metal_04/rusty_metal_04_arm_1k.jpg',
+    disp: 'https://dl.polyhaven.org/file/ph-assets/Textures/jpg/1k/rusty_metal_04/rusty_metal_04_disp_1k.jpg',
+    normalScale: 1.2,
+    pomDepth: 0.015,
+    dispScale: 0.03,
+    isMetal: true,
   },
   patinaCopper: {
     assetId: 'green_metal_rust',
@@ -383,7 +442,12 @@ export const PILLAR_PHOTO_PBR_SETS: Partial<Record<PillarStyleId, PhotoPbrUrlSet
     normal: 'https://dl.polyhaven.org/file/ph-assets/Textures/jpg/1k/green_metal_rust/green_metal_rust_nor_gl_1k.jpg',
     rough: 'https://dl.polyhaven.org/file/ph-assets/Textures/jpg/1k/green_metal_rust/green_metal_rust_rough_1k.jpg',
     ao: 'https://dl.polyhaven.org/file/ph-assets/Textures/jpg/1k/green_metal_rust/green_metal_rust_ao_1k.jpg',
-    normalScale: 1.25,
+    arm: 'https://dl.polyhaven.org/file/ph-assets/Textures/jpg/1k/green_metal_rust/green_metal_rust_arm_1k.jpg',
+    disp: 'https://dl.polyhaven.org/file/ph-assets/Textures/jpg/1k/green_metal_rust/green_metal_rust_disp_1k.jpg',
+    normalScale: 1.2,
+    pomDepth: 0.015,
+    dispScale: 0.03,
+    isMetal: true,
   },
   darkWood: {
     assetId: 'dark_wood',
@@ -391,7 +455,11 @@ export const PILLAR_PHOTO_PBR_SETS: Partial<Record<PillarStyleId, PhotoPbrUrlSet
     normal: 'https://dl.polyhaven.org/file/ph-assets/Textures/jpg/1k/dark_wood/dark_wood_nor_gl_1k.jpg',
     rough: 'https://dl.polyhaven.org/file/ph-assets/Textures/jpg/1k/dark_wood/dark_wood_rough_1k.jpg',
     ao: 'https://dl.polyhaven.org/file/ph-assets/Textures/jpg/1k/dark_wood/dark_wood_ao_1k.jpg',
-    normalScale: 1.2,
+    arm: 'https://dl.polyhaven.org/file/ph-assets/Textures/jpg/1k/dark_wood/dark_wood_arm_1k.jpg',
+    disp: 'https://dl.polyhaven.org/file/ph-assets/Textures/jpg/1k/dark_wood/dark_wood_disp_1k.jpg',
+    normalScale: 1.6,
+    pomDepth: 0.03,
+    dispScale: 0.05,
   },
   brick: {
     assetId: 'red_brick_03',
@@ -399,7 +467,11 @@ export const PILLAR_PHOTO_PBR_SETS: Partial<Record<PillarStyleId, PhotoPbrUrlSet
     normal: 'https://dl.polyhaven.org/file/ph-assets/Textures/jpg/1k/red_brick_03/red_brick_03_nor_gl_1k.jpg',
     rough: 'https://dl.polyhaven.org/file/ph-assets/Textures/jpg/1k/red_brick_03/red_brick_03_rough_1k.jpg',
     ao: 'https://dl.polyhaven.org/file/ph-assets/Textures/jpg/1k/red_brick_03/red_brick_03_ao_1k.jpg',
-    normalScale: 1.6,
+    arm: 'https://dl.polyhaven.org/file/ph-assets/Textures/jpg/1k/red_brick_03/red_brick_03_arm_1k.jpg',
+    disp: 'https://dl.polyhaven.org/file/ph-assets/Textures/jpg/1k/red_brick_03/red_brick_03_disp_1k.jpg',
+    normalScale: 2.0,
+    pomDepth: 0.08,
+    dispScale: 0.2,
   },
 };
 
@@ -413,8 +485,174 @@ function getPhotoPbrEntry(
   return PILLAR_PHOTO_PBR_SETS[styleId] ?? null;
 }
 
+export function getReliefTexturePhotoSet(
+  reliefTexture?: PillarReliefTextureId
+): PhotoPbrUrlSet | null {
+  switch (reliefTexture) {
+    case 'brick':
+      return PILLAR_PHOTO_PBR_SETS.brick ?? null;
+    case 'stone':
+      return PILLAR_PHOTO_PBR_SETS.graniteSpeckle ?? null;
+    case 'sandstone':
+      return PILLAR_PHOTO_PBR_SETS.sandstone ?? null;
+    case 'slate':
+      return PILLAR_PHOTO_PBR_SETS.blackMarble ?? null;
+    case 'tiles':
+      return PILLAR_PHOTO_PBR_SETS.grayTiles ?? null;
+    case 'wood':
+      return PILLAR_PHOTO_PBR_SETS.darkWood ?? null;
+    case 'metal':
+      return PILLAR_PHOTO_PBR_SETS.brushedSteel ?? null;
+    default:
+      return null;
+  }
+}
+
 export function isPhotoPbrPillarStyle(styleId: PillarStyleId): boolean {
   return Boolean(PILLAR_PHOTO_PBR_SETS[styleId]);
+}
+
+interface ReliefCacheEntry {
+  assetId: string;
+  normalTex: THREE.Texture | null;
+  dispTex: THREE.Texture | null;
+  aoTex: THREE.Texture | null;
+  started: boolean;
+  failedNormal: boolean;
+  failedDisp: boolean;
+  failedAo: boolean;
+  listeners: Set<() => void>;
+}
+
+const reliefPbrCache = new Map<string, ReliefCacheEntry>();
+
+function ensureReliefMapsLoaded(urls: PhotoPbrUrlSet, aniso: number): ReliefCacheEntry {
+  let entry = reliefPbrCache.get(urls.assetId);
+  if (!entry) {
+    entry = {
+      assetId: urls.assetId,
+      normalTex: null,
+      dispTex: null,
+      aoTex: null,
+      started: false,
+      failedNormal: false,
+      failedDisp: false,
+      failedAo: false,
+      listeners: new Set(),
+    };
+    reliefPbrCache.set(urls.assetId, entry);
+  }
+  if (!entry.started && typeof window !== 'undefined' && typeof Image !== 'undefined') {
+    entry.started = true;
+    const loader = getPhotoTextureLoader();
+    const notify = () => {
+      entry!.listeners.forEach((cb) => {
+        try {
+          cb();
+        } catch {
+          // ignore
+        }
+      });
+    };
+    loader.load(
+      urls.normal,
+      (tex) => {
+        configureLoadedTexture(tex, aniso, false, 0);
+        entry!.normalTex = tex;
+        notify();
+      },
+      undefined,
+      () => {
+        entry!.failedNormal = true;
+        notify();
+      }
+    );
+    loader.load(
+      urls.disp,
+      (tex) => {
+        configureLoadedTexture(tex, aniso, false, 0);
+        entry!.dispTex = tex;
+        notify();
+      },
+      undefined,
+      () => {
+        entry!.failedDisp = true;
+        notify();
+      }
+    );
+    // Load matching AO (prefer packed ARM where R=AO to reuse browser cache, fallback to standalone AO)
+    loader.load(
+      urls.arm,
+      (tex) => {
+        configureLoadedTexture(tex, aniso, false, 0);
+        entry!.aoTex = tex;
+        notify();
+      },
+      undefined,
+      () => {
+        loader.load(
+          urls.ao,
+          (tex) => {
+            configureLoadedTexture(tex, aniso, false, 0);
+            entry!.aoTex = tex;
+            notify();
+          },
+          undefined,
+          () => {
+            entry!.failedAo = true;
+            notify();
+          }
+        );
+      }
+    );
+  }
+  return entry;
+}
+
+const usdBillCache: {
+  started: boolean;
+  img: HTMLImageElement | null;
+  listeners: Set<() => void>;
+} = {
+  started: false,
+  img: null,
+  listeners: new Set(),
+};
+
+function subscribeUsdBillImage(onReady: (img: HTMLImageElement) => void): () => void {
+  if (usdBillCache.img && usdBillCache.img.complete && usdBillCache.img.naturalWidth > 0) {
+    onReady(usdBillCache.img);
+    return () => {};
+  }
+  const cb = () => {
+    if (usdBillCache.img && usdBillCache.img.complete && usdBillCache.img.naturalWidth > 0) {
+      onReady(usdBillCache.img);
+    }
+  };
+  usdBillCache.listeners.add(cb);
+  if (!usdBillCache.started && typeof window !== 'undefined' && typeof Image !== 'undefined') {
+    usdBillCache.started = true;
+    const img = new Image();
+    img.crossOrigin = 'anonymous';
+    img.addEventListener(
+      'load',
+      () => {
+        usdBillCache.img = img;
+        usdBillCache.listeners.forEach((fn) => {
+          try {
+            fn();
+          } catch {
+            // ignore
+          }
+        });
+      },
+      { once: true }
+    );
+    img.src = '/assets/usd_100_obverse.jpg';
+  }
+  return () => {
+    usdBillCache.listeners.delete(cb);
+  };
 }
 
 interface PhotoCacheEntry {
@@ -422,15 +660,32 @@ interface PhotoCacheEntry {
   diffImg: HTMLImageElement | null;
   normalImg: HTMLImageElement | null;
   roughImg: HTMLImageElement | null;
+  armImg: HTMLImageElement | null;
   aoTex: THREE.Texture | null;
+  dispTex: THREE.Texture | null;
   startedCore: boolean;
   startedAo: boolean;
-  failed: Record<'diff' | 'normal' | 'rough' | 'ao', boolean>;
+  startedDisp: boolean;
+  failed: Record<'diff' | 'normal' | 'rough' | 'ao' | 'arm' | 'disp', boolean>;
   listeners: Set<() => void>;
 }
 
 const photoPbrCache = new Map<string, PhotoCacheEntry>();
-const poolPhotoMap = new WeakMap<PillarBaseTexturePool, { entry: PhotoCacheEntry | null; includeAo: boolean }>();
+const poolPhotoMap = new WeakMap<
+  PillarBaseTexturePool,
+  {
+    entry: PhotoCacheEntry | null;
+    reliefEntry: ReliefCacheEntry | null;
+    reliefOverrideActive: boolean;
+    reliefOff: boolean;
+    includeAo: boolean;
+    includeDisp: boolean;
+    pomDepth: number;
+    dispScale: number;
+    normalScale: number;
+    isMetal: boolean;
+  }
+>();
 
 let sharedPhotoLoader: THREE.TextureLoader | null = null;
 function getPhotoTextureLoader(): THREE.TextureLoader {
@@ -453,7 +708,7 @@ function configureLoadedTexture(
   tex.generateMipmaps = true;
   tex.minFilter = THREE.LinearMipmapLinearFilter;
   tex.magFilter = THREE.LinearFilter;
-  tex.anisotropy = Math.min(4, Math.max(1, anisotropy));
+  tex.anisotropy = Math.min(16, Math.max(1, anisotropy));
   tex.channel = channel;
   tex.needsUpdate = true;
 }
@@ -462,18 +717,23 @@ function applyPhotoImagesToSurfaceSet(entry: PhotoCacheEntry, surfaceSet: ThemeS
   if (entry.diffImg) {
     (surfaceSet.map as unknown as THREE.Texture).image = entry.diffImg;
     surfaceSet.map.colorSpace = THREE.SRGBColorSpace;
+    surfaceSet.map.channel = 0;
     surfaceSet.map.anisotropy = aniso;
     surfaceSet.map.needsUpdate = true;
   }
   if (entry.normalImg && surfaceSet.normalMap) {
     (surfaceSet.normalMap as unknown as THREE.Texture).image = entry.normalImg;
     surfaceSet.normalMap.colorSpace = THREE.NoColorSpace;
+    surfaceSet.normalMap.channel = 0;
     surfaceSet.normalMap.anisotropy = aniso;
     surfaceSet.normalMap.needsUpdate = true;
   }
-  if (entry.roughImg && surfaceSet.roughnessMap) {
-    (surfaceSet.roughnessMap as unknown as THREE.Texture).image = entry.roughImg;
+  // Prefer packed ARM (G = roughness) over standalone roughImg; keep strictly linear (NoColorSpace)
+  const roughSource = entry.armImg ?? entry.roughImg;
+  if (roughSource && surfaceSet.roughnessMap) {
+    (surfaceSet.roughnessMap as unknown as THREE.Texture).image = roughSource;
     surfaceSet.roughnessMap.colorSpace = THREE.NoColorSpace;
+    surfaceSet.roughnessMap.channel = 0;
     surfaceSet.roughnessMap.anisotropy = aniso;
     surfaceSet.roughnessMap.needsUpdate = true;
   }
@@ -493,7 +753,8 @@ function ensurePhotoPbrLoaded(
   urls: PhotoPbrUrlSet,
   surfaceSet: ThemeSurfaceSet,
   aniso: number,
-  includeAo: boolean
+  includeAo: boolean,
+  includeDisp: boolean
 ): PhotoCacheEntry {
   let entry = photoPbrCache.get(urls.assetId);
   if (!entry) {
@@ -502,10 +763,13 @@ function ensurePhotoPbrLoaded(
       diffImg: null,
       normalImg: null,
       roughImg: null,
+      armImg: null,
       aoTex: null,
+      dispTex: null,
       startedCore: false,
       startedAo: false,
-      failed: { diff: false, normal: false, rough: false, ao: false },
+      startedDisp: false,
+      failed: { diff: false, normal: false, rough: false, ao: false, arm: false, disp: false },
       listeners: new Set(),
     };
     photoPbrCache.set(urls.assetId, entry);
@@ -551,33 +815,81 @@ function ensurePhotoPbrLoaded(
       }
     );
 
+    // Load packed ARM (R=AO, G=Roughness, B=Metalness) linearly on channel 0; fallback to standalone rough + ao if ARM fails
     loader.load(
-      urls.rough,
+      urls.arm,
       (tex) => {
-        entry!.roughImg = tex.image as HTMLImageElement;
-        tex.dispose();
+        configureLoadedTexture(tex, aniso, false, 0);
+        entry!.armImg = tex.image as HTMLImageElement;
+        entry!.aoTex = tex;
         applyPhotoImagesToSurfaceSet(entry!, surfaceSet, aniso);
         notifyPhotoListeners(entry!);
       },
       undefined,
       () => {
-        entry!.failed.rough = true;
+        entry!.failed.arm = true;
+        loader.load(
+          urls.rough,
+          (tex) => {
+            entry!.roughImg = tex.image as HTMLImageElement;
+            tex.dispose();
+            applyPhotoImagesToSurfaceSet(entry!, surfaceSet, aniso);
+            notifyPhotoListeners(entry!);
+          },
+          undefined,
+          () => {
+            entry!.failed.rough = true;
+          }
+        );
+        if (includeAo && !entry!.aoTex) {
+          loader.load(
+            urls.ao,
+            (tex) => {
+              configureLoadedTexture(tex, aniso, false, 0);
+              entry!.aoTex = tex;
+              notifyPhotoListeners(entry!);
+            },
+            undefined,
+            () => {
+              entry!.failed.ao = true;
+            }
+          );
+        }
       }
     );
   }
 
   if (includeAo && !entry.startedAo) {
     entry.startedAo = true;
+    // ARM provides AO on channel 0; if ARM already failed before this call, fetch standalone AO map
+    if (entry.failed.arm && !entry.aoTex && !entry.failed.ao) {
+      loader.load(
+        urls.ao,
+        (tex) => {
+          configureLoadedTexture(tex, aniso, false, 0);
+          entry!.aoTex = tex;
+          notifyPhotoListeners(entry!);
+        },
+        undefined,
+        () => {
+          entry!.failed.ao = true;
+        }
+      );
+    }
+  }
+
+  if (includeDisp && !entry.startedDisp) {
+    entry.startedDisp = true;
     loader.load(
-      urls.ao,
+      urls.disp,
       (tex) => {
-        configureLoadedTexture(tex, aniso, false, 1);
-        entry!.aoTex = tex;
+        configureLoadedTexture(tex, aniso, false, 0);
+        entry!.dispTex = tex;
         notifyPhotoListeners(entry!);
       },
       undefined,
       () => {
-        entry!.failed.ao = true;
+        entry!.failed.disp = true;
       }
     );
   }
@@ -585,9 +897,187 @@ function ensurePhotoPbrLoaded(
   return entry;
 }
 
-function ensureUv1Attribute(geometry: THREE.BufferGeometry | undefined): void {
-  if (!geometry || !geometry.attributes?.uv || geometry.attributes.uv1) return;
-  geometry.setAttribute('uv1', geometry.attributes.uv);
+export interface FlagClothPbrMaps {
+  normalMap: THREE.Texture | null;
+  roughnessMap: THREE.Texture | null;
+  aoMap: THREE.Texture | null;
+}
+
+interface FlagClothCandidate {
+  assetId: string;
+  normal: string;
+  rough: string;
+  ao: string;
+  arm: string;
+}
+
+// CC0 1K woven fabric PBR textures from Poly Haven (normal + roughness + AO only; country flag supplies albedo).
+const FLAG_CLOTH_PBR_CANDIDATES: readonly FlagClothCandidate[] = [
+  {
+    assetId: 'fabric_pattern_07',
+    normal:
+      'https://dl.polyhaven.org/file/ph-assets/Textures/jpg/1k/fabric_pattern_07/fabric_pattern_07_nor_gl_1k.jpg',
+    rough:
+      'https://dl.polyhaven.org/file/ph-assets/Textures/jpg/1k/fabric_pattern_07/fabric_pattern_07_rough_1k.jpg',
+    ao: 'https://dl.polyhaven.org/file/ph-assets/Textures/jpg/1k/fabric_pattern_07/fabric_pattern_07_ao_1k.jpg',
+    arm: 'https://dl.polyhaven.org/file/ph-assets/Textures/jpg/1k/fabric_pattern_07/fabric_pattern_07_arm_1k.jpg',
+  },
+  {
+    assetId: 'fabric_pattern_05',
+    normal:
+      'https://dl.polyhaven.org/file/ph-assets/Textures/jpg/1k/fabric_pattern_05/fabric_pattern_05_nor_gl_1k.jpg',
+    rough:
+      'https://dl.polyhaven.org/file/ph-assets/Textures/jpg/1k/fabric_pattern_05/fabric_pattern_05_rough_1k.jpg',
+    ao: 'https://dl.polyhaven.org/file/ph-assets/Textures/jpg/1k/fabric_pattern_05/fabric_pattern_05_ao_1k.jpg',
+    arm: 'https://dl.polyhaven.org/file/ph-assets/Textures/jpg/1k/fabric_pattern_05/fabric_pattern_05_arm_1k.jpg',
+  },
+  {
+    assetId: 'denim_fabric',
+    normal:
+      'https://dl.polyhaven.org/file/ph-assets/Textures/jpg/1k/denim_fabric/denim_fabric_nor_gl_1k.jpg',
+    rough:
+      'https://dl.polyhaven.org/file/ph-assets/Textures/jpg/1k/denim_fabric/denim_fabric_rough_1k.jpg',
+    ao: 'https://dl.polyhaven.org/file/ph-assets/Textures/jpg/1k/denim_fabric/denim_fabric_ao_1k.jpg',
+    arm: 'https://dl.polyhaven.org/file/ph-assets/Textures/jpg/1k/denim_fabric/denim_fabric_arm_1k.jpg',
+  },
+];
+
+const flagClothCache: {
+  started: boolean;
+  candidateIdx: number;
+  maps: FlagClothPbrMaps;
+  listeners: Set<(maps: FlagClothPbrMaps) => void>;
+} = {
+  started: false,
+  candidateIdx: 0,
+  maps: { normalMap: null, roughnessMap: null, aoMap: null },
+  listeners: new Set(),
+};
+
+function notifyFlagClothListeners(): void {
+  flagClothCache.listeners.forEach((cb) => {
+    try {
+      cb(flagClothCache.maps);
+    } catch {
+      // ignore listener errors
+    }
+  });
+}
+
+function loadFlagClothCandidate(idx: number, aniso: number): void {
+  if (idx >= FLAG_CLOTH_PBR_CANDIDATES.length) return;
+  const candidate = FLAG_CLOTH_PBR_CANDIDATES[idx];
+  const loader = getPhotoTextureLoader();
+  let normalFailed = false;
+  let armFailed = false;
+  let roughFailed = false;
+
+  const tryNextIfBothFailed = () => {
+    if (
+      normalFailed &&
+      (armFailed && roughFailed) &&
+      flagClothCache.candidateIdx === idx &&
+      !flagClothCache.maps.normalMap
+    ) {
+      flagClothCache.candidateIdx = idx + 1;
+      loadFlagClothCandidate(idx + 1, aniso);
+    }
+  };
+
+  loader.load(
+    candidate.normal,
+    (tex) => {
+      if (flagClothCache.maps.normalMap) {
+        tex.dispose();
+        return;
+      }
+      configureLoadedTexture(tex, aniso, false, 0);
+      flagClothCache.maps.normalMap = tex;
+      notifyFlagClothListeners();
+    },
+    undefined,
+    () => {
+      normalFailed = true;
+      tryNextIfBothFailed();
+    }
+  );
+
+  // Prefer packed ARM (R=AO, G=Roughness) loaded strictly linear; fall back to standalone rough + ao.
+  loader.load(
+    candidate.arm,
+    (tex) => {
+      if (flagClothCache.maps.roughnessMap && flagClothCache.maps.aoMap) {
+        tex.dispose();
+        return;
+      }
+      configureLoadedTexture(tex, aniso, false, 0);
+      if (!flagClothCache.maps.roughnessMap) flagClothCache.maps.roughnessMap = tex;
+      if (!flagClothCache.maps.aoMap) flagClothCache.maps.aoMap = tex;
+      notifyFlagClothListeners();
+    },
+    undefined,
+    () => {
+      armFailed = true;
+      loader.load(
+        candidate.rough,
+        (tex) => {
+          if (flagClothCache.maps.roughnessMap) {
+            tex.dispose();
+            return;
+          }
+          configureLoadedTexture(tex, aniso, false, 0);
+          flagClothCache.maps.roughnessMap = tex;
+          notifyFlagClothListeners();
+        },
+        undefined,
+        () => {
+          roughFailed = true;
+          tryNextIfBothFailed();
+        }
+      );
+      loader.load(
+        candidate.ao,
+        (tex) => {
+          if (flagClothCache.maps.aoMap) {
+            tex.dispose();
+            return;
+          }
+          configureLoadedTexture(tex, aniso, false, 0);
+          flagClothCache.maps.aoMap = tex;
+          notifyFlagClothListeners();
+        },
+        undefined,
+        () => {
+          // AO optional fallback
+        }
+      );
+    }
+  );
+}
+
+/**
+ * Subscribe to the shared CC0 woven flag cloth PBR maps (normal, roughness, AO — linear NoColorSpace).
+ * Reuses the existing PhotoTextureLoader; if loading fails, maps stay null so flags keep their fallback material.
+ */
+export function subscribeFlagClothPbrMaps(
+  anisotropy: number,
+  onUpdate: (maps: FlagClothPbrMaps) => void
+): () => void {
+  flagClothCache.listeners.add(onUpdate);
+  if (
+    flagClothCache.maps.normalMap ||
+    flagClothCache.maps.roughnessMap ||
+    flagClothCache.maps.aoMap
+  ) {
+    onUpdate(flagClothCache.maps);
+  }
+  if (!flagClothCache.started && typeof window !== 'undefined' && typeof Image !== 'undefined') {
+    flagClothCache.started = true;
+    loadFlagClothCandidate(0, anisotropy);
+  }
+  return () => {
+    flagClothCache.listeners.delete(onUpdate);
+  };
 }
 
 const FLOOR_MODE_INDEX: Record<FloorStyleDef['id'], number> = {
@@ -1092,6 +1582,7 @@ export interface PillarPoolOptions {
   metalVariant?: PillarMetalVariant;
   marbleVariant?: PillarMarbleVariant;
   graniteVariant?: PillarGraniteVariant;
+  reliefTexture?: PillarReliefTextureId;
 }
 
 export interface PillarMicroVariation {
@@ -1357,13 +1848,13 @@ export function resolvePillarMaterialSpec(params: {
 }
 
 /**
- * Generates a stylized, strictly fictional generic banknote face (never copies any real currency)
- * for the top face of Money Stack pillars.
+ * Draws a tileable 2 x 5 grid of crisp small US $100 bills using `/assets/usd_100_obverse.jpg`
+ * (with currency straps and subtle shadow seams) for the top face of Money Stack pillars.
  */
 function createMoneyStackBanknoteTexture(
   textureSize: number,
   anisotropy: number
-): THREE.CanvasTexture {
+): { tex: THREE.CanvasTexture; unsubscribe: () => void } {
   const size = textureSize <= 512 ? 512 : 1024;
   const s = size / 1024;
   const canvas = document.createElement('canvas');
@@ -1371,185 +1862,82 @@ function createMoneyStackBanknoteTexture(
   canvas.height = size;
   const ctx = canvas.getContext('2d')!;
 
-  // Soft green-linen banknote paper base
-  const paperGrad = ctx.createRadialGradient(
-    size * 0.5,
-    size * 0.5,
-    size * 0.08,
-    size * 0.5,
-    size * 0.5,
-    size * 0.72
-  );
-  paperGrad.addColorStop(0, '#dde7cf');
-  paperGrad.addColorStop(0.62, '#c5d6b4');
-  paperGrad.addColorStop(1, '#9ab68d');
-  ctx.fillStyle = paperGrad;
-  ctx.fillRect(0, 0, size, size);
-
-  // Subtle vertical + horizontal paper security fibers
-  for (let i = 0; i < 420; i++) {
-    ctx.fillStyle = i % 3 === 0 ? 'rgba(25, 66, 40, 0.06)' : 'rgba(255, 255, 255, 0.14)';
-    ctx.fillRect(
-      hash2D(i, 3) * size,
-      hash2D(i, 11) * size,
-      (6 + hash2D(i, 19) * 14) * s,
-      1.5 * s
-    );
-  }
-
-  // Deep sage-green engraved guilloche outer frame
-  const pad = 42 * s;
-  const bw = size - pad * 2;
-  const bh = size - pad * 2;
-  ctx.strokeStyle = '#1f4d32';
-  ctx.lineWidth = 26 * s;
-  ctx.strokeRect(pad, pad, bw, bh);
-
-  // Intricate sinusoidal guilloche wave trace around border
-  ctx.strokeStyle = '#cfe0c0';
-  ctx.lineWidth = 3.2 * s;
-  ctx.beginPath();
-  for (let p = 0; p <= 400; p++) {
-    const t = p / 400;
-    const wave = Math.sin(t * Math.PI * 56) * 7.5 * s;
-    let x = pad;
-    let y = pad;
-    if (t < 0.25) {
-      x = pad + (t / 0.25) * bw;
-      y = pad + wave;
-    } else if (t < 0.5) {
-      x = pad + bw + wave;
-      y = pad + ((t - 0.25) / 0.25) * bh;
-    } else if (t < 0.75) {
-      x = pad + bw - ((t - 0.5) / 0.25) * bw;
-      y = pad + bh + wave;
-    } else {
-      x = pad + wave;
-      y = pad + bh - ((t - 0.75) / 0.25) * bh;
-    }
-    if (p === 0) ctx.moveTo(x, y);
-    else ctx.lineTo(x, y);
-  }
-  ctx.stroke();
-
-  // Inner fine engraved frame
-  ctx.strokeStyle = '#255c3b';
-  ctx.lineWidth = 5 * s;
-  ctx.strokeRect(pad + 34 * s, pad + 34 * s, bw - 68 * s, bh - 68 * s);
-
-  // Fine lathe background circles
-  ctx.strokeStyle = 'rgba(34, 84, 54, 0.14)';
-  ctx.lineWidth = 2 * s;
-  for (let r = 130; r <= 380; r += 26) {
-    ctx.beginPath();
-    ctx.arc(size * 0.5, size * 0.5, r * s, 0, Math.PI * 2);
-    ctx.stroke();
-  }
-
-  // Fine horizontal engraved lines across inner body
-  ctx.fillStyle = 'rgba(32, 76, 48, 0.08)';
-  for (let y = pad + 54 * s; y < size - pad - 54 * s; y += 12 * s) {
-    ctx.fillRect(pad + 48 * s, y, bw - 96 * s, 2.2 * s);
-  }
-
-  // Central ornate oval medallion
-  ctx.save();
-  ctx.translate(size * 0.5, size * 0.5);
-  ctx.fillStyle = '#e7efdb';
-  ctx.beginPath();
-  ctx.ellipse(0, 0, 178 * s, 232 * s, 0, 0, Math.PI * 2);
-  ctx.fill();
-  ctx.strokeStyle = '#1e4a30';
-  ctx.lineWidth = 10 * s;
-  ctx.stroke();
-
-  ctx.setLineDash([8 * s, 6 * s]);
-  ctx.strokeStyle = '#2f6b47';
-  ctx.lineWidth = 4 * s;
-  ctx.beginPath();
-  ctx.ellipse(0, 0, 158 * s, 210 * s, 0, 0, Math.PI * 2);
-  ctx.stroke();
-  ctx.setLineDash([]);
-
-  // Neutral geometric bust/column silhouette emblem (purely fictional, non-political, generic)
-  ctx.fillStyle = '#255237';
-  ctx.beginPath();
-  ctx.arc(0, -52 * s, 44 * s, 0, Math.PI * 2);
-  ctx.fill();
-  ctx.beginPath();
-  ctx.moveTo(-78 * s, 118 * s);
-  ctx.quadraticCurveTo(-68 * s, 18 * s, 0, 14 * s);
-  ctx.quadraticCurveTo(68 * s, 18 * s, 78 * s, 118 * s);
-  ctx.closePath();
-  ctx.fill();
-  // Subtle geometric star crown watermark above emblem
-  ctx.fillStyle = '#387551';
-  ctx.beginPath();
-  for (let k = 0; k < 8; k++) {
-    const ang = (k / 8) * Math.PI * 2;
-    const rad = (k % 2 === 0 ? 22 : 10) * s;
-    const px = Math.cos(ang) * rad;
-    const py = -142 * s + Math.sin(ang) * rad;
-    if (k === 0) ctx.moveTo(px, py);
-    else ctx.lineTo(px, py);
-  }
-  ctx.closePath();
-  ctx.fill();
-  ctx.restore();
-
-  // Top & bottom engraved ribbon banners
-  const drawBanner = (cy: number, txt: string) => {
-    const w = 440 * s;
-    const h = 54 * s;
-    ctx.fillStyle = '#1f4d32';
-    ctx.beginPath();
-    ctx.roundRect(size * 0.5 - w * 0.5, cy - h * 0.5, w, h, 8 * s);
-    ctx.fill();
-    ctx.strokeStyle = '#d8e6ca';
-    ctx.lineWidth = 3 * s;
-    ctx.strokeRect(size * 0.5 - w * 0.5 + 6 * s, cy - h * 0.5 + 6 * s, w - 12 * s, h - 12 * s);
-    ctx.fillStyle = '#eff5e6';
-    ctx.font = `900 ${Math.round(28 * s)}px Georgia, serif`;
-    ctx.textAlign = 'center';
-    ctx.textBaseline = 'middle';
-    ctx.fillText(txt, size * 0.5, cy + 1 * s);
-  };
-  drawBanner(pad + 96 * s, 'RESERVE NOTE');
-  drawBanner(size - pad - 96 * s, 'ONE HUNDRED');
-
-  // Four large crisp corner numerals ("100") with cream halo
-  const corners: Array<[number, number]> = [
-    [pad + 136 * s, pad + 114 * s],
-    [size - pad - 136 * s, pad + 114 * s],
-    [pad + 136 * s, size - pad - 114 * s],
-    [size - pad - 136 * s, size - pad - 114 * s],
-  ];
-  ctx.font = `900 ${Math.round(92 * s)}px Georgia, serif`;
-  ctx.textAlign = 'center';
-  ctx.textBaseline = 'middle';
-  for (const [cx, cy] of corners) {
-    ctx.strokeStyle = '#eff5e6';
-    ctx.lineWidth = 10 * s;
-    ctx.strokeText('100', cx, cy);
-    ctx.fillStyle = '#183f28';
-    ctx.fillText('100', cx, cy);
-  }
-
-  // Stylized fictional serial mark
-  ctx.fillStyle = '#1d4d32';
-  ctx.font = `700 ${Math.round(24 * s)}px monospace`;
-  ctx.fillText('NX 00482910 A', size * 0.28, size * 0.5);
-  ctx.fillText('NX 00482910 A', size * 0.72, size * 0.5);
-
   const tex = new THREE.CanvasTexture(canvas);
-  tex.wrapS = THREE.ClampToEdgeWrapping;
-  tex.wrapT = THREE.ClampToEdgeWrapping;
+  tex.wrapS = THREE.RepeatWrapping;
+  tex.wrapT = THREE.RepeatWrapping;
   tex.colorSpace = THREE.SRGBColorSpace;
   tex.generateMipmaps = true;
   tex.minFilter = THREE.LinearMipmapLinearFilter;
   tex.magFilter = THREE.LinearFilter;
   tex.anisotropy = Math.min(4, Math.max(1, anisotropy));
-  return tex;
+
+  const drawGrid = (dollarImg?: HTMLImageElement | null) => {
+    ctx.fillStyle = '#1b2620';
+    ctx.fillRect(0, 0, size, size);
+    const cols = 2;
+    const rows = 5;
+    const cellW = size / cols;
+    const cellH = size / rows;
+    const padX = Math.max(3, 7 * s);
+    const padY = Math.max(3, 6 * s);
+    const hasImg = Boolean(dollarImg && dollarImg.complete && dollarImg.naturalWidth > 0);
+
+    for (let r = 0; r < rows; r++) {
+      for (let c = 0; c < cols; c++) {
+        const x = c * cellW + padX;
+        const y = r * cellH + padY;
+        const w = cellW - padX * 2;
+        const h = cellH - padY * 2;
+        if (hasImg && dollarImg) {
+          ctx.drawImage(dollarImg, x, y, w, h);
+          ctx.strokeStyle = 'rgba(12, 22, 16, 0.35)';
+          ctx.lineWidth = Math.max(1.5, 2.5 * s);
+          ctx.strokeRect(x, y, w, h);
+        } else {
+          // Clean $100 placeholder until /assets/usd_100_obverse.jpg arrives
+          const bg = ctx.createLinearGradient(x, y, x + w, y + h);
+          bg.addColorStop(0, '#dde5d3');
+          bg.addColorStop(1, '#bcc9b1');
+          ctx.fillStyle = bg;
+          ctx.fillRect(x, y, w, h);
+          ctx.strokeStyle = '#1c3a27';
+          ctx.lineWidth = Math.max(2, 4 * s);
+          ctx.strokeRect(x + 4 * s, y + 4 * s, w - 8 * s, h - 8 * s);
+          ctx.fillStyle = '#2563eb';
+          ctx.fillRect(x + w * 0.56, y + 5 * s, 9 * s, h - 10 * s);
+          ctx.fillStyle = '#22362a';
+          ctx.beginPath();
+          ctx.ellipse(x + w * 0.37, y + h * 0.53, 24 * s, 28 * s, 0, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.fillStyle = '#1b3524';
+          ctx.font = `900 ${Math.round(24 * s)}px Georgia, serif`;
+          ctx.textAlign = 'left';
+          ctx.textBaseline = 'top';
+          ctx.fillText('100', x + 12 * s, y + 10 * s);
+          ctx.fillStyle = '#b45309';
+          ctx.textAlign = 'right';
+          ctx.textBaseline = 'bottom';
+          ctx.fillText('100', x + w - 12 * s, y + h - 8 * s);
+        }
+
+        // Authentic ivory & gold currency strap binding each small stack
+        const strapW = Math.max(10, 22 * s);
+        const sx = x + w * 0.58;
+        ctx.fillStyle = '#f8f3e3';
+        ctx.fillRect(sx, y, strapW, h);
+        ctx.fillStyle = '#d4a117';
+        ctx.fillRect(sx, y, Math.max(1.5, 3 * s), h);
+        ctx.fillRect(sx + strapW - Math.max(1.5, 3 * s), y, Math.max(1.5, 3 * s), h);
+      }
+    }
+    tex.needsUpdate = true;
+  };
+
+  drawGrid(null);
+  const unsubscribe = subscribeUsdBillImage((img) => {
+    drawGrid(img);
+  });
+  return { tex, unsubscribe };
 }
 
 function createPillarStyleSurfaceSet(
@@ -1764,7 +2152,7 @@ function createPillarStyleSurfaceSet(
     );
     normalStrength = 1.65;
   } else if (styleId === 'moneyStack') {
-    // Realistic stacked cotton-paper banknote edges with restrained cream/sage strata & clean micro depth
+    // 2 columns of stacked small cotton-paper banknote bundles matching the 2x5 roof bill layout
     ctx.fillStyle = '#d5d8ca';
     ctx.fillRect(0, 0, size, size);
     bCtx.fillStyle = '#787878';
@@ -1772,35 +2160,59 @@ function createPillarStyleSurfaceSet(
     rCtx.fillStyle = '#c8c8c8'; // believable matte paper roughness
     rCtx.fillRect(0, 0, 512, 512);
 
+    const cols = 2;
+    const colW = size / cols;
     const sheetRows = 96;
     const rowH = size / sheetRows;
-    for (let r = 0; r < sheetRows; r++) {
-      const y = r * rowH;
-      const seed = hash2D(r + 1, 7);
-      const tone = Math.round((seed - 0.5) * 10);
-      const sageEdge = r % 8 === 0;
-      const rr = (sageEdge ? 202 : 224) + tone;
-      const gg = (sageEdge ? 212 : 224) + tone;
-      const bb = (sageEdge ? 192 : 208) + tone;
-      ctx.fillStyle = `rgb(${rr}, ${gg}, ${bb})`;
-      ctx.fillRect(0, y, size, rowH * 0.74);
+    for (let c = 0; c < cols; c++) {
+      const colX = c * colW;
+      const seamPad = Math.max(2, 4 * s);
+      const innerW = colW - seamPad;
+      for (let r = 0; r < sheetRows; r++) {
+        const y = r * rowH;
+        const seed = hash2D(r + 1 + c * 37, 7);
+        const tone = Math.round((seed - 0.5) * 12);
+        const sageEdge = (r + c * 3) % 8 === 0;
+        const rr = (sageEdge ? 196 : 224) + tone;
+        const gg = (sageEdge ? 210 : 225) + tone;
+        const bb = (sageEdge ? 186 : 206) + tone;
+        ctx.fillStyle = `rgb(${rr}, ${gg}, ${bb})`;
+        ctx.fillRect(colX + seamPad * 0.5, y, innerW, rowH * 0.74);
 
-      // Restrained bill shadow crevice (stronger every 16 sheets to read like stacked packs)
-      ctx.fillStyle = r % 16 === 0 ? 'rgba(38, 52, 42, 0.36)' : 'rgba(66, 74, 62, 0.20)';
-      ctx.fillRect(0, y + rowH * 0.74, size, Math.max(1, rowH * 0.26));
+        // Individual bill groove + stronger pack boundary every 16 notes
+        const isPackSeam = (r + c * 8) % 16 === 0;
+        ctx.fillStyle = isPackSeam ? 'rgba(30, 46, 35, 0.42)' : 'rgba(66, 74, 62, 0.22)';
+        ctx.fillRect(colX + seamPad * 0.5, y + rowH * 0.74, innerW, Math.max(1, rowH * 0.26));
 
-      // Subtle paper fiber / ink edge variations
-      for (let k = 0; k < 5; k++) {
-        const nx = hash2D(r * 13 + k, 17) * size;
-        const nw = (22 + hash2D(r + k, 23) * 58) * s;
-        ctx.fillStyle = k % 2 === 0 ? 'rgba(46, 68, 50, 0.08)' : 'rgba(255, 253, 245, 0.14)';
-        ctx.fillRect(nx, y, nw, rowH * 0.72);
+        for (let k = 0; k < 3; k++) {
+          const nx = colX + seamPad * 0.5 + hash2D(r * 13 + k + c * 19, 17) * (innerW - 24 * s);
+          const nw = (14 + hash2D(r + k, 23) * 38) * s;
+          ctx.fillStyle = k % 2 === 0 ? 'rgba(46, 68, 50, 0.10)' : 'rgba(255, 253, 245, 0.16)';
+          ctx.fillRect(nx, y, nw, rowH * 0.72);
+        }
+
+        bCtx.fillStyle = isPackSeam ? '#3e3e3e' : '#c6c6c6';
+        bCtx.fillRect(colX + seamPad * 0.5, y, innerW, rowH * 0.74);
+        bCtx.fillStyle = '#5a5a5a';
+        bCtx.fillRect(colX + seamPad * 0.5, y + rowH * 0.74, innerW, Math.max(1, rowH * 0.26));
       }
 
-      bCtx.fillStyle = r % 16 === 0 ? '#444444' : '#c4c4c4';
-      bCtx.fillRect(0, y, size, rowH * 0.74);
-      bCtx.fillStyle = '#5c5c5c';
-      bCtx.fillRect(0, y + rowH * 0.74, size, Math.max(1, rowH * 0.26));
+      // Vertical column joint between adjacent bill stacks
+      ctx.fillStyle = 'rgba(24, 38, 28, 0.48)';
+      ctx.fillRect(colX, 0, seamPad * 0.5, size);
+      ctx.fillRect(colX + colW - seamPad * 0.5, 0, seamPad * 0.5, size);
+      bCtx.fillStyle = '#323232';
+      bCtx.fillRect(colX, 0, seamPad * 0.5, size);
+      bCtx.fillRect(colX + colW - seamPad * 0.5, 0, seamPad * 0.5, size);
+
+      // Vertical currency strap per small bill stack column
+      const sx = colX + colW * 0.58;
+      const strapW = Math.max(12, 24 * s);
+      ctx.fillStyle = 'rgba(247, 241, 218, 0.90)';
+      ctx.fillRect(sx, 0, strapW, size);
+      ctx.fillStyle = 'rgba(212, 161, 23, 0.92)';
+      ctx.fillRect(sx, 0, Math.max(2, 3 * s), size);
+      ctx.fillRect(sx + strapW - Math.max(2, 3 * s), 0, Math.max(2, 3 * s), size);
     }
     normalStrength = 2.05;
   } else if (styleId === 'grayTiles') {
@@ -2223,16 +2635,19 @@ function createPillarStyleSurfaceSet(
   const bumpMap = new THREE.CanvasTexture(bCanvas);
   bumpMap.wrapS = THREE.RepeatWrapping;
   bumpMap.wrapT = THREE.RepeatWrapping;
+  bumpMap.colorSpace = THREE.NoColorSpace;
   bumpMap.generateMipmaps = true;
   bumpMap.minFilter = THREE.LinearMipmapLinearFilter;
   bumpMap.magFilter = THREE.LinearFilter;
   bumpMap.anisotropy = aniso;
 
   const normalMap = createNormalMapFromHeightCanvas(bCanvas, normalStrength, 1, aniso);
+  normalMap.colorSpace = THREE.NoColorSpace;
 
   const roughnessMap = new THREE.CanvasTexture(rCanvas);
   roughnessMap.wrapS = THREE.RepeatWrapping;
   roughnessMap.wrapT = THREE.RepeatWrapping;
+  roughnessMap.colorSpace = THREE.NoColorSpace;
   roughnessMap.generateMipmaps = true;
   roughnessMap.minFilter = THREE.LinearMipmapLinearFilter;
   roughnessMap.magFilter = THREE.LinearFilter;
@@ -2322,11 +2737,22 @@ export function createPillarStyleBasePool(
 
   let topCapTex: THREE.CanvasTexture;
   const photoUrls = getPhotoPbrEntry(styleId, options.marbleVariant);
+  const reqRelief: PillarReliefTextureId = options.reliefTexture ?? DEFAULT_PILLAR_RELIEF_TEXTURE;
+  const reliefOff = reqRelief === 'off';
+  const reliefUrls =
+    reqRelief !== 'auto' && reqRelief !== 'off' ? getReliefTexturePhotoSet(reqRelief) : null;
+  const reliefOverrideActive = Boolean(reliefUrls);
+  const effectiveDispUrls = reliefUrls ?? photoUrls;
+
   let photoEntry: PhotoCacheEntry | null = null;
+  let reliefEntry: ReliefCacheEntry | null = null;
   let redrawTopCap: (() => void) | null = null;
+  let unsubUsdBill: (() => void) | null = null;
 
   if (styleId === 'moneyStack') {
-    topCapTex = createMoneyStackBanknoteTexture(textureSize, anisotropy);
+    const billRes = createMoneyStackBanknoteTexture(textureSize, anisotropy);
+    topCapTex = billRes.tex;
+    unsubUsdBill = billRes.unsubscribe;
   } else if (styleId === 'boldTiles') {
     topCapTex = createBoldTilesTopCapTexture(anisotropy, textureSize);
   } else {
@@ -2359,13 +2785,24 @@ export function createPillarStyleBasePool(
     }
   }
 
-  const includeAo = quality !== 'low';
+  const includeAo = true;
+  const includeDisp = quality !== 'low' && !reliefOff;
+  const texAniso = Math.min(16, Math.max(1, maxAnisotropy));
   if (photoUrls) {
-    photoEntry = ensurePhotoPbrLoaded(photoUrls, surfaceSet, anisotropy, includeAo);
+    photoEntry = ensurePhotoPbrLoaded(
+      photoUrls,
+      surfaceSet,
+      texAniso,
+      includeAo,
+      includeDisp && !reliefOverrideActive
+    );
     if (redrawTopCap) {
       if (photoEntry.diffImg) redrawTopCap();
       photoEntry.listeners.add(redrawTopCap);
     }
+  }
+  if (reliefOverrideActive && reliefUrls && !reliefOff) {
+    reliefEntry = ensureReliefMapsLoaded(reliefUrls, texAniso);
   }
 
   const pool: PillarBaseTexturePool = {
@@ -2378,12 +2815,55 @@ export function createPillarStyleBasePool(
       if (photoEntry && redrawTopCap) {
         photoEntry.listeners.delete(redrawTopCap);
       }
+      unsubUsdBill?.();
       // Cached surfaceSet, photo textures, and microDetailTex are shared across pools; only dispose per-pool topCapTex.
       topCapTex.dispose();
     },
   };
-  poolPhotoMap.set(pool, { entry: photoEntry, includeAo });
+  poolPhotoMap.set(pool, {
+    entry: photoEntry,
+    reliefEntry,
+    reliefOverrideActive,
+    reliefOff,
+    includeAo,
+    includeDisp,
+    pomDepth: effectiveDispUrls?.pomDepth ?? 0.04,
+    dispScale: effectiveDispUrls?.dispScale ?? 0.1,
+    normalScale: effectiveDispUrls?.normalScale ?? 1.6,
+    isMetal: Boolean(photoUrls?.isMetal),
+  });
   return pool;
+}
+
+/**
+ * Builds a subdivided BoxGeometry (bottom at y = 0) with ~1 vertex per 4 texels of a 1024 height map
+ * along each face, capped at 160 horizontal x 320 vertical segments per face. Vertical faces store
+ * world-space uv.y (0..height) to match dynamic monolith shafts seamlessly on swap.
+ */
+export function createDisplacedPillarBoxGeometry(
+  width: number,
+  height: number,
+  depth: number,
+  tileWorldSpan: number
+): THREE.BufferGeometry {
+  const safeSpan = Math.max(0.25, tileWorldSpan);
+  const segX = Math.max(8, Math.min(160, Math.round((width / safeSpan) * 256)));
+  const segZ = Math.max(8, Math.min(160, Math.round((depth / safeSpan) * 256)));
+  const segY = Math.max(8, Math.min(320, Math.round((height / safeSpan) * 256)));
+
+  const geo = new THREE.BoxGeometry(width, height, depth, segX, segY, segZ);
+  geo.translate(0, height * 0.5, 0);
+
+  // Match vertical world-space UVs (uv.y = 0..height) so swapped faces keep identical texture scale & phase
+  const norm = geo.attributes.normal as THREE.BufferAttribute;
+  const uv = geo.attributes.uv as THREE.BufferAttribute;
+  for (let i = 0; i < norm.count; i++) {
+    if (Math.abs(norm.getY(i)) < 0.5) {
+      uv.setY(i, uv.getY(i) * height);
+    }
+  }
+  uv.needsUpdate = true;
+  return geo;
 }
 
 interface PillarFaceUniforms {
@@ -2391,13 +2871,28 @@ interface PillarFaceUniforms {
   uCurHeight: { value: number };
   uSideShadeMul: { value: number };
   uPhotoTint: { value: THREE.Color };
+  uDispMap: { value: THREE.Texture | null };
+  uHasDispMap: { value: number };
+  uPomScale: { value: number };
+  uPomEnabled: { value: number };
+  uGeomDisp: { value: number };
+  uDispScale: { value: number };
+  uDispBias: { value: number };
+  uCreviceAo: { value: number };
+  uBoxDims: { value: THREE.Vector3 };
+  uEdgeWearStrength: { value: number };
+  uBaseGrimeStrength: { value: number };
+  uBaseGrimeHeightFrac: { value: number };
+  uTopCapStrength: { value: number };
+  uEdgeSeed: { value: number };
 }
 
 /**
  * Configures world-scale UV scaling (on shared GPU textures with zero texture cloning),
  * per-pillar deterministic UV offset/rotation/mirror/scale jitter, desaturate+multiply tinting
  * for accented photo PBR styles, brushedSteel top collar, moneyStack belly strap, frostedGlass Fresnel,
- * and optional two-tone gradient.
+ * optional two-tone gradient, cheap per-pillar edge wear / base grime / top cap shader terms,
+ * and (High tier photo PBR only) derivative-based Parallax Occlusion Mapping with soft sun self-shadowing.
  */
 function configureWorldScalePillarMaterial(params: {
   mat: THREE.MeshPhysicalMaterial;
@@ -2416,6 +2911,17 @@ function configureWorldScalePillarMaterial(params: {
   isPhotoPbr?: boolean;
   desaturatePhoto?: boolean;
   userRoughnessOffset?: number;
+  enablePom?: boolean;
+  useReliefNormalUv?: boolean;
+  dispTex?: THREE.Texture | null;
+  pomDepth?: number;
+  dispScale?: number;
+  creviceAoStrength?: number;
+  edgeWearStrength?: number;
+  baseGrimeStrength?: number;
+  baseGrimeHeightFrac?: number;
+  topCapStrength?: number;
+  edgeSeed?: number;
 }): PillarFaceUniforms {
   const {
     mat,
@@ -2434,6 +2940,17 @@ function configureWorldScalePillarMaterial(params: {
     isPhotoPbr = false,
     desaturatePhoto = false,
     userRoughnessOffset = 0,
+    enablePom = false,
+    useReliefNormalUv = false,
+    dispTex = null,
+    pomDepth = 0.05,
+    dispScale = 0.1,
+    creviceAoStrength = 0,
+    edgeWearStrength = 0,
+    baseGrimeStrength = 0,
+    baseGrimeHeightFrac = 0.18,
+    topCapStrength = 0,
+    edgeSeed = 0,
   } = params;
 
   const uFaceRepeat = { value: new THREE.Vector2(1, 1) };
@@ -2441,6 +2958,21 @@ function configureWorldScalePillarMaterial(params: {
   const uSideShadeMul = { value: 1.0 };
   const uUseWorldUv = { value: worldSpaceUv && !isRoof ? 1.0 : 0.0 };
   const uPhotoTint = { value: topColor.clone().multiplyScalar(sideScale) };
+  const uDispMap = { value: dispTex ?? microDetailTex };
+  const uHasDispMap = { value: dispTex ? 1.0 : 0.0 };
+  const uPomScale = { value: enablePom && isPhotoPbr ? pomDepth : 0.0 };
+  const uPomEnabled = { value: enablePom && isPhotoPbr ? 1.0 : 0.0 };
+  const uGeomDisp = { value: 0.0 };
+  const uDispScale = { value: dispScale };
+  // Strictly inward displacement [-dispScale, 0] so 3D surface bumps never poke through front photos or labels
+  const uDispBias = { value: -dispScale };
+  const uCreviceAo = { value: creviceAoStrength };
+  const uBoxDims = { value: new THREE.Vector3(1, 1, 1) };
+  const uEdgeWearStrength = { value: edgeWearStrength };
+  const uBaseGrimeStrength = { value: isRoof ? 0 : baseGrimeStrength };
+  const uBaseGrimeHeightFrac = { value: baseGrimeHeightFrac };
+  const uTopCapStrength = { value: isRoof ? topCapStrength : 0 };
+  const uEdgeSeed = { value: edgeSeed };
 
   const hasTopBand = styleId === 'brushedSteel' && brushedTopBand && !isRoof;
   const hasMoneyStrap = styleId === 'moneyStack' && !isRoof;
@@ -2451,19 +2983,33 @@ function configureWorldScalePillarMaterial(params: {
   const photoBrightness = 1.0 + microSeed.brightnessJitter;
   const photoHueRad = microSeed.hueJitter * Math.PI * 2.0;
 
-  mat.userData.pillarUniforms = { uFaceRepeat, uCurHeight, uSideShadeMul, uUseWorldUv, uPhotoTint };
+  mat.userData.pillarUniforms = {
+    uFaceRepeat,
+    uCurHeight,
+    uSideShadeMul,
+    uUseWorldUv,
+    uPhotoTint,
+    uDispMap,
+    uHasDispMap,
+    uPomScale,
+    uPomEnabled,
+    uGeomDisp,
+    uDispScale,
+    uDispBias,
+    uCreviceAo,
+    uBoxDims,
+    uEdgeWearStrength,
+    uBaseGrimeStrength,
+    uBaseGrimeHeightFrac,
+    uTopCapStrength,
+    uEdgeSeed,
+  };
   mat.customProgramCacheKey = () =>
-    `pillar_v5_${styleId}_${isRoof ? 'roof' : 'side'}_${isTwoTone ? '2t' : '1c'}_${
+    `pillar_v11_${styleId}_${isRoof ? 'roof' : 'side'}_${isTwoTone ? '2t' : '1c'}_${
       hasTopBand ? 'tb' : 'nb'
     }_${worldSpaceUv && !isRoof ? 'wuv' : 'nuv'}_${isPhotoPbr ? 'pbr' : 'gen'}_${
       desaturatePhoto ? 'ds' : 'og'
-    }`;
-
-  if (isPhotoPbr) {
-    mat.onBeforeRender = (_r, _s, _c, geometry) => {
-      ensureUv1Attribute(geometry);
-    };
-  }
+    }_${enablePom ? 'pom' : 'nopom'}_${useReliefNormalUv ? 'rnuv' : 'nrnuv'}`;
 
   mat.onBeforeCompile = (shader) => {
     shader.uniforms.uFaceRepeat = uFaceRepeat;
@@ -2486,9 +3032,23 @@ function configureWorldScalePillarMaterial(params: {
     shader.uniforms.uRoughMul = { value: microSeed.roughnessMultiplier };
     shader.uniforms.uRoughOffset = { value: userRoughnessOffset };
     shader.uniforms.uApplyAO = { value: isRoof ? 0.0 : 1.0 };
+    shader.uniforms.uDispMap = uDispMap;
+    shader.uniforms.uHasDispMap = uHasDispMap;
+    shader.uniforms.uPomScale = uPomScale;
+    shader.uniforms.uPomEnabled = uPomEnabled;
+    shader.uniforms.uGeomDisp = uGeomDisp;
+    shader.uniforms.uDispScale = uDispScale;
+    shader.uniforms.uDispBias = uDispBias;
+    shader.uniforms.uCreviceAo = uCreviceAo;
+    shader.uniforms.uBoxDims = uBoxDims;
+    shader.uniforms.uEdgeWearStrength = uEdgeWearStrength;
+    shader.uniforms.uBaseGrimeStrength = uBaseGrimeStrength;
+    shader.uniforms.uBaseGrimeHeightFrac = uBaseGrimeHeightFrac;
+    shader.uniforms.uTopCapStrength = uTopCapStrength;
+    shader.uniforms.uEdgeSeed = uEdgeSeed;
 
     shader.vertexShader =
-      'uniform vec2 uFaceRepeat;\nuniform float uCurHeight;\nuniform float uUseWorldUv;\nuniform vec2 uMicroOffset;\nuniform vec2 uMicroRot;\nuniform vec2 uPhotoMirror;\nuniform float uRepeatJitter;\nvarying float vLocalY;\nvarying vec2 vBaseUv;\nvarying vec2 vMicroUv;\nvarying vec3 vGlassNormal;\nvarying vec3 vGlassViewPos;\n' +
+      'uniform vec2 uFaceRepeat;\nuniform float uCurHeight;\nuniform float uUseWorldUv;\nuniform vec2 uMicroOffset;\nuniform vec2 uMicroRot;\nuniform vec2 uPhotoMirror;\nuniform float uRepeatJitter;\nuniform sampler2D uDispMap;\nuniform float uHasDispMap;\nuniform float uGeomDisp;\nuniform float uDispScale;\nuniform float uDispBias;\nuniform vec3 uBoxDims;\nvarying float vLocalY;\nvarying vec2 vBaseUv;\nvarying vec2 vMicroUv;\nvarying vec3 vGlassNormal;\nvarying vec3 vGlassViewPos;\nvarying vec3 vEdgePos;\nvarying vec3 vEdgeNorm;\n' +
       shader.vertexShader;
 
     shader.vertexShader = shader.vertexShader.replace(
@@ -2498,13 +3058,19 @@ function configureWorldScalePillarMaterial(params: {
       vBaseUv = uUseWorldUv > 0.5 ? vec2(uv.x, clamp(position.y / max(0.001, uCurHeight), 0.0, 1.0)) : uv;
       vMicroUv = uv * uFaceRepeat * 3.1;
       vGlassNormal = normalize(normalMatrix * normal);
-      vGlassViewPos = (modelViewMatrix * vec4(transformed, 1.0)).xyz;`
+      vGlassViewPos = (modelViewMatrix * vec4(transformed, 1.0)).xyz;
+      vEdgePos = position;
+      vEdgeNorm = abs(normal);`
     );
 
-    const uvTransformBlock = isPhotoPbr
+    const needPhotoPbrUv = isPhotoPbr || enablePom || useReliefNormalUv;
+    const pUvDecl = needPhotoPbrUv
       ? `vec2 _pUv = uv * uFaceRepeat * uRepeatJitter * uPhotoMirror;
-      _pUv = vec2(_pUv.x * uMicroRot.x - _pUv.y * uMicroRot.y, _pUv.x * uMicroRot.y + _pUv.y * uMicroRot.x) + uMicroOffset;
-      #ifdef USE_MAP
+      _pUv = vec2(_pUv.x * uMicroRot.x - _pUv.y * uMicroRot.y, _pUv.x * uMicroRot.y + _pUv.y * uMicroRot.x) + uMicroOffset;\n`
+      : '';
+
+    const uvTransformBlock = isPhotoPbr
+      ? `${pUvDecl}#ifdef USE_MAP
         vMapUv = _pUv;
       #endif
       #ifdef USE_NORMALMAP
@@ -2512,6 +3078,9 @@ function configureWorldScalePillarMaterial(params: {
       #endif
       #ifdef USE_ROUGHNESSMAP
         vRoughnessMapUv = _pUv;
+      #endif
+      #ifdef USE_METALNESSMAP
+        vMetalnessMapUv = _pUv;
       #endif
       #ifdef USE_AOMAP
         vAoMapUv = _pUv;
@@ -2522,14 +3091,17 @@ function configureWorldScalePillarMaterial(params: {
       #ifdef USE_BUMPMAP
         vBumpMapUv = _pUv;
       #endif`
-      : `#ifdef USE_MAP
+      : `${pUvDecl}#ifdef USE_MAP
         vMapUv *= uFaceRepeat;
       #endif
       #ifdef USE_NORMALMAP
-        vNormalMapUv *= uFaceRepeat;
+        ${useReliefNormalUv ? 'vNormalMapUv = _pUv;' : 'vNormalMapUv *= uFaceRepeat;'}
       #endif
       #ifdef USE_ROUGHNESSMAP
         vRoughnessMapUv *= uFaceRepeat;
+      #endif
+      #ifdef USE_METALNESSMAP
+        vMetalnessMapUv *= uFaceRepeat;
       #endif
       #ifdef USE_AOMAP
         vAoMapUv *= uFaceRepeat;
@@ -2546,10 +3118,78 @@ function configureWorldScalePillarMaterial(params: {
       `#include <uv_vertex>\n${uvTransformBlock}`
     );
 
+    if (enablePom) {
+      // Edge-faded inward geometric displacement along face normal for the 3 nearest pillars (High tier only)
+      shader.vertexShader = shader.vertexShader.replace(
+        '#include <displacementmap_vertex>',
+        `if (uGeomDisp > 0.5 && uHasDispMap > 0.5) {
+          vec3 _dN = normalize(normal);
+          vec3 _aN = abs(_dN);
+          vec2 _fLocal = _aN.y > 0.5
+            ? vec2(position.x / max(0.001, uBoxDims.x) + 0.5, position.z / max(0.001, uBoxDims.z) + 0.5)
+            : (_aN.x > 0.5
+              ? vec2(position.z / max(0.001, uBoxDims.z) + 0.5, position.y / max(0.001, uBoxDims.y))
+              : vec2(position.x / max(0.001, uBoxDims.x) + 0.5, position.y / max(0.001, uBoxDims.y)));
+          vec2 _dEdge = min(_fLocal, 1.0 - _fLocal);
+          float _edgeFade = smoothstep(0.0, 0.04, min(_dEdge.x, _dEdge.y));
+          float _dispH = texture2D(uDispMap, _pUv).r;
+          transformed += _dN * (_dispH * uDispScale + uDispBias) * _edgeFade;
+        }`
+      );
+    }
+
     shader.fragmentShader =
-      'uniform float uCurHeight;\nuniform float uSideShadeMul;\nuniform vec3 uGradBottom;\nuniform vec3 uGradTop;\nuniform vec3 uAccentCol;\nuniform float uSideMul;\nuniform sampler2D uMicroTex;\nuniform float uMicroStrength;\nuniform vec2 uMicroOffset;\nuniform vec2 uMicroRot;\nuniform vec3 uPhotoTint;\nuniform float uPhotoBrightness;\nuniform float uPhotoHueRad;\nuniform float uRoughMul;\nuniform float uRoughOffset;\nuniform float uApplyAO;\nvarying float vLocalY;\nvarying vec2 vBaseUv;\nvarying vec2 vMicroUv;\nvarying vec3 vGlassNormal;\nvarying vec3 vGlassViewPos;\n' +
+      'uniform float uCurHeight;\nuniform float uSideShadeMul;\nuniform vec3 uGradBottom;\nuniform vec3 uGradTop;\nuniform vec3 uAccentCol;\nuniform float uSideMul;\nuniform sampler2D uMicroTex;\nuniform float uMicroStrength;\nuniform vec2 uMicroOffset;\nuniform vec2 uMicroRot;\nuniform vec3 uPhotoTint;\nuniform float uPhotoBrightness;\nuniform float uPhotoHueRad;\nuniform float uRoughMul;\nuniform float uRoughOffset;\nuniform float uApplyAO;\nuniform sampler2D uDispMap;\nuniform float uHasDispMap;\nuniform float uPomScale;\nuniform float uPomEnabled;\nuniform float uCreviceAo;\nuniform vec3 uBoxDims;\nuniform float uEdgeWearStrength;\nuniform float uBaseGrimeStrength;\nuniform float uBaseGrimeHeightFrac;\nuniform float uTopCapStrength;\nuniform float uEdgeSeed;\nvarying float vLocalY;\nvarying vec2 vBaseUv;\nvarying vec2 vMicroUv;\nvarying vec3 vGlassNormal;\nvarying vec3 vGlassViewPos;\nvarying vec3 vEdgePos;\nvarying vec3 vEdgeNorm;\n' +
       'vec3 pillarHueShift(vec3 col, float angle) {\n  const vec3 k = vec3(0.577350269, 0.577350269, 0.577350269);\n  float cosAngle = cos(angle);\n  return max(vec3(0.0), col * cosAngle + cross(k, col) * sin(angle) + k * dot(k, col) * (1.0 - cosAngle));\n}\n' +
+      'float pillarEdgeHash(vec2 p) {\n  p = fract(p * vec2(127.1, 311.7));\n  p += dot(p, p + 19.19);\n  return fract(p.x * p.y);\n}\n' +
+      'float pillarEdgeNoise(vec2 p) {\n  vec2 i = floor(p);\n  vec2 f = fract(p);\n  vec2 u = f * f * (3.0 - 2.0 * f);\n  return mix(mix(pillarEdgeHash(i), pillarEdgeHash(i + vec2(1.0, 0.0)), u.x), mix(pillarEdgeHash(i + vec2(0.0, 1.0)), pillarEdgeHash(i + vec2(1.0, 1.0)), u.x), u.y);\n}\n' +
+      'vec2 evalEdgeWearMask(vec3 ePos, vec3 eNorm, vec3 bDims, float curH, float strength, float seed) {\n  float dx = max(0.0, bDims.x * 0.5 - abs(ePos.x));\n  float dz = max(0.0, bDims.z * 0.5 - abs(ePos.z));\n  float dyTop = max(0.0, max(0.1, curH) - ePos.y);\n  float edgeDist = eNorm.y > 0.75 ? min(dx, dz) : (eNorm.z > 0.75 ? min(dx, dyTop) : (eNorm.x > 0.75 ? min(dz, dyTop) : 0.0));\n  float bandW = mix(0.10, 0.34, clamp(strength, 0.0, 1.0)) * clamp(bDims.x * 0.11, 0.45, 1.75);\n  vec2 wc = vec2(ePos.x + ePos.z * 0.73 + ePos.y * 0.17, ePos.y * 0.91 - ePos.z * 0.31) * 2.35 + seed * vec2(17.3, 29.7);\n  float n1 = pillarEdgeNoise(wc);\n  float n2 = pillarEdgeNoise(wc * 3.19 + vec2(11.7, 5.3));\n  float chip = n1 * 0.62 + n2 * 0.38;\n  float distNorm = edgeDist / max(0.018, bandW) + (chip - 0.48) * 0.92;\n  float mask = (1.0 - smoothstep(0.04, 0.90, distNorm)) * smoothstep(0.16, 0.78, chip + 0.24);\n  return vec2(mask, smoothstep(0.36, 0.74, chip));\n}\n' +
+      'float evalBaseGrimeMask(vec3 ePos, float curH, float heightFrac, float seed) {\n  float fadeH = max(0.35, curH * clamp(heightFrac, 0.05, 0.5));\n  float hT = clamp(ePos.y / fadeH, 0.0, 1.0);\n  float vertGrad = pow(1.0 - hT, 1.65);\n  vec2 gc = vec2((ePos.x + ePos.z * 0.83) * 1.45, ePos.y * 0.55) + seed * vec2(41.1, 13.7);\n  float streak = pillarEdgeNoise(vec2(gc.x * 2.4, gc.y * 0.45));\n  float blotch = pillarEdgeNoise(gc * 1.75 + vec2(7.3, 19.1));\n  return clamp(vertGrad * (0.58 + 0.42 * (streak * 0.55 + blotch * 0.45)), 0.0, 1.0);\n}\n' +
       shader.fragmentShader;
+
+    const edgeColorSnippet = `
+      if (uEdgeWearStrength > 0.001) {
+        vec2 _ew = evalEdgeWearMask(vEdgePos, vEdgeNorm, uBoxDims, uCurHeight, uEdgeWearStrength, uEdgeSeed);
+        float _ewMask = _ew.x;
+        float _ewScrape = _ew.y;
+        float _ewMul = mix(0.74, 1.20, _ewScrape);
+        diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb * _ewMul + vec3(0.045 * _ewScrape), _ewMask * 0.64 * uEdgeWearStrength);
+      }
+      if (uBaseGrimeStrength > 0.001) {
+        float _bgMask = evalBaseGrimeMask(vEdgePos, uCurHeight, uBaseGrimeHeightFrac, uEdgeSeed);
+        vec3 _bgDirt = diffuseColor.rgb * vec3(0.38, 0.35, 0.30) + vec3(0.025, 0.022, 0.018);
+        diffuseColor.rgb = mix(diffuseColor.rgb, _bgDirt, _bgMask * 0.72 * uBaseGrimeStrength);
+      }
+      if (uTopCapStrength > 0.001) {
+        float _tcEdge = min(
+          max(0.0, uBoxDims.x * 0.5 - abs(vEdgePos.x)) / max(0.2, uBoxDims.x * 0.5),
+          max(0.0, uBoxDims.z * 0.5 - abs(vEdgePos.z)) / max(0.2, uBoxDims.z * 0.5)
+        );
+        float _tcGroove = 1.0 - smoothstep(0.0, 0.11, _tcEdge);
+        vec3 _tcTint = diffuseColor.rgb * vec3(0.84, 0.86, 0.90);
+        diffuseColor.rgb = mix(diffuseColor.rgb, _tcTint, 0.55 * uTopCapStrength);
+        diffuseColor.rgb *= (1.0 - _tcGroove * 0.24 * uTopCapStrength);
+      }
+    `;
+
+    const edgeRoughSnippet = `
+      if (uEdgeWearStrength > 0.001) {
+        vec2 _ewR = evalEdgeWearMask(vEdgePos, vEdgeNorm, uBoxDims, uCurHeight, uEdgeWearStrength, uEdgeSeed);
+        roughnessFactor = clamp(roughnessFactor + _ewR.x * (0.26 + 0.16 * _ewR.y) * uEdgeWearStrength, 0.04, 0.98);
+      }
+      if (uBaseGrimeStrength > 0.001) {
+        float _bgR = evalBaseGrimeMask(vEdgePos, uCurHeight, uBaseGrimeHeightFrac, uEdgeSeed);
+        roughnessFactor = clamp(roughnessFactor + _bgR * 0.24 * uBaseGrimeStrength, 0.04, 0.98);
+      }
+      if (uTopCapStrength > 0.001) {
+        float _tcEdgeR = min(
+          max(0.0, uBoxDims.x * 0.5 - abs(vEdgePos.x)) / max(0.2, uBoxDims.x * 0.5),
+          max(0.0, uBoxDims.z * 0.5 - abs(vEdgePos.z)) / max(0.2, uBoxDims.z * 0.5)
+        );
+        float _tcGrooveR = 1.0 - smoothstep(0.0, 0.11, _tcEdgeR);
+        roughnessFactor = clamp(roughnessFactor + (-0.14 + _tcGrooveR * 0.22) * uTopCapStrength, 0.04, 0.98);
+      }
+    `;
 
     if (isPhotoPbr) {
       let photoPostMap = `
@@ -2557,7 +3197,8 @@ function configureWorldScalePillarMaterial(params: {
       ${
         desaturatePhoto
           ? `float _pLum = dot(diffuseColor.rgb, vec3(0.2126, 0.7152, 0.0722));
-      float _pNorm = clamp(_pLum * 1.38 + 0.14, 0.12, 1.0);
+      float _pLumSrgb = pow(max(_pLum, 0.0), 1.0 / 2.2);
+      float _pNorm = clamp(mix(0.42, 1.08, (_pLumSrgb - 0.10) / 0.62), 0.30, 1.08);
       vec3 _pBaseTint = ${
         isTwoTone
           ? 'mix(uGradBottom, uGradTop, smoothstep(0.05, 0.95, clamp(vLocalY + 0.5, 0.0, 1.0))) * uSideShadeMul'
@@ -2572,6 +3213,7 @@ function configureWorldScalePillarMaterial(params: {
         float cornerAo = mix(0.92, 1.0, smoothstep(0.0, 0.06, edgeDistX));
         diffuseColor.rgb *= bottomAo * cornerAo;
       }
+      ${edgeColorSnippet}
       `;
       if (hasTopBand) {
         photoPostMap += `
@@ -2579,21 +3221,233 @@ function configureWorldScalePillarMaterial(params: {
       float bandH = min(0.62, max(0.22, uCurHeight * 0.14));
       float seamLine = smoothstep(bandH - 0.04, bandH, distFromTopW) * (1.0 - smoothstep(bandH, bandH + 0.05, distFromTopW));
       float inBand = 1.0 - smoothstep(bandH - 0.025, bandH + 0.025, distFromTopW);
-      vec3 bandCol = uAccentCol * uSideMul * uSideShadeMul;
-      diffuseColor.rgb = mix(diffuseColor.rgb, bandCol, inBand * 0.85);
-      diffuseColor.rgb *= (1.0 - seamLine * 0.52);
+      vec3 bandCol = uAccentCol * uSideMul * uSideShadeMul${
+        desaturatePhoto ? ' * mix(0.88, 1.04, clamp((_pNorm - 0.45) / 0.5, 0.0, 1.0))' : ''
+      };
+      diffuseColor.rgb = mix(diffuseColor.rgb, bandCol, inBand * 0.78);
+      diffuseColor.rgb *= (1.0 - seamLine * 0.36);
       `;
       }
-      shader.fragmentShader = shader.fragmentShader.replace(
-        '#include <map_fragment>',
-        `#include <map_fragment>\n${photoPostMap}`
-      );
 
-      shader.fragmentShader = shader.fragmentShader.replace(
-        '#include <roughnessmap_fragment>',
-        `#include <roughnessmap_fragment>
-        roughnessFactor = clamp(roughnessFactor * uRoughMul + uRoughOffset, 0.04, 1.0);`
-      );
+      if (enablePom) {
+        // Compute derivative-based tangent-space view ray, ray-march height map (8..24 steps),
+        // and shift UVs for colour, normal, roughness, metalness, and AO plus 6-step soft sun self-shadow.
+        const pomPrelude = `
+        #ifdef USE_MAP
+          vec2 _pomBaseUv = vMapUv;
+        #elif defined(USE_NORMALMAP)
+          vec2 _pomBaseUv = vNormalMapUv;
+        #else
+          vec2 _pomBaseUv = vBaseUv;
+        #endif
+        vec3 _pomPos = -vViewPosition;
+        vec3 _pomDp1 = dFdx(_pomPos);
+        vec3 _pomDp2 = dFdy(_pomPos);
+        vec2 _pomDuv1 = dFdx(_pomBaseUv);
+        vec2 _pomDuv2 = dFdy(_pomBaseUv);
+        vec3 _pomN = normalize(gl_FrontFacing ? vGlassNormal : -vGlassNormal);
+        vec3 _pomDp2perp = cross(_pomDp2, _pomN);
+        vec3 _pomDp1perp = cross(_pomN, _pomDp1);
+        vec3 _pomT = _pomDp2perp * _pomDuv1.x + _pomDp1perp * _pomDuv2.x;
+        vec3 _pomB = _pomDp2perp * _pomDuv1.y + _pomDp1perp * _pomDuv2.y;
+        float _pomDet = _pomDuv1.x * _pomDuv2.y - _pomDuv2.x * _pomDuv1.y;
+        float _pomDetSign = _pomDet < 0.0 ? -1.0 : 1.0;
+        float _pomInvMax = inversesqrt(max(max(dot(_pomT, _pomT), dot(_pomB, _pomB)), 1e-8)) * _pomDetSign;
+        vec3 _pomTVec = _pomT * _pomInvMax;
+        vec3 _pomBVec = _pomB * _pomInvMax;
+        vec3 _pomVView = normalize(vViewPosition);
+        vec3 _pomVTS = normalize(vec3(
+          dot(_pomVView, _pomTVec),
+          dot(_pomVView, _pomBVec),
+          max(0.001, dot(_pomVView, _pomN))
+        ));
+        float _pomDistFade = 1.0 - smoothstep(32.0, 45.0, length(vViewPosition));
+        float _pomEdgeFade = smoothstep(0.08, 0.28, _pomVTS.z);
+        float _pomFade = _pomDistFade * _pomEdgeFade * uHasDispMap * uPomEnabled;
+        vec2 _pomUv = _pomBaseUv;
+        float _pomHitDepth = 0.0;
+        float _pomEffDepth = uPomScale * _pomFade;
+        if (_pomFade > 0.005 && _pomEffDepth > 0.0005) {
+          float _pomLayersF = mix(24.0, 8.0, clamp(_pomVTS.z, 0.0, 1.0));
+          float _pomLayerDepth = 1.0 / _pomLayersF;
+          vec2 _pomDeltaUv = -(_pomVTS.xy / max(_pomVTS.z, 0.25)) * _pomEffDepth * _pomLayerDepth;
+          vec2 _pomCurUv = _pomBaseUv;
+          float _pomCurLayer = 0.0;
+          float _pomCurVal = 1.0 - textureGrad(uDispMap, _pomCurUv, _pomDuv1, _pomDuv2).r;
+          for (int _pi = 0; _pi < 24; _pi++) {
+            if (float(_pi) >= _pomLayersF || _pomCurLayer >= _pomCurVal) break;
+            _pomCurUv += _pomDeltaUv;
+            _pomCurVal = 1.0 - textureGrad(uDispMap, _pomCurUv, _pomDuv1, _pomDuv2).r;
+            _pomCurLayer += _pomLayerDepth;
+          }
+          vec2 _pomPrevUv = _pomCurUv - _pomDeltaUv;
+          float _pomAfter = _pomCurVal - _pomCurLayer;
+          float _pomBefore = (1.0 - textureGrad(uDispMap, _pomPrevUv, _pomDuv1, _pomDuv2).r) - (_pomCurLayer - _pomLayerDepth);
+          float _pomDenom = _pomAfter - _pomBefore;
+          float _pomWeight = abs(_pomDenom) > 1e-5 ? clamp(_pomAfter / _pomDenom, 0.0, 1.0) : 0.0;
+          _pomUv = mix(_pomCurUv, _pomPrevUv, _pomWeight);
+          _pomHitDepth = mix(_pomCurLayer, _pomCurLayer - _pomLayerDepth, _pomWeight);
+        }
+        #ifdef USE_MAP
+          vec4 sampledDiffuseColor = textureGrad(map, _pomUv, _pomDuv1, _pomDuv2);
+          #ifdef DECODE_VIDEO_TEXTURE
+            sampledDiffuseColor = sRGBTransferEOTF(sampledDiffuseColor);
+          #endif
+          diffuseColor *= sampledDiffuseColor;
+        #endif
+        `;
+
+        shader.fragmentShader = shader.fragmentShader.replace(
+          '#include <map_fragment>',
+          `${pomPrelude}\n${photoPostMap}`
+        );
+
+        shader.fragmentShader = shader.fragmentShader.replace(
+          '#include <roughnessmap_fragment>',
+          `float roughnessFactor = roughness;
+          #ifdef USE_ROUGHNESSMAP
+            vec4 texelRoughness = textureGrad(roughnessMap, _pomUv, _pomDuv1, _pomDuv2);
+            roughnessFactor *= texelRoughness.g;
+          #endif
+          roughnessFactor = clamp(roughnessFactor * uRoughMul + uRoughOffset, 0.04, 1.0);
+          ${edgeRoughSnippet}`
+        );
+
+        shader.fragmentShader = shader.fragmentShader.replace(
+          '#include <metalnessmap_fragment>',
+          `float metalnessFactor = metalness;
+          #ifdef USE_METALNESSMAP
+            vec4 texelMetalness = textureGrad(metalnessMap, _pomUv, _pomDuv1, _pomDuv2);
+            metalnessFactor *= texelMetalness.b;
+          #endif`
+        );
+
+        shader.fragmentShader = shader.fragmentShader.replace(
+          '#include <normal_fragment_maps>',
+          `#ifdef USE_NORMALMAP_OBJECTSPACE
+            normal = textureGrad(normalMap, _pomUv, _pomDuv1, _pomDuv2).xyz * 2.0 - 1.0;
+            #ifdef FLIP_SIDED
+              normal = -normal;
+            #endif
+            #ifdef DOUBLE_SIDED
+              normal = normal * faceDirection;
+            #endif
+            normal = normalize(normalMatrix * normal);
+          #elif defined(USE_NORMALMAP_TANGENTSPACE)
+            vec3 mapN = textureGrad(normalMap, _pomUv, _pomDuv1, _pomDuv2).xyz * 2.0 - 1.0;
+            #if defined(USE_PACKED_NORMALMAP)
+              mapN = vec3(mapN.xy, sqrt(saturate(1.0 - dot(mapN.xy, mapN.xy))));
+            #endif
+            mapN.xy *= normalScale;
+            normal = normalize(tbn * mapN);
+          #elif defined(USE_BUMPMAP)
+            normal = perturbNormalArb(-vViewPosition, normal, dHdxy_fwd(), faceDirection);
+          #endif`
+        );
+
+        shader.fragmentShader = shader.fragmentShader.replace(
+          '#include <lights_fragment_end>',
+          `#if ( NUM_DIR_LIGHTS > 0 )
+          if (_pomFade > 0.005 && _pomHitDepth > 0.01 && _pomEffDepth > 0.0005) {
+            vec3 _pomSunV = normalize(directionalLights[0].direction);
+            vec3 _pomLTS = vec3(dot(_pomSunV, _pomTVec), dot(_pomSunV, _pomBVec), dot(_pomSunV, _pomN));
+            if (_pomLTS.z > 0.02) {
+              float _pomShSteps = 6.0;
+              float _pomShStepDepth = _pomHitDepth / _pomShSteps;
+              vec2 _pomShDeltaUv = (_pomLTS.xy / max(_pomLTS.z, 0.28)) * _pomEffDepth * _pomShStepDepth;
+              float _pomShRayD = _pomHitDepth;
+              vec2 _pomShUv = _pomUv;
+              float _pomShOcc = 0.0;
+              for (int _si = 1; _si <= 6; _si++) {
+                _pomShUv += _pomShDeltaUv;
+                _pomShRayD -= _pomShStepDepth;
+                float _pomSD = 1.0 - textureGrad(uDispMap, _pomShUv, _pomDuv1, _pomDuv2).r;
+                float _pomDiff = _pomShRayD - _pomSD;
+                if (_pomDiff > 0.0) {
+                  _pomShOcc = max(_pomShOcc, _pomDiff * (1.0 - float(_si - 1) / _pomShSteps) * 4.5);
+                }
+              }
+              float _pomSelfShadow = mix(1.0, clamp(1.0 - _pomShOcc * 0.72, 0.28, 1.0), _pomFade);
+              reflectedLight.directDiffuse *= _pomSelfShadow;
+              reflectedLight.directSpecular *= _pomSelfShadow;
+            }
+          }
+          #endif
+          #include <lights_fragment_end>`
+        );
+
+        shader.fragmentShader = shader.fragmentShader.replace(
+          '#include <aomap_fragment>',
+          `float _cavAo = 1.0;
+          if (uHasDispMap > 0.5 && uCreviceAo > 0.001) {
+            float _cavDx = 0.0045;
+            float _cavH = textureGrad(uDispMap, _pomUv, _pomDuv1, _pomDuv2).r;
+            float _cavN1 = textureGrad(uDispMap, _pomUv + vec2(_cavDx, 0.0), _pomDuv1, _pomDuv2).r;
+            float _cavN2 = textureGrad(uDispMap, _pomUv - vec2(_cavDx, 0.0), _pomDuv1, _pomDuv2).r;
+            float _cavN3 = textureGrad(uDispMap, _pomUv + vec2(0.0, _cavDx), _pomDuv1, _pomDuv2).r;
+            float _cavN4 = textureGrad(uDispMap, _pomUv - vec2(0.0, _cavDx), _pomDuv1, _pomDuv2).r;
+            float _cavAvg = (_cavN1 + _cavN2 + _cavN3 + _cavN4) * 0.25;
+            float _cavOcc = clamp((_cavAvg - _cavH) * 5.8, 0.0, 1.0);
+            float _cavGrad = clamp(((_cavN1 - _cavN2) + (_cavN3 - _cavN4)) * 2.8, -0.22, 0.22);
+            _cavAo = clamp(1.0 - _cavOcc * uCreviceAo + _cavGrad * uCreviceAo * 0.42, 0.34, 1.14);
+          }
+          #ifdef USE_AOMAP
+            float ambientOcclusion = clamp((textureGrad(aoMap, _pomUv, _pomDuv1, _pomDuv2).r - 1.0) * aoMapIntensity + 1.0, 0.0, 1.0) * _cavAo;
+          #else
+            float ambientOcclusion = _cavAo;
+          #endif
+          reflectedLight.indirectDiffuse *= ambientOcclusion;
+          reflectedLight.directDiffuse *= clamp(_cavAo, 0.42, 1.08);
+          #if defined(USE_CLEARCOAT)
+            clearcoatSpecularIndirect *= clamp(ambientOcclusion, 0.0, 1.0);
+          #endif
+          #if defined(USE_SHEEN)
+            sheenSpecularIndirect *= clamp(ambientOcclusion, 0.0, 1.0);
+          #endif
+          #if defined(USE_ENVMAP) && defined(STANDARD)
+            float dotNV = saturate(dot(geometryNormal, geometryViewDir));
+            reflectedLight.indirectSpecular *= computeSpecularOcclusion(dotNV, clamp(ambientOcclusion, 0.0, 1.0), material.roughness);
+          #endif`
+        );
+      } else {
+        shader.fragmentShader = shader.fragmentShader.replace(
+          '#include <map_fragment>',
+          `#include <map_fragment>\n${photoPostMap}`
+        );
+
+        shader.fragmentShader = shader.fragmentShader.replace(
+          '#include <roughnessmap_fragment>',
+          `#include <roughnessmap_fragment>
+          roughnessFactor = clamp(roughnessFactor * uRoughMul + uRoughOffset, 0.04, 1.0);
+          ${edgeRoughSnippet}`
+        );
+
+        shader.fragmentShader = shader.fragmentShader.replace(
+          '#include <aomap_fragment>',
+          `#include <aomap_fragment>
+          if (uHasDispMap > 0.5 && uCreviceAo > 0.001) {
+            #ifdef USE_NORMALMAP
+              vec2 _cavUv = vNormalMapUv;
+            #elif defined(USE_MAP)
+              vec2 _cavUv = vMapUv;
+            #else
+              vec2 _cavUv = vBaseUv;
+            #endif
+            float _cavDx = 0.0045;
+            float _cavH = texture2D(uDispMap, _cavUv).r;
+            float _cavN1 = texture2D(uDispMap, _cavUv + vec2(_cavDx, 0.0)).r;
+            float _cavN2 = texture2D(uDispMap, _cavUv - vec2(_cavDx, 0.0)).r;
+            float _cavN3 = texture2D(uDispMap, _cavUv + vec2(0.0, _cavDx)).r;
+            float _cavN4 = texture2D(uDispMap, _cavUv - vec2(0.0, _cavDx)).r;
+            float _cavAvg = (_cavN1 + _cavN2 + _cavN3 + _cavN4) * 0.25;
+            float _cavOcc = clamp((_cavAvg - _cavH) * 5.8, 0.0, 1.0);
+            float _cavGrad = clamp(((_cavN1 - _cavN2) + (_cavN3 - _cavN4)) * 2.8, -0.22, 0.22);
+            float _cavAo = clamp(1.0 - _cavOcc * uCreviceAo + _cavGrad * uCreviceAo * 0.42, 0.34, 1.14);
+            reflectedLight.indirectDiffuse *= _cavAo;
+            reflectedLight.directDiffuse *= clamp(_cavAo, 0.42, 1.08);
+          }`
+        );
+      }
     } else {
       let colorInjection = `
       vec2 mUv = vec2(
@@ -2651,7 +3505,7 @@ function configureWorldScalePillarMaterial(params: {
 
       shader.fragmentShader = shader.fragmentShader.replace(
         '#include <color_fragment>',
-        `#include <color_fragment>\n${colorInjection}`
+        `#include <color_fragment>\n${colorInjection}\n${edgeColorSnippet}`
       );
 
       shader.fragmentShader = shader.fragmentShader.replace(
@@ -2659,7 +3513,8 @@ function configureWorldScalePillarMaterial(params: {
         `#include <roughnessmap_fragment>
         if (uMicroStrength > 0.001) {
           roughnessFactor = clamp(roughnessFactor + (mSample.g - 0.5) * 0.11 * uMicroStrength, 0.04, 0.98);
-        }`
+        }
+        ${edgeRoughSnippet}`
       );
     }
 
@@ -2676,7 +3531,115 @@ function configureWorldScalePillarMaterial(params: {
     }
   };
 
-  return { uFaceRepeat, uCurHeight, uSideShadeMul, uPhotoTint };
+  return {
+    uFaceRepeat,
+    uCurHeight,
+    uSideShadeMul,
+    uPhotoTint,
+    uDispMap,
+    uHasDispMap,
+    uPomScale,
+    uPomEnabled,
+    uGeomDisp,
+    uDispScale,
+    uDispBias,
+    uCreviceAo,
+    uBoxDims,
+    uEdgeWearStrength,
+    uBaseGrimeStrength,
+    uBaseGrimeHeightFrac,
+    uTopCapStrength,
+    uEdgeSeed,
+  };
+}
+
+/**
+ * Creates a shadow depth or distance material whose vertex shader applies the exact same
+ * edge-faded, face-normal, UV-matched geometric displacement as the rendered pillar body.
+ */
+function configureDisplacedShadowMaterial<T extends THREE.MeshDepthMaterial | THREE.MeshDistanceMaterial>(params: {
+  mat: T;
+  microSeed: PillarMicroVariation;
+  dispTex: THREE.Texture | null;
+  dispScale: number;
+  microDetailTex: THREE.CanvasTexture;
+  kind: 'depth' | 'distance';
+}): {
+  uDispMap: { value: THREE.Texture | null };
+  uHasDispMap: { value: number };
+  uGeomDisp: { value: number };
+  uDispScale: { value: number };
+  uDispBias: { value: number };
+  uBoxDims: { value: THREE.Vector3 };
+  uDispRepeatFront: { value: THREE.Vector2 };
+  uDispRepeatSide: { value: THREE.Vector2 };
+  uDispRepeatRoof: { value: THREE.Vector2 };
+} {
+  const { mat, microSeed, dispTex, dispScale, microDetailTex, kind } = params;
+  const uDispMap = { value: dispTex ?? microDetailTex };
+  const uHasDispMap = { value: dispTex ? 1.0 : 0.0 };
+  const uGeomDisp = { value: 1.0 };
+  const uDispScale = { value: dispScale };
+  const uDispBias = { value: -dispScale };
+  const uBoxDims = { value: new THREE.Vector3(1, 1, 1) };
+  const uDispRepeatFront = { value: new THREE.Vector2(1, 1) };
+  const uDispRepeatSide = { value: new THREE.Vector2(1, 1) };
+  const uDispRepeatRoof = { value: new THREE.Vector2(1, 1) };
+  const cosA = Math.cos(microSeed.uvAngle);
+  const sinA = Math.sin(microSeed.uvAngle);
+
+  mat.customProgramCacheKey = () => `pillar_disp_shadow_v2_${kind}`;
+  mat.onBeforeCompile = (shader) => {
+    shader.uniforms.uDispMap = uDispMap;
+    shader.uniforms.uHasDispMap = uHasDispMap;
+    shader.uniforms.uGeomDisp = uGeomDisp;
+    shader.uniforms.uDispScale = uDispScale;
+    shader.uniforms.uDispBias = uDispBias;
+    shader.uniforms.uBoxDims = uBoxDims;
+    shader.uniforms.uDispRepeatFront = uDispRepeatFront;
+    shader.uniforms.uDispRepeatSide = uDispRepeatSide;
+    shader.uniforms.uDispRepeatRoof = uDispRepeatRoof;
+    shader.uniforms.uMicroOffset = { value: new THREE.Vector2(microSeed.uvOffset[0], microSeed.uvOffset[1]) };
+    shader.uniforms.uMicroRot = { value: new THREE.Vector2(cosA, sinA) };
+    shader.uniforms.uPhotoMirror = { value: new THREE.Vector2(microSeed.mirrorX, microSeed.mirrorY) };
+    shader.uniforms.uRepeatJitter = { value: microSeed.repeatScaleJitter };
+
+    shader.vertexShader =
+      'uniform sampler2D uDispMap;\nuniform float uHasDispMap;\nuniform float uGeomDisp;\nuniform float uDispScale;\nuniform float uDispBias;\nuniform vec3 uBoxDims;\nuniform vec2 uDispRepeatFront;\nuniform vec2 uDispRepeatSide;\nuniform vec2 uDispRepeatRoof;\nuniform vec2 uMicroOffset;\nuniform vec2 uMicroRot;\nuniform vec2 uPhotoMirror;\nuniform float uRepeatJitter;\n' +
+      shader.vertexShader;
+
+    shader.vertexShader = shader.vertexShader.replace(
+      '#include <displacementmap_vertex>',
+      `if (uGeomDisp > 0.5 && uHasDispMap > 0.5) {
+        vec3 _dN = normalize(normal);
+        vec3 _aN = abs(_dN);
+        vec2 _rep = _aN.y > 0.5 ? uDispRepeatRoof : (_aN.x > 0.5 ? uDispRepeatSide : uDispRepeatFront);
+        vec2 _dUv = uv * _rep * uRepeatJitter * uPhotoMirror;
+        _dUv = vec2(_dUv.x * uMicroRot.x - _dUv.y * uMicroRot.y, _dUv.x * uMicroRot.y + _dUv.y * uMicroRot.x) + uMicroOffset;
+        vec2 _fLocal = _aN.y > 0.5
+          ? vec2(position.x / max(0.001, uBoxDims.x) + 0.5, position.z / max(0.001, uBoxDims.z) + 0.5)
+          : (_aN.x > 0.5
+            ? vec2(position.z / max(0.001, uBoxDims.z) + 0.5, position.y / max(0.001, uBoxDims.y))
+            : vec2(position.x / max(0.001, uBoxDims.x) + 0.5, position.y / max(0.001, uBoxDims.y)));
+        vec2 _dEdge = min(_fLocal, 1.0 - _fLocal);
+        float _edgeFade = smoothstep(0.0, 0.04, min(_dEdge.x, _dEdge.y));
+        float _dispH = texture2D(uDispMap, _dUv).r;
+        transformed += _dN * (_dispH * uDispScale + uDispBias) * _edgeFade;
+      }`
+    );
+  };
+
+  return {
+    uDispMap,
+    uHasDispMap,
+    uGeomDisp,
+    uDispScale,
+    uDispBias,
+    uBoxDims,
+    uDispRepeatFront,
+    uDispRepeatSide,
+    uDispRepeatRoof,
+  };
 }
 
 export interface PillarMaterialInstanceSet {
@@ -2691,6 +3654,10 @@ export interface PillarMaterialInstanceSet {
   /** Non-tiled repeat multiplier in world space for the selected pillar style */
   tileWorldSpan: number;
   needsOpaqueBackingForPanel: boolean;
+  supportsGeometricDisplacement: boolean;
+  customDepthMaterial: THREE.MeshDepthMaterial | null;
+  customDistanceMaterial: THREE.MeshDistanceMaterial | null;
+  setGeometricDisplacement: (enabled: boolean, width?: number, height?: number, depth?: number) => void;
   updateRepeat: (width: number, depth: number, height: number, chamfer: number) => void;
   setSideDarknessMultiplier: (mul: number) => void;
   setBloomExtractMode: (extracting: boolean) => void;
@@ -2718,6 +3685,15 @@ export function createStyledPillarMaterials(params: {
   pillarIndex?: number; // deterministic per-pillar jitter seed
   brushedTopBand?: boolean;
   worldSpaceUv?: boolean;
+  reliefTexture?: PillarReliefTextureId;
+  reliefDepth?: number;
+  edgeWearEnabled?: boolean;
+  edgeWearStrength?: number;
+  baseGrimeEnabled?: boolean;
+  baseGrimeStrength?: number;
+  baseGrimeHeight?: number;
+  topCapDetailEnabled?: boolean;
+  topCapDetailStrength?: number;
 }): PillarMaterialInstanceSet {
   const {
     styleId,
@@ -2740,11 +3716,26 @@ export function createStyledPillarMaterials(params: {
     pillarIndex = 0,
     brushedTopBand = DEFAULT_PILLAR_BRUSHED_TOP_BAND,
     worldSpaceUv = false,
+    reliefTexture = DEFAULT_PILLAR_RELIEF_TEXTURE,
+    reliefDepth = DEFAULT_PILLAR_RELIEF_DEPTH,
+    edgeWearEnabled = false,
+    edgeWearStrength = 45,
+    baseGrimeEnabled = false,
+    baseGrimeStrength = 45,
+    baseGrimeHeight = 18,
+    topCapDetailEnabled = false,
+    topCapDetailStrength = 55,
   } = params;
 
   const microSeed = computePillarMicroSeed(pillarIndex);
   const microStrength =
     quality === 'low' ? 0 : Math.max(0, Math.min(1, microDetail / 100));
+  const effEdgeWear = edgeWearEnabled ? clamp01(edgeWearStrength / 100) : 0;
+  const effBaseGrime = baseGrimeEnabled ? clamp01(baseGrimeStrength / 100) : 0;
+  const effBaseGrimeHeightFrac = Math.max(0.05, Math.min(0.5, baseGrimeHeight / 100));
+  const effTopCap = topCapDetailEnabled ? clamp01(topCapDetailStrength / 100) : 0;
+  const effEdgeSeed =
+    (pillarIndex + 1) * 1.731 + microSeed.uvOffset[0] * 17.3 + microSeed.uvOffset[1] * 29.7;
 
   const spec = resolvePillarMaterialSpec({
     styleId,
@@ -2781,12 +3772,46 @@ export function createStyledPillarMaterials(params: {
 
   // Use shared GPU textures directly across ALL pillars (zero per-pillar texture cloning!)
   const sharedMap = pool.surfaceSet.map;
-  const sharedNorm = pool.surfaceSet.normalMap;
+  const photoMeta = poolPhotoMap.get(pool);
+  const reliefDepthScale = Math.max(0, Math.min(2, reliefDepth / 100));
+  const reliefOff = reliefTexture === 'off' || Boolean(photoMeta?.reliefOff) || reliefDepthScale <= 0.001;
+  const reliefOverrideActive = !reliefOff && Boolean(photoMeta?.reliefOverrideActive && photoMeta?.reliefEntry);
+  const activeReliefNormTex = reliefOverrideActive ? photoMeta?.reliefEntry?.normalTex ?? null : null;
+  const sharedNorm = activeReliefNormTex ?? pool.surfaceSet.normalMap;
+  const effectiveNormalScale = reliefOverrideActive
+    ? (photoMeta?.normalScale ?? 1.6) * Math.max(0.55, reliefDepthScale)
+    : spec.normalScale;
   const sharedRough = pool.surfaceSet.roughnessMap;
   const sharedEmissive = pool.surfaceSet.emissiveMap;
   const sharedRoofTex = pool.topCapTex;
-  const photoMeta = poolPhotoMap.get(pool);
-  const activeAoTex = photoMeta?.includeAo ? photoMeta.entry?.aoTex ?? null : null;
+  const activeAoTex = reliefOverrideActive
+    ? photoMeta?.reliefEntry?.aoTex ?? null
+    : photoMeta?.includeAo
+      ? photoMeta.entry?.aoTex ?? null
+      : null;
+  const metalAoTex =
+    isPhotoPbr && photoMeta?.isMetal && photoMeta?.entry?.armImg
+      ? photoMeta.entry?.aoTex ?? null
+      : null;
+  const activeDispTex = reliefOff
+    ? null
+    : reliefOverrideActive
+      ? photoMeta?.reliefEntry?.dispTex ?? null
+      : photoMeta?.includeDisp
+        ? photoMeta?.entry?.dispTex ?? null
+        : null;
+  const enablePom = !reliefOff && quality === 'high' && (isPhotoPbr || reliefOverrideActive);
+  const pomDepth = (photoMeta?.pomDepth ?? 0.05) * reliefDepthScale;
+  const dispScale = (photoMeta?.dispScale ?? 0.1) * reliefDepthScale;
+  const dispBias = -dispScale;
+  const creviceAoStrength =
+    !reliefOff && (isPhotoPbr || reliefOverrideActive) && (photoMeta?.dispScale ?? 0) >= 0.045
+      ? Math.max(0, Math.min(0.85, 0.58 * reliefDepthScale))
+      : 0;
+  const useReliefNormalUv = reliefOverrideActive && !isPhotoPbr;
+  const useArmMetalMap = Boolean(metalAoTex);
+  const photoAoIntensity = 1.3;
+  const effectiveMetalness = spec.metalness;
 
   // When shader desaturates + multiplies photo color map, keep mat.color white so it doesn't double-multiply
   const frontMatColor =
@@ -2802,10 +3827,11 @@ export function createStyledPillarMaterials(params: {
     color: frontMatColor,
     map: sharedMap,
     normalMap: sharedNorm,
-    normalScale: new THREE.Vector2(spec.normalScale, spec.normalScale),
+    normalScale: new THREE.Vector2(effectiveNormalScale, effectiveNormalScale),
     roughnessMap: sharedRough,
-    ...(activeAoTex ? { aoMap: activeAoTex, aoMapIntensity: 0.85 } : {}),
-    metalness: spec.metalness,
+    ...(activeAoTex ? { aoMap: activeAoTex, aoMapIntensity: photoAoIntensity } : {}),
+    ...(useArmMetalMap && metalAoTex ? { metalnessMap: metalAoTex } : {}),
+    metalness: effectiveMetalness,
     roughness: spec.roughness,
     clearcoat: spec.clearcoat,
     clearcoatRoughness: spec.clearcoatRoughness,
@@ -2835,10 +3861,11 @@ export function createStyledPillarMaterials(params: {
     color: sideMatColor,
     map: sharedMap,
     normalMap: sharedNorm,
-    normalScale: new THREE.Vector2(spec.normalScale, spec.normalScale),
+    normalScale: new THREE.Vector2(effectiveNormalScale, effectiveNormalScale),
     roughnessMap: sharedRough,
-    ...(activeAoTex ? { aoMap: activeAoTex, aoMapIntensity: 0.85 } : {}),
-    metalness: spec.metalness,
+    ...(activeAoTex ? { aoMap: activeAoTex, aoMapIntensity: photoAoIntensity } : {}),
+    ...(useArmMetalMap && metalAoTex ? { metalnessMap: metalAoTex } : {}),
+    metalness: effectiveMetalness,
     roughness: isPhotoPbr ? 1.0 : Math.min(0.98, spec.roughness + 0.05),
     clearcoat: spec.clearcoat * 0.85,
     clearcoatRoughness: Math.min(0.95, spec.clearcoatRoughness + 0.05),
@@ -2860,13 +3887,14 @@ export function createStyledPillarMaterials(params: {
         : {}),
   });
 
-  const roofColor = desaturatePhoto
-    ? new THREE.Color('#ffffff')
-    : styleId === 'brushedSteel' && brushedTopBand
-      ? new THREE.Color('#dbe4ef').lerp(accentColor, 0.35)
-      : styleId === 'neonGrid'
-        ? new THREE.Color('#131b2e')
-        : effectiveTopColor.clone();
+  const roofColor =
+    desaturatePhoto || styleId === 'moneyStack'
+      ? new THREE.Color('#ffffff')
+      : styleId === 'brushedSteel' && brushedTopBand
+        ? new THREE.Color('#dbe4ef').lerp(accentColor, 0.35)
+        : styleId === 'neonGrid'
+          ? new THREE.Color('#131b2e')
+          : effectiveTopColor.clone();
 
   const roofEnvIntensity =
     spec.envMapIntensity === 0 ? 0 : Math.max(0.35, spec.envMapIntensity);
@@ -2874,18 +3902,23 @@ export function createStyledPillarMaterials(params: {
   const roofMat = new THREE.MeshPhysicalMaterial({
     color: roofColor,
     map: sharedRoofTex,
-    ...(isPhotoPbr
+    ...(isPhotoPbr || reliefOverrideActive
       ? {
           normalMap: sharedNorm,
-          normalScale: new THREE.Vector2(spec.normalScale * 0.75, spec.normalScale * 0.75),
-          roughnessMap: sharedRough,
-          ...(activeAoTex ? { aoMap: activeAoTex, aoMapIntensity: 0.8 } : {}),
+          normalScale: new THREE.Vector2(effectiveNormalScale, effectiveNormalScale),
         }
       : {}),
-    metalness: spec.metalness,
+    ...(isPhotoPbr || reliefOverrideActive
+      ? {
+          ...(isPhotoPbr ? { roughnessMap: sharedRough } : {}),
+          ...(activeAoTex ? { aoMap: activeAoTex, aoMapIntensity: photoAoIntensity } : {}),
+          ...(useArmMetalMap && metalAoTex ? { metalnessMap: metalAoTex } : {}),
+        }
+      : {}),
+    metalness: effectiveMetalness,
     roughness: spec.roughness,
-    clearcoat: spec.clearcoat,
-    clearcoatRoughness: spec.clearcoatRoughness,
+    clearcoat: effTopCap > 0 ? Math.max(spec.clearcoat, 0.32 * effTopCap) : spec.clearcoat,
+    clearcoatRoughness: effTopCap > 0 ? Math.min(spec.clearcoatRoughness, 0.22) : spec.clearcoatRoughness,
     envMapIntensity: roofEnvIntensity,
     transparent: spec.transparent,
     opacity: spec.opacity,
@@ -2902,10 +3935,11 @@ export function createStyledPillarMaterials(params: {
     color: bevelColor,
     map: sharedMap,
     normalMap: sharedNorm,
-    normalScale: new THREE.Vector2(spec.normalScale * 0.7, spec.normalScale * 0.7),
+    normalScale: new THREE.Vector2(effectiveNormalScale * 0.85, effectiveNormalScale * 0.85),
     roughnessMap: sharedRough,
-    ...(activeAoTex ? { aoMap: activeAoTex, aoMapIntensity: 0.85 } : {}),
-    metalness: styleId === 'neonGrid' ? Math.max(0.35, spec.metalness) : spec.metalness,
+    ...(activeAoTex ? { aoMap: activeAoTex, aoMapIntensity: photoAoIntensity } : {}),
+    ...(useArmMetalMap && metalAoTex ? { metalnessMap: metalAoTex } : {}),
+    metalness: styleId === 'neonGrid' ? Math.max(0.35, effectiveMetalness) : effectiveMetalness,
     roughness: isPhotoPbr ? 1.0 : Math.max(0.06, spec.roughness - 0.03),
     clearcoat: Math.max(0.2, spec.clearcoat),
     clearcoatRoughness: Math.max(0.06, spec.clearcoatRoughness),
@@ -2935,6 +3969,17 @@ export function createStyledPillarMaterials(params: {
     isPhotoPbr,
     desaturatePhoto,
     userRoughnessOffset: roughnessOffset,
+    enablePom,
+    useReliefNormalUv,
+    dispTex: activeDispTex,
+    pomDepth,
+    dispScale,
+    creviceAoStrength,
+    edgeWearStrength: effEdgeWear,
+    baseGrimeStrength: effBaseGrime,
+    baseGrimeHeightFrac: effBaseGrimeHeightFrac,
+    topCapStrength: 0,
+    edgeSeed: effEdgeSeed,
   });
   const sideUniforms = configureWorldScalePillarMaterial({
     mat: sideMat,
@@ -2953,6 +3998,17 @@ export function createStyledPillarMaterials(params: {
     isPhotoPbr,
     desaturatePhoto,
     userRoughnessOffset: roughnessOffset,
+    enablePom,
+    useReliefNormalUv,
+    dispTex: activeDispTex,
+    pomDepth,
+    dispScale,
+    creviceAoStrength,
+    edgeWearStrength: effEdgeWear,
+    baseGrimeStrength: effBaseGrime,
+    baseGrimeHeightFrac: effBaseGrimeHeightFrac,
+    topCapStrength: 0,
+    edgeSeed: effEdgeSeed,
   });
   const roofUniforms = configureWorldScalePillarMaterial({
     mat: roofMat,
@@ -2971,6 +4027,17 @@ export function createStyledPillarMaterials(params: {
     isPhotoPbr,
     desaturatePhoto,
     userRoughnessOffset: roughnessOffset,
+    enablePom,
+    useReliefNormalUv,
+    dispTex: activeDispTex,
+    pomDepth,
+    dispScale,
+    creviceAoStrength,
+    edgeWearStrength: effEdgeWear,
+    baseGrimeStrength: 0,
+    baseGrimeHeightFrac: effBaseGrimeHeightFrac,
+    topCapStrength: effTopCap,
+    edgeSeed: effEdgeSeed,
   });
   const bevelUniforms = configureWorldScalePillarMaterial({
     mat: bevelMat,
@@ -2989,58 +4056,255 @@ export function createStyledPillarMaterials(params: {
     isPhotoPbr,
     desaturatePhoto,
     userRoughnessOffset: roughnessOffset,
+    enablePom,
+    useReliefNormalUv,
+    dispTex: activeDispTex,
+    pomDepth,
+    dispScale,
+    creviceAoStrength,
+    edgeWearStrength: effEdgeWear,
+    baseGrimeStrength: effBaseGrime,
+    baseGrimeHeightFrac: effBaseGrimeHeightFrac,
+    topCapStrength: 0,
+    edgeSeed: effEdgeSeed,
   });
 
-  // Subscribe to async AO map arrival (skipped on Low tier)
-  let onPhotoAoReady: (() => void) | null = null;
-  if (photoMeta?.includeAo && photoMeta.entry && !activeAoTex) {
-    onPhotoAoReady = () => {
-      const ao = photoMeta.entry?.aoTex;
-      if (!ao) return;
+  // Lazily create matching depth & distance materials only when a pillar enters the nearest-3 displaced set
+  let customDepthMaterial: THREE.MeshDepthMaterial | null = null;
+  let customDistanceMaterial: THREE.MeshDistanceMaterial | null = null;
+  let depthDispUniforms: ReturnType<typeof configureDisplacedShadowMaterial> | null = null;
+  let distDispUniforms: ReturnType<typeof configureDisplacedShadowMaterial> | null = null;
+  const faceUniforms = [frontUniforms, sideUniforms, roofUniforms, bevelUniforms];
+  let geomDispActive = false;
+
+  const resolveCurrentDispTex = () =>
+    reliefOff
+      ? null
+      : reliefOverrideActive
+        ? photoMeta?.reliefEntry?.dispTex ?? activeDispTex
+        : photoMeta?.entry?.dispTex ?? activeDispTex;
+
+  const ensureShadowDisplacementMaterials = () => {
+    if (!enablePom || (customDepthMaterial && customDistanceMaterial)) return;
+    const currentDisp = resolveCurrentDispTex();
+    if (!customDepthMaterial) {
+      customDepthMaterial = new THREE.MeshDepthMaterial({
+        depthPacking: THREE.RGBADepthPacking,
+        ...(currentDisp ? { displacementMap: currentDisp } : {}),
+        displacementScale: dispScale,
+        displacementBias: dispBias,
+      });
+      depthDispUniforms = configureDisplacedShadowMaterial({
+        mat: customDepthMaterial,
+        microSeed,
+        dispTex: currentDisp,
+        dispScale,
+        microDetailTex: pool.microDetailTex,
+        kind: 'depth',
+      });
+    }
+    if (!customDistanceMaterial) {
+      customDistanceMaterial = new THREE.MeshDistanceMaterial({
+        ...(currentDisp ? { displacementMap: currentDisp } : {}),
+        displacementScale: dispScale,
+        displacementBias: dispBias,
+      });
+      distDispUniforms = configureDisplacedShadowMaterial({
+        mat: customDistanceMaterial,
+        microSeed,
+        dispTex: currentDisp,
+        dispScale,
+        microDetailTex: pool.microDetailTex,
+        kind: 'distance',
+      });
+    }
+  };
+
+  if (enablePom && activeDispTex) {
+    for (const m of [frontMat, sideMat, roofMat, bevelMat]) {
+      m.displacementMap = activeDispTex;
+      m.displacementScale = dispScale;
+      m.displacementBias = dispBias;
+    }
+  }
+
+  const applyNewDispTexture = (dispTex: THREE.Texture) => {
+    if (enablePom) {
       for (const m of [frontMat, sideMat, roofMat, bevelMat]) {
-        if (m.aoMap !== ao) {
-          m.aoMap = ao;
-          m.aoMapIntensity = m === roofMat ? 0.8 : 0.85;
-          m.needsUpdate = true;
+        m.displacementMap = dispTex;
+        m.displacementScale = dispScale;
+        m.displacementBias = dispBias;
+      }
+    }
+    for (const u of faceUniforms) {
+      u.uDispMap.value = dispTex;
+      u.uHasDispMap.value = 1.0;
+    }
+    if (customDepthMaterial && depthDispUniforms) {
+      customDepthMaterial.displacementMap = dispTex;
+      depthDispUniforms.uDispMap.value = dispTex;
+      depthDispUniforms.uHasDispMap.value = 1.0;
+    }
+    if (customDistanceMaterial && distDispUniforms) {
+      customDistanceMaterial.displacementMap = dispTex;
+      distDispUniforms.uDispMap.value = dispTex;
+      distDispUniforms.uHasDispMap.value = 1.0;
+    }
+  };
+
+  // Subscribe to async ARM/AO and displacement map arrival
+  let onPhotoAoReady: (() => void) | null = null;
+  const needPhotoAo = Boolean(photoMeta?.includeAo && !reliefOverrideActive && photoMeta.entry && !activeAoTex);
+  const needPhotoMetal = Boolean(isPhotoPbr && photoMeta?.isMetal && reliefOverrideActive && photoMeta.entry && !metalAoTex);
+  const needPhotoDisp = Boolean(!reliefOff && !reliefOverrideActive && photoMeta?.includeDisp && photoMeta?.entry && !activeDispTex);
+  if (photoMeta?.entry && (needPhotoAo || needPhotoMetal || needPhotoDisp)) {
+    onPhotoAoReady = () => {
+      const entry = photoMeta.entry;
+      if (!entry) return;
+      const ao = entry.aoTex;
+      if (ao) {
+        const attachAo = !reliefOverrideActive && Boolean(photoMeta.includeAo);
+        const attachMetal = Boolean(isPhotoPbr && photoMeta.isMetal && entry.armImg);
+        for (const m of [frontMat, sideMat, roofMat, bevelMat]) {
+          let dirty = false;
+          if (attachAo && m.aoMap !== ao) {
+            m.aoMap = ao;
+            m.aoMapIntensity = photoAoIntensity;
+            dirty = true;
+          }
+          if (attachMetal && m.metalnessMap !== ao) {
+            m.metalnessMap = ao;
+            m.metalness = spec.metalness;
+            dirty = true;
+          }
+          if (dirty) m.needsUpdate = true;
         }
       }
-      if (photoMeta.entry && onPhotoAoReady) {
-        photoMeta.entry.listeners.delete(onPhotoAoReady);
+      if (!reliefOff && !reliefOverrideActive && entry.dispTex) {
+        applyNewDispTexture(entry.dispTex);
+      }
+      const aoDone = (!needPhotoAo && !needPhotoMetal) || Boolean(ao) || (entry.failed.arm && entry.failed.ao);
+      const dispDone = !needPhotoDisp || Boolean(entry.dispTex) || entry.failed.disp;
+      if (aoDone && dispDone && onPhotoAoReady) {
+        entry.listeners.delete(onPhotoAoReady);
       }
     };
     photoMeta.entry.listeners.add(onPhotoAoReady);
   }
 
+  let onReliefReady: (() => void) | null = null;
+  if (reliefOverrideActive && photoMeta?.reliefEntry) {
+    const rEntry = photoMeta.reliefEntry;
+    onReliefReady = () => {
+      if (rEntry.normalTex) {
+        for (const m of [frontMat, sideMat, roofMat, bevelMat]) {
+          const nScale = m === bevelMat ? effectiveNormalScale * 0.85 : effectiveNormalScale;
+          if (m.normalMap !== rEntry.normalTex) {
+            m.normalMap = rEntry.normalTex;
+            m.normalScale.set(nScale, nScale);
+            m.needsUpdate = true;
+          }
+        }
+      }
+      if (rEntry.aoTex) {
+        for (const m of [frontMat, sideMat, roofMat, bevelMat]) {
+          if (m.aoMap !== rEntry.aoTex) {
+            m.aoMap = rEntry.aoTex;
+            m.aoMapIntensity = photoAoIntensity;
+            m.needsUpdate = true;
+          }
+        }
+      }
+      if (rEntry.dispTex) {
+        applyNewDispTexture(rEntry.dispTex);
+      }
+      if (
+        (rEntry.normalTex || rEntry.failedNormal) &&
+        (rEntry.aoTex || rEntry.failedAo) &&
+        (rEntry.dispTex || rEntry.failedDisp) &&
+        onReliefReady
+      ) {
+        rEntry.listeners.delete(onReliefReady);
+      }
+    };
+    if (!activeReliefNormTex || !activeAoTex || !activeDispTex) {
+      rEntry.listeners.add(onReliefReady);
+    }
+  }
+
   const tileWorldSpan = spec.tileWorldSpan;
+
+  const setGeometricDisplacement = (enabled: boolean, width = 1, height = 1, depth = 1) => {
+    if (!enablePom) return;
+    if (enabled) {
+      ensureShadowDisplacementMaterials();
+      geomDispActive = true;
+      for (const u of faceUniforms) {
+        u.uGeomDisp.value = 1.0;
+        u.uPomEnabled.value = 0.0;
+        u.uDispScale.value = dispScale;
+        u.uDispBias.value = dispBias;
+        u.uBoxDims.value.set(width, height, depth);
+      }
+      for (const su of [depthDispUniforms, distDispUniforms]) {
+        if (!su) continue;
+        su.uGeomDisp.value = 1.0;
+        su.uDispScale.value = dispScale;
+        su.uDispBias.value = dispBias;
+        su.uBoxDims.value.set(width, height, depth);
+        su.uDispRepeatFront.value.copy(frontUniforms.uFaceRepeat.value);
+        su.uDispRepeatSide.value.copy(sideUniforms.uFaceRepeat.value);
+        su.uDispRepeatRoof.value.copy(roofUniforms.uFaceRepeat.value);
+      }
+      instanceSet.customDepthMaterial = customDepthMaterial;
+      instanceSet.customDistanceMaterial = customDistanceMaterial;
+    } else if (geomDispActive) {
+      geomDispActive = false;
+      for (const u of faceUniforms) {
+        u.uGeomDisp.value = 0.0;
+        u.uPomEnabled.value = isPhotoPbr ? 1.0 : 0.0;
+      }
+      if (depthDispUniforms) depthDispUniforms.uGeomDisp.value = 0.0;
+      if (distDispUniforms) distDispUniforms.uGeomDisp.value = 0.0;
+    }
+  };
 
   const updateRepeat = (width: number, depth: number, height: number, chamfer: number) => {
     const frontW = Math.max(0.4, width - chamfer * 2);
     const sideD = Math.max(0.4, depth - chamfer * 2);
-    const bevelW = Math.max(0.08, Math.SQRT2 * chamfer);
+    const bevelW = chamfer > 0 ? Math.max(0.02, Math.PI * 0.5 * chamfer) : 0.08;
 
     const repFX = Math.max(0.35, frontW / tileWorldSpan);
     const repSX = Math.max(0.35, sideD / tileWorldSpan);
-    const repBX = Math.max(0.06, bevelW / tileWorldSpan);
+    const repBX = Math.max(0.015, bevelW / tileWorldSpan);
     const repY = worldSpaceUv ? 1 / tileWorldSpan : Math.max(0.25, height / tileWorldSpan);
 
     frontUniforms.uFaceRepeat.value.set(repFX, repY);
     frontUniforms.uCurHeight.value = height;
+    frontUniforms.uBoxDims.value.set(width, height, depth);
 
     sideUniforms.uFaceRepeat.value.set(repSX, repY);
     sideUniforms.uCurHeight.value = height;
+    sideUniforms.uBoxDims.value.set(width, height, depth);
 
     bevelUniforms.uFaceRepeat.value.set(repBX, repY);
     bevelUniforms.uCurHeight.value = height;
+    bevelUniforms.uBoxDims.value.set(width, height, depth);
 
-    if (styleId === 'moneyStack') {
-      roofUniforms.uFaceRepeat.value.set(1, 1);
-    } else {
-      roofUniforms.uFaceRepeat.value.set(
-        Math.max(0.35, frontW / tileWorldSpan),
-        Math.max(0.35, sideD / tileWorldSpan)
-      );
-    }
+    roofUniforms.uFaceRepeat.value.set(
+      Math.max(0.35, frontW / tileWorldSpan),
+      Math.max(0.35, sideD / tileWorldSpan)
+    );
     roofUniforms.uCurHeight.value = height;
+    roofUniforms.uBoxDims.value.set(width, height, depth);
+    if (geomDispActive) {
+      for (const su of [depthDispUniforms, distDispUniforms]) {
+        if (!su) continue;
+        su.uDispRepeatFront.value.copy(frontUniforms.uFaceRepeat.value);
+        su.uDispRepeatSide.value.copy(sideUniforms.uFaceRepeat.value);
+        su.uDispRepeatRoof.value.copy(roofUniforms.uFaceRepeat.value);
+      }
+    }
   };
 
   const baseFrontColor = frontMat.color.clone();
@@ -3089,7 +4353,7 @@ export function createStyledPillarMaterials(params: {
     }
   };
 
-  return {
+  const instanceSet: PillarMaterialInstanceSet = {
     frontMat,
     sideMat,
     roofMat,
@@ -3100,6 +4364,10 @@ export function createStyledPillarMaterials(params: {
     clonedRoofMaps: [],
     tileWorldSpan,
     needsOpaqueBackingForPanel: styleId === 'frostedGlass' || styleId === 'neonGrid',
+    supportsGeometricDisplacement: enablePom,
+    customDepthMaterial,
+    customDistanceMaterial,
+    setGeometricDisplacement,
     updateRepeat,
     setSideDarknessMultiplier,
     setBloomExtractMode,
@@ -3107,12 +4375,18 @@ export function createStyledPillarMaterials(params: {
       if (photoMeta?.entry && onPhotoAoReady) {
         photoMeta.entry.listeners.delete(onPhotoAoReady);
       }
+      if (photoMeta?.reliefEntry && onReliefReady) {
+        photoMeta.reliefEntry.listeners.delete(onReliefReady);
+      }
+      customDepthMaterial?.dispose();
+      customDistanceMaterial?.dispose();
       frontMat.dispose();
       sideMat.dispose();
       roofMat.dispose();
       bevelMat.dispose();
     },
   };
+  return instanceSet;
 }
 
 /**

@@ -2,7 +2,9 @@ import type {
   InfoCardCorner,
   PillarLabelLayoutId,
   RankingItem,
+  TextStyleId,
   TimelineInfo,
+  VideoTemplateConfig,
 } from '../types/template';
 
 import {
@@ -19,13 +21,12 @@ export const DEFAULT_INFO_CARD_CORNER: InfoCardCorner = 'bottomRight';
 export const INFO_CARD_DURATION_SEC = 3.5;
 
 export const BASE_ROOF_FLAG_REF_WIDTH = 4.8;
-export const DEFAULT_ROOF_FLAG_BASE_FRAC = 0.5;
-export const MAX_ROOF_FLAG_BASE_WIDTH = 8.6;
+export const DEFAULT_ROOF_FLAG_BASE_FRAC = 0.62;
+export const MAX_ROOF_FLAG_BASE_WIDTH = Number.POSITIVE_INFINITY;
 
 /**
- * Computes rooftop flag width from pillar width so flags grow clearly with
- * larger/wider towers while damping sublinearly above normal width to prevent
- * oversized balloons on giant #1 towers.
+ * Computes rooftop flag width linearly from pillar width (62% of width times flagSizeScale)
+ * so rooftop flags scale in lockstep with the 3D rank number at every pillar size.
  */
 export function computeRooftopFlagWidth(
   shaftW: number,
@@ -33,25 +34,20 @@ export function computeRooftopFlagWidth(
 ): number {
   const safeW = Math.max(0.5, shaftW);
   const fScale = Math.max(0.5, Math.min(3.0, flagSizeScale));
-  const dampedW =
-    safeW <= BASE_ROOF_FLAG_REF_WIDTH
-      ? safeW
-      : BASE_ROOF_FLAG_REF_WIDTH * Math.pow(safeW / BASE_ROOF_FLAG_REF_WIDTH, 0.86);
-  return Math.min(MAX_ROOF_FLAG_BASE_WIDTH, dampedW * DEFAULT_ROOF_FLAG_BASE_FRAC) * fScale;
+  return safeW * DEFAULT_ROOF_FLAG_BASE_FRAC * fScale;
 }
 
 /**
- * Computes rooftop flagpole height proportional to flag height and pillar width
- * with no fixed minimum clearance constants.
+ * Computes rooftop flagpole height proportional to the flag height (2.15x) so the
+ * full waving flag clears the pillar roof edge cleanly from low camera angles.
  */
 export function computeRooftopFlagPoleHeight(
-  shaftW: number,
+  _shaftW: number,
   poleFlagH: number,
   _flagSizeScale = 1.0
 ): number {
-  const safeW = Math.max(0.5, shaftW);
   const safeFlagH = Math.max(0, poleFlagH);
-  return safeFlagH * 1.4 + 0.1 * safeW;
+  return safeFlagH * 2.15;
 }
 
 export interface LabelLayoutOptionDef {
@@ -91,6 +87,289 @@ export function normalizeInfoCardCorner(val?: string): InfoCardCorner {
     return val;
   }
   return DEFAULT_INFO_CARD_CORNER;
+}
+
+export interface TextStylePresetDefaults {
+  valueColor: string;
+  nameColor: string;
+  unitColor: string;
+  rankColor: string;
+  outlineColor: string;
+  metalness: number;
+  roughness: number;
+  bevelSize: number;
+  shadowStrength: number;
+  outlineThickness: number;
+}
+
+export const DEFAULT_TEXT_STYLE: TextStyleId = 'classic';
+export const DEFAULT_LAST_PREMIUM_TEXT_STYLE: Exclude<TextStyleId, 'classic'> = 'brushedGold';
+
+export const TEXT_STYLE_OPTIONS: readonly { id: TextStyleId; label: string }[] = [
+  { id: 'classic', label: 'Classic' },
+  { id: 'brushedGold', label: 'Brushed Gold' },
+  { id: 'brushedSteel', label: 'Brushed Steel' },
+  { id: 'engraved', label: 'Engraved' },
+  { id: 'embossedStone', label: 'Embossed Stone' },
+  { id: 'mattePaint', label: 'Matte Paint' },
+  { id: 'glassInlay', label: 'Glass Inlay' },
+];
+
+export const TEXT_STYLE_DEFAULTS: Record<TextStyleId, TextStylePresetDefaults> = {
+  classic: {
+    valueColor: '#ffd21f',
+    nameColor: '#ffffff',
+    unitColor: '#ffffff',
+    rankColor: '#ffffff',
+    outlineColor: '#09090b',
+    metalness: 0.08,
+    roughness: 0.42,
+    bevelSize: 0.65,
+    shadowStrength: 0.6,
+    outlineThickness: 0.85,
+  },
+  brushedGold: {
+    valueColor: '#d4af37',
+    nameColor: '#f3e5b5',
+    unitColor: '#e6cf85',
+    rankColor: '#e5c158',
+    outlineColor: '#1f1606',
+    metalness: 0.92,
+    roughness: 0.34,
+    bevelSize: 0.14,
+    shadowStrength: 0.48,
+    outlineThickness: 0.12,
+  },
+  brushedSteel: {
+    valueColor: '#c9d2dc',
+    nameColor: '#e8edf2',
+    unitColor: '#cfd8e3',
+    rankColor: '#d6dee7',
+    outlineColor: '#111827',
+    metalness: 0.9,
+    roughness: 0.36,
+    bevelSize: 0.14,
+    shadowStrength: 0.48,
+    outlineThickness: 0.12,
+  },
+  engraved: {
+    valueColor: '#1f2937',
+    nameColor: '#1f2937',
+    unitColor: '#1f2937',
+    rankColor: '#1f2937',
+    outlineColor: '#0f172a',
+    metalness: 0.06,
+    roughness: 0.84,
+    bevelSize: 0.12,
+    shadowStrength: 0.62,
+    outlineThickness: 0,
+  },
+  embossedStone: {
+    valueColor: '#cbd5e1',
+    nameColor: '#e2e8f0',
+    unitColor: '#cbd5e1',
+    rankColor: '#d4dbe4',
+    outlineColor: '#0f172a',
+    metalness: 0.04,
+    roughness: 0.78,
+    bevelSize: 0.15,
+    shadowStrength: 0.5,
+    outlineThickness: 0,
+  },
+  mattePaint: {
+    valueColor: '#f8fafc',
+    nameColor: '#f8fafc',
+    unitColor: '#e2e8f0',
+    rankColor: '#f8fafc',
+    outlineColor: '#0f172a',
+    metalness: 0.02,
+    roughness: 0.46,
+    bevelSize: 0.12,
+    shadowStrength: 0.44,
+    outlineThickness: 0.08,
+  },
+  glassInlay: {
+    valueColor: '#e0f2fe',
+    nameColor: '#f0f9ff',
+    unitColor: '#bae6fd',
+    rankColor: '#e0f2fe',
+    outlineColor: '#e0f2fe',
+    metalness: 0.08,
+    roughness: 0.18,
+    bevelSize: 0.14,
+    shadowStrength: 0.36,
+    outlineThickness: 0.1,
+  },
+};
+
+export function normalizeTextStyle(val?: string): TextStyleId {
+  if (
+    val === 'classic' ||
+    val === 'brushedGold' ||
+    val === 'brushedSteel' ||
+    val === 'engraved' ||
+    val === 'embossedStone' ||
+    val === 'mattePaint' ||
+    val === 'glassInlay'
+  ) {
+    return val;
+  }
+  return DEFAULT_TEXT_STYLE;
+}
+
+function normalizeHexColor(val: string | undefined, fallback: string): string {
+  if (typeof val === 'string' && /^#[0-9a-f]{6}$/i.test(val.trim())) {
+    return val.trim().toLowerCase();
+  }
+  return fallback;
+}
+
+export interface ResolvedTextStyleSettings {
+  style: TextStyleId;
+  isPremium: boolean;
+  lastPremiumStyle: Exclude<TextStyleId, 'classic'>;
+  defaults: TextStylePresetDefaults;
+  valueColor: string;
+  nameColor: string;
+  unitColor: string;
+  rankColor: string;
+  outlineColor: string;
+  matchPillarColor: boolean;
+  metalness: number;
+  roughness: number;
+  bevelSize: number;
+  shadowStrength: number;
+  outlineThickness: number;
+  hasCustomValueColor: boolean;
+  hasCustomNameColor: boolean;
+  hasCustomUnitColor: boolean;
+  hasCustomRankColor: boolean;
+  hasCustomOutlineColor: boolean;
+}
+
+export function resolveTextStyleSettings(
+  config: Partial<VideoTemplateConfig>
+): ResolvedTextStyleSettings {
+  const rawLast = normalizeTextStyle(config.textLastPremiumStyle);
+  const lastPremiumStyle: Exclude<TextStyleId, 'classic'> =
+    rawLast !== 'classic' ? rawLast : DEFAULT_LAST_PREMIUM_TEXT_STYLE;
+  const rawStyle = normalizeTextStyle(config.textStyle);
+  let style: TextStyleId = rawStyle;
+  if (config.textPremiumEnabled === false) {
+    style = 'classic';
+  } else if (config.textPremiumEnabled === true && rawStyle === 'classic') {
+    style = lastPremiumStyle;
+  }
+  const defaults = TEXT_STYLE_DEFAULTS[style];
+  const hasCustomValueColor = typeof config.textValueColor === 'string' && /^#[0-9a-f]{6}$/i.test(config.textValueColor.trim());
+  const hasCustomNameColor = typeof config.textNameColor === 'string' && /^#[0-9a-f]{6}$/i.test(config.textNameColor.trim());
+  const hasCustomUnitColor = typeof config.textUnitColor === 'string' && /^#[0-9a-f]{6}$/i.test(config.textUnitColor.trim());
+  const hasCustomRankColor = typeof config.textRankColor === 'string' && /^#[0-9a-f]{6}$/i.test(config.textRankColor.trim());
+  const hasCustomOutlineColor = typeof config.textOutlineColor === 'string' && /^#[0-9a-f]{6}$/i.test(config.textOutlineColor.trim());
+
+  const defaultValueHex =
+    style === 'classic' && config.dynamicMoneyScaleUnits
+      ? '#ffd21f'
+      : defaults.valueColor;
+  const defaultUnitHex =
+    style === 'classic' && config.dynamicMoneyScaleUnits
+      ? '#ffd21f'
+      : defaults.unitColor;
+
+  return {
+    style,
+    isPremium: style !== 'classic',
+    lastPremiumStyle,
+    defaults,
+    valueColor: normalizeHexColor(config.textValueColor, defaultValueHex),
+    nameColor: normalizeHexColor(config.textNameColor, defaults.nameColor),
+    unitColor: normalizeHexColor(config.textUnitColor, defaultUnitHex),
+    rankColor: normalizeHexColor(config.textRankColor, defaults.rankColor),
+    outlineColor: normalizeHexColor(config.textOutlineColor, defaults.outlineColor),
+    matchPillarColor: Boolean(config.textMatchPillarColor),
+    metalness: clampNum(config.textMetalness ?? defaults.metalness, 0, 1),
+    roughness: clampNum(config.textRoughness ?? defaults.roughness, 0.04, 1),
+    bevelSize: clampNum(config.textBevelSize ?? defaults.bevelSize, 0, 1),
+    shadowStrength: clampNum(config.textShadowStrength ?? defaults.shadowStrength, 0, 1),
+    outlineThickness: clampNum(config.textOutlineThickness ?? defaults.outlineThickness, 0, 1),
+    hasCustomValueColor,
+    hasCustomNameColor,
+    hasCustomUnitColor,
+    hasCustomRankColor,
+    hasCustomOutlineColor,
+  };
+}
+
+function hexToRgbTuple(hex: string): [number, number, number] {
+  const clean = hex.replace('#', '');
+  const full =
+    clean.length === 3
+      ? `${clean[0]}${clean[0]}${clean[1]}${clean[1]}${clean[2]}${clean[2]}`
+      : clean.padEnd(6, '0').slice(0, 6);
+  const n = parseInt(full, 16);
+  return [(n >> 16) & 255, (n >> 8) & 255, n & 255];
+}
+
+function rgbTupleToHex(r: number, g: number, b: number): string {
+  const toH = (v: number) => Math.max(0, Math.min(255, Math.round(v))).toString(16).padStart(2, '0');
+  return `#${toH(r)}${toH(g)}${toH(b)}`;
+}
+
+function mixRgb(a: [number, number, number], b: [number, number, number], t: number): [number, number, number] {
+  return [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, a[2] + (b[2] - a[2]) * t];
+}
+
+/**
+ * Derives a high-contrast text tint and edge line color from a pillar's base color
+ * so engraved, embossed stone, and match-pillar-colour modes stay legible at phone size.
+ */
+export function deriveContrastingPillarTextColor(
+  pillarHex: string,
+  style: TextStyleId
+): { fillHex: string; edgeHex: string; innerRimHex: string } {
+  const rgb = hexToRgbTuple(pillarHex);
+  const lum = (0.2126 * rgb[0] + 0.7152 * rgb[1] + 0.0722 * rgb[2]) / 255;
+
+  if (style === 'engraved') {
+    const carved = lum > 0.16 ? mixRgb(rgb, [8, 10, 14], 0.64) : mixRgb(rgb, [0, 0, 0], 0.8);
+    const rim = mixRgb(rgb, [255, 255, 255], lum > 0.55 ? 0.25 : 0.38);
+    return {
+      fillHex: rgbTupleToHex(carved[0], carved[1], carved[2]),
+      edgeHex: rgbTupleToHex(carved[0] * 0.65, carved[1] * 0.65, carved[2] * 0.65),
+      innerRimHex: rgbTupleToHex(rim[0], rim[1], rim[2]),
+    };
+  }
+
+  if (style === 'embossedStone') {
+    const face =
+      lum < 0.58
+        ? mixRgb(rgb, [248, 250, 252], 0.42)
+        : mixRgb(rgb, [15, 23, 42], 0.36);
+    const side =
+      lum < 0.58
+        ? mixRgb(rgb, [15, 23, 42], 0.24)
+        : mixRgb(rgb, [15, 23, 42], 0.52);
+    return {
+      fillHex: rgbTupleToHex(face[0], face[1], face[2]),
+      edgeHex: rgbTupleToHex(side[0], side[1], side[2]),
+      innerRimHex: rgbTupleToHex(side[0], side[1], side[2]),
+    };
+  }
+
+  // Contrasting light/dark tint inspired by pillar hue for metallic, matte, glass, or classic
+  const fill =
+    lum < 0.55
+      ? mixRgb(rgb, [255, 255, 255], 0.78)
+      : mixRgb(rgb, [15, 23, 42], 0.78);
+  const edge =
+    lum < 0.55
+      ? mixRgb(rgb, [10, 12, 16], 0.72)
+      : mixRgb(rgb, [255, 255, 255], 0.62);
+  return {
+    fillHex: rgbTupleToHex(fill[0], fill[1], fill[2]),
+    edgeHex: rgbTupleToHex(edge[0], edge[1], edge[2]),
+    innerRimHex: rgbTupleToHex(edge[0], edge[1], edge[2]),
+  };
 }
 
 export interface WrappedLabelName {
@@ -381,13 +660,13 @@ export function computePillarLabelLayout(
   }
 
   // Exact relative typography metrics (Top stack spec vs Spread/Billboard/LowerThird):
-  // Top stack: Name 0.115 W, Value 0.26 W, Unit 0.075 W
+  // Top stack: Name 0.115 W, Value 0.26 W, Unit 0.13 W (3D extruded)
   const rawNameFontH = (isTopStack ? 0.115 : 0.13) * shaftW;
   const rawNameBlockH = rawNameFontH * (nameLineCount === 2 ? 2.24 : 1.18);
   const rawValueH = 0.26 * shaftW;
-  const rawUnitFontH = (isTopStack ? 0.075 : 0.09) * shaftW * (input.dynamicMoneyScale ? 1.2 : 1.0);
+  const rawUnitFontH = (isTopStack ? 0.13 : 0.155) * shaftW * (input.dynamicMoneyScale ? 1.2 : 1.0);
   const rawUnitW = shaftW * 0.88;
-  const rawUnitH = Math.max(rawUnitFontH * 1.22, rawUnitW * (96 / 1024));
+  const rawUnitH = rawUnitFontH * 1.22;
   const extraBadgesH =
     (input.hasExtraRatioBadge ? Math.min(0.65, 0.14 * shaftW) : 0) +
     (input.hasCubeBadge ? Math.min(0.75, 0.16 * shaftW) : 0);
@@ -404,19 +683,19 @@ export function computePillarLabelLayout(
   let gapValueUnit: number;
 
   if (isTopStack) {
-    // Exact tight Real Data stack gaps
+    // Exact tight Real Data stack gaps with generous 45% unit-height breathing room below value
     gapPortraitName = 0.07 * shaftW;
     gapNameValue = 0.05 * shaftW;
-    gapValueUnit = 0.02 * shaftW;
+    gapValueUnit = rawUnitH * 0.45;
   } else if (labelLayout === 'billboard') {
     gapPortraitName = 0.16 * shaftW;
     gapNameValue = 0.16 * shaftW;
-    gapValueUnit = 0.055 * shaftW;
+    gapValueUnit = rawUnitH * 0.45;
   } else {
     // 'spread' or base upper stack for 'lowerThird'
     gapPortraitName = 0.2 * shaftW;
     gapNameValue = 0.2 * shaftW;
-    gapValueUnit = 0.065 * shaftW;
+    gapValueUnit = rawUnitH * 0.45;
 
     if (labelLayout === 'spread' && !isShortPillar) {
       const portraitBottomAbs = Math.abs(rawRegionTopOffset) + rawPortraitVisualH;
@@ -428,7 +707,7 @@ export function computePillarLabelLayout(
         const eq = clampNum(extraSpace / 3.1, 0.2 * shaftW, 0.42 * shaftW);
         gapPortraitName = eq;
         gapNameValue = eq;
-        gapValueUnit = clampNum(eq * 0.44, 0.065 * shaftW, 0.17 * shaftW);
+        gapValueUnit = clampNum(eq * 0.44, rawUnitH * 0.42, Math.max(rawUnitH * 0.52, 0.17 * shaftW));
       }
     }
   }
@@ -478,7 +757,7 @@ export function computePillarLabelLayout(
       rawValueH +
       rawUnitH +
       extraBadgesH;
-    const minGapsSum = 0.025 * shaftW + 0.025 * shaftW + 0.015 * shaftW;
+    const minGapsSum = 0.025 * shaftW + 0.025 * shaftW + rawUnitH * 0.25;
     const availForGaps = maxAllowedSpanFromTop - fixedPortraitAndText;
     if (availForGaps >= minGapsSum) {
       const gapRatio =
@@ -489,7 +768,7 @@ export function computePillarLabelLayout(
     } else {
       gapPortraitName = Math.min(gapPortraitName, 0.06 * shaftW);
       gapNameValue = Math.min(gapNameValue, 0.06 * shaftW);
-      gapValueUnit = Math.min(gapValueUnit, 0.03 * shaftW);
+      gapValueUnit = Math.min(gapValueUnit, rawUnitH * 0.4);
       const unscaledCore =
         rawPortraitVisualH +
         gapPortraitName +
@@ -505,11 +784,11 @@ export function computePillarLabelLayout(
   } else if (labelLayout === 'lowerThird') {
     gapPortraitName = Math.min(gapPortraitName, 0.14 * shaftW);
     gapNameValue = Math.min(gapNameValue, 0.14 * shaftW);
-    gapValueUnit = Math.min(gapValueUnit, 0.055 * shaftW);
+    gapValueUnit = Math.max(gapValueUnit, rawUnitH * 0.45);
     if (rawTotalNeed(1.0) > maxAllowedSpanFromTop) {
       gapPortraitName = Math.min(gapPortraitName, 0.06 * shaftW);
       gapNameValue = Math.min(gapNameValue, 0.06 * shaftW);
-      gapValueUnit = Math.min(gapValueUnit, 0.03 * shaftW);
+      gapValueUnit = Math.min(gapValueUnit, rawUnitH * 0.4);
       const core =
         rawPortraitVisualH +
         gapPortraitName +
@@ -553,7 +832,7 @@ export function computePillarLabelLayout(
   if (labelLayout === 'lowerThird') {
     // Lower third of visible pillar = y at ~0.33 H => offset from top = -0.67 H
     const desiredCenterY = -H * 0.67;
-    const minBaselineFromFloor = -maxAllowedSpanFromTop + extraBadgesH * contentScale + unitH * 0.5 + g3;
+    const minBaselineFromFloor = -maxAllowedSpanFromTop + extraBadgesH * contentScale + unitH + g3;
     const maxBaselineFromName = nameBottomY - g2 - numberScale;
     const targetBaseline = desiredCenterY - numberScale * 0.5;
     numberBaselineOffsetY = clampNum(
@@ -573,9 +852,9 @@ export function computePillarLabelLayout(
 
   const numberMaxW = shaftW * 0.9;
 
-  // Rooftop flag: 45% W baseline scaling noticeably with tower width and clearing front #N badge on every width
+  // Rooftop flag: 62% W capped at 14 (x flagSizeScale), aspect width/height >= 5/3, pole 1.2x flag height
   const poleFlagW = computeRooftopFlagWidth(shaftW, fScale);
-  const poleFlagH = poleFlagW / roofFlagAspect;
+  const poleFlagH = poleFlagW / Math.max(5 / 3, roofFlagAspect);
   const poleH = computeRooftopFlagPoleHeight(shaftW, poleFlagH, fScale);
 
   const rankHeight = 0.5 * shaftW * rScale;
@@ -587,9 +866,7 @@ export function computePillarLabelLayout(
       ? Math.min(shaftW * 0.88, input.maxNeighborWidthSpan * 0.92)
       : shaftW * 0.88;
 
-  const billboardZOffset = isBillboard
-    ? shaftD * 0.5 + Math.max(0.55, 0.14 * shaftW)
-    : 0;
+  const billboardZOffset = isBillboard ? shaftD * 0.5 + 0.16 : 0;
   const labelZBase = isBillboard ? billboardZOffset : shaftD * 0.5;
 
   return {

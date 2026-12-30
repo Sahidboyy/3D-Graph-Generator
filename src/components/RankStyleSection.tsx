@@ -7,6 +7,7 @@ import {
   DEFAULT_RANK_STYLE,
   resolveRankStyleSettings,
 } from '../engine/rankColors';
+import { resolveTextStyleSettings, TEXT_STYLE_OPTIONS } from '../engine/pillarLabels';
 
 interface RankStyleSectionProps {
   config: VideoTemplateConfig;
@@ -18,6 +19,9 @@ export const RankStyleSection: React.FC<RankStyleSectionProps> = ({
   onPatchConfig,
 }) => {
   const settings = resolveRankStyleSettings(config);
+  const textCfg = resolveTextStyleSettings(config);
+  const activeTextStyleLabel =
+    TEXT_STYLE_OPTIONS.find((opt) => opt.id === textCfg.style)?.label ?? 'Classic';
   const styleId = useId();
   const modeId = useId();
   const outThickId = useId();
@@ -35,7 +39,8 @@ export const RankStyleSection: React.FC<RankStyleSectionProps> = ({
     settings.othersColor.toLowerCase() !== DEFAULT_RANK_STYLE.othersColor ||
     settings.outlineColor.toLowerCase() !== DEFAULT_RANK_STYLE.outlineColor ||
     Math.abs(settings.outlineThickness - DEFAULT_RANK_STYLE.outlineThickness) > 0.005 ||
-    settings.glowStrength !== DEFAULT_RANK_STYLE.glowStrength;
+    settings.glowStrength !== DEFAULT_RANK_STYLE.glowStrength ||
+    textCfg.hasCustomRankColor;
 
   return (
     <div
@@ -67,6 +72,7 @@ export const RankStyleSection: React.FC<RankStyleSectionProps> = ({
                 rankOutlineThickness: DEFAULT_RANK_STYLE.outlineThickness,
                 rankSizeScale: DEFAULT_RANK_STYLE.sizeScale,
                 rankGlowStrength: DEFAULT_RANK_STYLE.glowStrength,
+                textRankColor: undefined,
               })
             }
             className="text-[10px] text-zinc-400 hover:text-white px-1.5 py-0.5 rounded border border-zinc-800 bg-[#09090b]"
@@ -90,6 +96,40 @@ export const RankStyleSection: React.FC<RankStyleSectionProps> = ({
           <option value="top3d">3D on top</option>
           <option value="off">Off</option>
         </select>
+      </div>
+
+      <div className="flex items-center justify-between gap-2 text-[11px] bg-[#09090b]/60 border border-zinc-800/80 rounded-lg px-2.5 py-2">
+        <div className="flex flex-col">
+          <span className="text-zinc-300 font-medium">Rank number colour</span>
+          {textCfg.isPremium && (
+            <span className="text-[10px] text-zinc-500">
+              Text style: {activeTextStyleLabel}
+            </span>
+          )}
+        </div>
+        <div className="flex items-center gap-1.5">
+          <input
+            type="color"
+            aria-label="Rank number colour override"
+            data-testid="rank-override-color-picker"
+            value={textCfg.rankColor}
+            onChange={(e) => onPatchConfig({ textRankColor: e.target.value })}
+            className="w-7 h-6 rounded border border-zinc-800 bg-[#09090b] cursor-pointer p-0.5"
+          />
+          <button
+            type="button"
+            data-testid="rank-override-color-reset"
+            disabled={!textCfg.hasCustomRankColor}
+            onClick={() => onPatchConfig({ textRankColor: undefined })}
+            className={`text-[10px] px-1.5 py-0.5 rounded border ${
+              textCfg.hasCustomRankColor
+                ? 'border-zinc-700 text-zinc-200 hover:text-white bg-zinc-900 cursor-pointer'
+                : 'border-zinc-800/60 text-zinc-600 bg-transparent cursor-default'
+            }`}
+          >
+            Reset
+          </button>
+        </div>
       </div>
 
       <div>

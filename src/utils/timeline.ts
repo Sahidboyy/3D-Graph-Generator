@@ -1929,7 +1929,8 @@ export function validateTemplateConfig(
       | 'realDataSlendernessMin'
       | 'realDataSlendernessMax'
       | 'realComparisonSlendernessTarget'
-      | 'pillarMicroDetail',
+      | 'pillarMicroDetail'
+      | 'pillarReliefDepth',
     min: number,
     max: number
   ) => {
@@ -2023,6 +2024,21 @@ export function validateTemplateConfig(
   clampNumField('realDataSlendernessMax', 1.5, 8.0);
   clampNumField('realComparisonSlendernessTarget', 1.5, 6.0);
   clampNumField('pillarMicroDetail', 0, 100);
+  clampNumField('pillarReliefDepth', 0, 200);
+  if (
+    sanitized.pillarReliefTexture !== undefined &&
+    sanitized.pillarReliefTexture !== 'auto' &&
+    sanitized.pillarReliefTexture !== 'off' &&
+    sanitized.pillarReliefTexture !== 'brick' &&
+    sanitized.pillarReliefTexture !== 'stone' &&
+    sanitized.pillarReliefTexture !== 'sandstone' &&
+    sanitized.pillarReliefTexture !== 'slate' &&
+    sanitized.pillarReliefTexture !== 'tiles' &&
+    sanitized.pillarReliefTexture !== 'wood' &&
+    sanitized.pillarReliefTexture !== 'metal'
+  ) {
+    delete sanitized.pillarReliefTexture;
+  }
   if (
     sanitized.pillarGraniteVariant !== undefined &&
     sanitized.pillarGraniteVariant !== 'fine' &&

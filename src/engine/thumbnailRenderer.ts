@@ -2464,6 +2464,7 @@ export async function renderVideoThumbnailToCanvas(
       const styleBasePool = createPillarStyleBasePool(look.pillarStyle, maxAniso, 'high', {
         metalVariant: look.pillarMetalVariant,
         marbleVariant: look.pillarMarbleVariant,
+        reliefTexture: look.pillarReliefTexture,
       });
       const contactAoGeo = new THREE.PlaneGeometry(1, 1);
       const contactAoMat = new THREE.MeshBasicMaterial({
@@ -2804,6 +2805,8 @@ export async function renderVideoThumbnailToCanvas(
           metalVariant: look.pillarMetalVariant,
           marbleVariant: look.pillarMarbleVariant,
           brushedTopBand: look.pillarBrushedTopBand,
+          reliefTexture: look.pillarReliefTexture,
+          reliefDepth: look.pillarReliefDepth,
         });
         if (spec.metalFinish) {
           for (const mat of matSet.materialsArray) {

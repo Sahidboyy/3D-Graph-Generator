@@ -2,12 +2,17 @@ import React, { useId, useMemo } from 'react';
 import { BarChart3, Box } from 'lucide-react';
 import type { ScaleCurve, UnitPresetId, VideoTemplateConfig } from '../types/template';
 import {
+  DEFAULT_DOUBLING_ROW_SIZE,
+  DEFAULT_DOUBLING_ROW_WIDTH_FACTOR,
+  DEFAULT_EQUAL_SLAB_HEIGHT_RATIO,
   DEFAULT_HEIGHT_MULTIPLIER,
   DEFAULT_MAX_HEIGHT,
   DEFAULT_MIN_NEIGHBOUR_GAP_PCT,
+  DEFAULT_PROPORTIONAL_GROWTH_EXP,
   DEFAULT_REAL_COMPARISON_SLENDERNESS_TARGET,
   DEFAULT_STEP_GROWTH_PCT,
   DEFAULT_STEP_START_PCT,
+  DEFAULT_WALL_MAX_DEPTH,
   HEIGHT_MODES,
   UNIT_PRESET_VALUES,
   computeAllPillarHeightPlan,
@@ -31,6 +36,11 @@ export const HeightModeSection: React.FC<HeightModeSectionProps> = ({
   const rcSlenderId = useId();
   const stepStartId = useId();
   const stepGrowthId = useId();
+  const doublingRowSizeId = useId();
+  const doublingRowFactorId = useId();
+  const propGrowthId = useId();
+  const slabHeightId = useId();
+  const wallMaxDepthId = useId();
   const heightMultId = useId();
   const minGapId = useId();
 
@@ -38,11 +48,23 @@ export const HeightModeSection: React.FC<HeightModeSectionProps> = ({
   const modeDef = HEIGHT_MODES.find((m) => m.id === plan.mode) ?? HEIGHT_MODES[0];
   const maxBarH = Math.max(0.01, ...plan.dims.map((d) => d.height));
 
+  const showShapeSlider =
+    plan.mode === 'realComparison' ||
+    plan.mode === 'fixedStep' ||
+    plan.mode === 'growingStep' ||
+    plan.mode === 'proportionalGrowth' ||
+    plan.mode === 'wallMode';
+
+  const showMinGapSlider =
+    plan.mode !== 'equalHeightSlabs' &&
+    plan.mode !== 'doublingRows' &&
+    plan.mode !== 'magnitudeTiers';
+
   const tallestTarget =
     typeof config.maxPillarHeight === 'number' &&
     Number.isFinite(config.maxPillarHeight) &&
     config.maxPillarHeight > 0
-      ? Math.min(60, Math.max(10, config.maxPillarHeight))
+      ? Math.min(200, Math.max(10, config.maxPillarHeight))
       : DEFAULT_MAX_HEIGHT;
 
   const shapeTarget =
@@ -60,6 +82,35 @@ export const HeightModeSection: React.FC<HeightModeSectionProps> = ({
     typeof config.stepGrowthPct === 'number' && Number.isFinite(config.stepGrowthPct)
       ? Math.min(40, Math.max(0, config.stepGrowthPct))
       : DEFAULT_STEP_GROWTH_PCT;
+
+  const doublingRowSize = Math.round(
+    typeof config.doublingRowSize === 'number' && Number.isFinite(config.doublingRowSize)
+      ? Math.min(12, Math.max(2, config.doublingRowSize))
+      : DEFAULT_DOUBLING_ROW_SIZE
+  );
+
+  const doublingRowWidthFactor =
+    typeof config.doublingRowWidthFactor === 'number' &&
+    Number.isFinite(config.doublingRowWidthFactor)
+      ? Math.min(3.0, Math.max(1.2, config.doublingRowWidthFactor))
+      : DEFAULT_DOUBLING_ROW_WIDTH_FACTOR;
+
+  const proportionalGrowthExp =
+    typeof config.proportionalGrowthExp === 'number' &&
+    Number.isFinite(config.proportionalGrowthExp)
+      ? Math.min(1, Math.max(0, config.proportionalGrowthExp))
+      : DEFAULT_PROPORTIONAL_GROWTH_EXP;
+
+  const equalSlabHeightRatio =
+    typeof config.equalSlabHeightRatio === 'number' &&
+    Number.isFinite(config.equalSlabHeightRatio)
+      ? Math.min(0.6, Math.max(0.05, config.equalSlabHeightRatio))
+      : DEFAULT_EQUAL_SLAB_HEIGHT_RATIO;
+
+  const wallMaxDepth =
+    typeof config.wallMaxDepth === 'number' && Number.isFinite(config.wallMaxDepth)
+      ? Math.min(120, Math.max(6, config.wallMaxDepth))
+      : DEFAULT_WALL_MAX_DEPTH;
 
   const minNeighbourGapPct =
     typeof config.minNeighbourGapPct === 'number' && Number.isFinite(config.minNeighbourGapPct)
@@ -137,7 +188,7 @@ export const HeightModeSection: React.FC<HeightModeSectionProps> = ({
           >
             {HEIGHT_MODES.map((m) => (
               <option key={m.id} value={m.id}>
-                {m.label}
+                {m.shortLabel}
               </option>
             ))}
           </select>
@@ -349,7 +400,7 @@ export const HeightModeSection: React.FC<HeightModeSectionProps> = ({
             data-testid="max-height-slider"
             type="range"
             min={10}
-            max={60}
+            max={200}
             step={1}
             value={tallestTarget}
             onChange={(e) => onPatchConfig({ maxPillarHeight: parseFloat(e.target.value) })}
@@ -357,36 +408,42 @@ export const HeightModeSection: React.FC<HeightModeSectionProps> = ({
           />
         </div>
 
-        <div className="flex flex-col gap-1">
-          <div className="flex items-center justify-between text-[11px]">
-            <label htmlFor={rcSlenderId} className="text-zinc-300">
-              Shape (H/W)
-            </label>
-            <span
-              className="text-sky-300 font-semibold tabular-nums"
-              data-testid="slenderness-target-value"
-            >
-              {shapeTarget.toFixed(1)}
-            </span>
+        {showShapeSlider && (
+          <div className="flex flex-col gap-1">
+            <div className="flex items-center justify-between text-[11px]">
+              <label htmlFor={rcSlenderId} className="text-zinc-300">
+                {plan.mode === 'proportionalGrowth'
+                  ? 'Shape (tallest H/W)'
+                  : plan.mode === 'wallMode'
+                    ? 'Shape (base H/W)'
+                    : 'Shape (H/W)'}
+              </label>
+              <span
+                className="text-sky-300 font-semibold tabular-nums"
+                data-testid="slenderness-target-value"
+              >
+                {shapeTarget.toFixed(1)}
+              </span>
+            </div>
+            <input
+              id={rcSlenderId}
+              data-testid="slenderness-target-slider"
+              type="range"
+              min={1.5}
+              max={8.0}
+              step={0.1}
+              value={shapeTarget}
+              onChange={(e) =>
+                onPatchConfig({ realComparisonSlendernessTarget: parseFloat(e.target.value) })
+              }
+              className="w-full accent-sky-400 cursor-pointer"
+            />
+            <div className="flex justify-between text-[9px] text-zinc-500">
+              <span>Wide</span>
+              <span>Tall</span>
+            </div>
           </div>
-          <input
-            id={rcSlenderId}
-            data-testid="slenderness-target-slider"
-            type="range"
-            min={1.5}
-            max={8.0}
-            step={0.1}
-            value={shapeTarget}
-            onChange={(e) =>
-              onPatchConfig({ realComparisonSlendernessTarget: parseFloat(e.target.value) })
-            }
-            className="w-full accent-sky-400 cursor-pointer"
-          />
-          <div className="flex justify-between text-[9px] text-zinc-500">
-            <span>Wide</span>
-            <span>Tall</span>
-          </div>
-        </div>
+        )}
 
         <div
           data-testid="shape-hw-readout"
@@ -398,7 +455,7 @@ export const HeightModeSection: React.FC<HeightModeSectionProps> = ({
         </div>
       </div>
 
-      {/* 4. MODE OPTIONS (Fixed Step / Growing Step) */}
+      {/* 4. MODE OPTIONS */}
       {(plan.mode === 'fixedStep' || plan.mode === 'growingStep') && (
         <div
           className="bg-[#09090b] border border-zinc-800/80 rounded-lg p-2.5 flex flex-col gap-2.5"
@@ -458,6 +515,197 @@ export const HeightModeSection: React.FC<HeightModeSectionProps> = ({
         </div>
       )}
 
+      {plan.mode === 'doublingRows' && (
+        <div
+          className="bg-[#09090b] border border-zinc-800/80 rounded-lg p-2.5 flex flex-col gap-2.5"
+          data-testid="doubling-rows-options"
+        >
+          <div className="flex flex-col gap-1">
+            <div className="flex items-center justify-between text-[11px]">
+              <label htmlFor={doublingRowSizeId} className="text-zinc-300">
+                Pillars per row
+              </label>
+              <span
+                className="text-zinc-200 font-semibold tabular-nums"
+                data-testid="doubling-row-size-value"
+              >
+                {doublingRowSize}
+              </span>
+            </div>
+            <input
+              id={doublingRowSizeId}
+              data-testid="doubling-row-size-slider"
+              type="range"
+              min={2}
+              max={12}
+              step={1}
+              value={doublingRowSize}
+              onChange={(e) => onPatchConfig({ doublingRowSize: parseInt(e.target.value, 10) })}
+              className="w-full accent-[#dc2626] cursor-pointer"
+            />
+          </div>
+
+          <div className="flex flex-col gap-1">
+            <div className="flex items-center justify-between text-[11px]">
+              <label htmlFor={doublingRowFactorId} className="text-zinc-300">
+                Width factor per row
+              </label>
+              <span
+                className="text-sky-300 font-semibold tabular-nums"
+                data-testid="doubling-row-factor-value"
+              >
+                {doublingRowWidthFactor.toFixed(2)}×
+              </span>
+            </div>
+            <input
+              id={doublingRowFactorId}
+              data-testid="doubling-row-factor-slider"
+              type="range"
+              min={1.2}
+              max={3.0}
+              step={0.05}
+              value={doublingRowWidthFactor}
+              onChange={(e) =>
+                onPatchConfig({ doublingRowWidthFactor: parseFloat(e.target.value) })
+              }
+              className="w-full accent-sky-400 cursor-pointer"
+            />
+          </div>
+
+          {plan.doublingRowsGuardTriggered && plan.doublingRowsGuardNote && (
+            <div
+              data-testid="doubling-rows-guard-note"
+              className="text-[10px] text-amber-300/90 bg-amber-950/35 border border-amber-800/50 rounded px-2 py-1 leading-snug"
+            >
+              {plan.doublingRowsGuardNote}
+            </div>
+          )}
+        </div>
+      )}
+
+      {plan.mode === 'proportionalGrowth' && (
+        <div
+          className="bg-[#09090b] border border-zinc-800/80 rounded-lg p-2.5 flex flex-col gap-2"
+          data-testid="proportional-growth-options"
+        >
+          <div className="flex flex-col gap-1">
+            <div className="flex items-center justify-between text-[11px]">
+              <label htmlFor={propGrowthId} className="text-zinc-300">
+                Width follows height
+              </label>
+              <span
+                className="text-sky-300 font-semibold tabular-nums"
+                data-testid="proportional-growth-value"
+              >
+                {proportionalGrowthExp.toFixed(2)}
+              </span>
+            </div>
+            <input
+              id={propGrowthId}
+              data-testid="proportional-growth-slider"
+              type="range"
+              min={0}
+              max={1}
+              step={0.05}
+              value={proportionalGrowthExp}
+              onChange={(e) =>
+                onPatchConfig({ proportionalGrowthExp: parseFloat(e.target.value) })
+              }
+              className="w-full accent-sky-400 cursor-pointer"
+            />
+            <div className="flex justify-between text-[9px] text-zinc-500">
+              <span>Same footprint (0)</span>
+              <span>Uniform H/W (1)</span>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {plan.mode === 'equalHeightSlabs' && (
+        <div
+          className="bg-[#09090b] border border-zinc-800/80 rounded-lg p-2.5 flex flex-col gap-2"
+          data-testid="equal-slab-options"
+        >
+          <div className="flex flex-col gap-1">
+            <div className="flex items-center justify-between text-[11px]">
+              <label htmlFor={slabHeightId} className="text-zinc-300">
+                Slab height
+              </label>
+              <span
+                className="text-zinc-200 font-semibold tabular-nums"
+                data-testid="equal-slab-height-value"
+              >
+                {equalSlabHeightRatio.toFixed(2)}× ({plan.tallestHeight.toFixed(1)} u)
+              </span>
+            </div>
+            <input
+              id={slabHeightId}
+              data-testid="equal-slab-height-slider"
+              type="range"
+              min={0.05}
+              max={0.6}
+              step={0.01}
+              value={equalSlabHeightRatio}
+              onChange={(e) =>
+                onPatchConfig({ equalSlabHeightRatio: parseFloat(e.target.value) })
+              }
+              className="w-full accent-[#dc2626] cursor-pointer"
+            />
+          </div>
+        </div>
+      )}
+
+      {plan.mode === 'wallMode' && (
+        <div
+          className="bg-[#09090b] border border-zinc-800/80 rounded-lg p-2.5 flex flex-col gap-2"
+          data-testid="wall-mode-options"
+        >
+          <div className="flex flex-col gap-1">
+            <div className="flex items-center justify-between text-[11px]">
+              <label htmlFor={wallMaxDepthId} className="text-zinc-300">
+                Max depth
+              </label>
+              <span
+                className="text-zinc-200 font-semibold tabular-nums"
+                data-testid="wall-max-depth-value"
+              >
+                {Math.round(wallMaxDepth)} u
+              </span>
+            </div>
+            <input
+              id={wallMaxDepthId}
+              data-testid="wall-max-depth-slider"
+              type="range"
+              min={6}
+              max={120}
+              step={1}
+              value={wallMaxDepth}
+              onChange={(e) => onPatchConfig({ wallMaxDepth: parseFloat(e.target.value) })}
+              className="w-full accent-[#dc2626] cursor-pointer"
+            />
+          </div>
+        </div>
+      )}
+
+      {plan.mode === 'magnitudeTiers' && (
+        <div
+          className="bg-[#09090b] border border-zinc-800/80 rounded-lg p-2.5 flex items-center justify-between gap-2 text-[11px]"
+          data-testid="magnitude-tiers-options"
+        >
+          <label htmlFor="tpl-magnitude-tier-lines" className="text-zinc-300 cursor-pointer">
+            Show tier boundaries
+          </label>
+          <input
+            id="tpl-magnitude-tier-lines"
+            data-testid="show-magnitude-tier-lines-toggle"
+            type="checkbox"
+            checked={plan.showMagnitudeTierLines}
+            onChange={(e) => onPatchConfig({ showMagnitudeTierLines: e.target.checked })}
+            className="w-3.5 h-3.5 accent-sky-400 cursor-pointer"
+          />
+        </div>
+      )}
+
       {/* 5. DIFFERENCES */}
       <div
         className="bg-[#09090b] border border-zinc-800/80 rounded-lg p-2.5 flex flex-col gap-2.5"
@@ -495,43 +743,45 @@ export const HeightModeSection: React.FC<HeightModeSectionProps> = ({
             id={heightMultId}
             data-testid="height-multiplier-slider"
             type="range"
-            min={1}
-            max={4}
+            min={0.1}
+            max={20}
             step={0.05}
-            value={Math.min(4, Math.max(1, plan.heightMultiplier))}
+            value={Math.min(20, Math.max(0.1, plan.heightMultiplier))}
             onChange={(e) => onPatchConfig({ heightMultiplier: parseFloat(e.target.value) })}
             className="w-full accent-amber-400 cursor-pointer"
           />
           <div className="flex justify-between text-[9px] text-zinc-500 tabular-nums">
-            <span>1×</span>
-            <span>4×</span>
+            <span>0.1×</span>
+            <span>20×</span>
           </div>
         </div>
 
-        <div className="flex flex-col gap-1">
-          <div className="flex items-center justify-between text-[11px]">
-            <label htmlFor={minGapId} className="text-zinc-300">
-              Min gap between neighbours
-            </label>
-            <span
-              data-testid="min-neighbour-gap-value"
-              className="text-zinc-200 font-semibold tabular-nums"
-            >
-              {Math.round(minNeighbourGapPct)}%
-            </span>
+        {showMinGapSlider && (
+          <div className="flex flex-col gap-1">
+            <div className="flex items-center justify-between text-[11px]">
+              <label htmlFor={minGapId} className="text-zinc-300">
+                Min gap between neighbours
+              </label>
+              <span
+                data-testid="min-neighbour-gap-value"
+                className="text-zinc-200 font-semibold tabular-nums"
+              >
+                {Math.round(minNeighbourGapPct)}%
+              </span>
+            </div>
+            <input
+              id={minGapId}
+              data-testid="min-neighbour-gap-slider"
+              type="range"
+              min={0}
+              max={25}
+              step={1}
+              value={minNeighbourGapPct}
+              onChange={(e) => onPatchConfig({ minNeighbourGapPct: parseFloat(e.target.value) })}
+              className="w-full accent-amber-400 cursor-pointer"
+            />
           </div>
-          <input
-            id={minGapId}
-            data-testid="min-neighbour-gap-slider"
-            type="range"
-            min={0}
-            max={25}
-            step={1}
-            value={minNeighbourGapPct}
-            onChange={(e) => onPatchConfig({ minNeighbourGapPct: parseFloat(e.target.value) })}
-            className="w-full accent-amber-400 cursor-pointer"
-          />
-        </div>
+        )}
       </div>
 
       {/* 6. BOTTOM TOGGLES */}

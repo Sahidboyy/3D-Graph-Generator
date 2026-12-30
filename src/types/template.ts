@@ -86,6 +86,11 @@ export type ScaleCurve =
   | 'realComparison'
   | 'fixedStep'
   | 'growingStep'
+  | 'doublingRows'
+  | 'proportionalGrowth'
+  | 'equalHeightSlabs'
+  | 'wallMode'
+  | 'magnitudeTiers'
   // Legacy mode IDs (mapped to 'realComparison' by normalizeScaleCurve)
   | 'realDataLook'
   | 'realDataStyle'
@@ -237,7 +242,27 @@ export type RankColorModeId = 'autoByRank' | 'singleColor' | 'matchPillar' | 'co
 
 export type PillarLabelLayoutId = 'spread' | 'topStack' | 'lowerThird' | 'billboard';
 
+export type TextStyleId =
+  | 'classic'
+  | 'brushedGold'
+  | 'brushedSteel'
+  | 'engraved'
+  | 'embossedStone'
+  | 'mattePaint'
+  | 'glassInlay';
+
 export type InfoCardCorner = 'topLeft' | 'topRight' | 'bottomLeft' | 'bottomRight';
+
+export type PillarReliefTextureId =
+  | 'auto'
+  | 'off'
+  | 'brick'
+  | 'stone'
+  | 'sandstone'
+  | 'slate'
+  | 'tiles'
+  | 'wood'
+  | 'metal';
 
 export interface VideoTemplateConfig {
   title: string;
@@ -258,6 +283,17 @@ export interface VideoTemplateConfig {
   pillarGraniteVariant?: PillarGraniteVariant; // 'fine' | 'coarse'
   pillarMicroDetail?: number; // 0..100 (%), default 60
   pillarBrushedTopBand?: boolean; // default true for brushedSteel
+  pillarReliefTexture?: PillarReliefTextureId; // default 'auto'
+  pillarReliefDepth?: number; // 0..200 (%), default 100
+  pillarEdgeBevelEnabled?: boolean; // default false when missing (saved-project safe); UI subtle default 0.8%
+  pillarEdgeBevelSize?: number; // 0.3..2.0 (% of pillar width), default 0.8
+  pillarEdgeWearEnabled?: boolean; // default false
+  pillarEdgeWearStrength?: number; // 0..100 (%), default 45
+  pillarBaseGrimeEnabled?: boolean; // default false
+  pillarBaseGrimeStrength?: number; // 0..100 (%), default 45
+  pillarBaseGrimeHeight?: number; // 5..50 (% of pillar height), default 18
+  pillarTopCapDetailEnabled?: boolean; // default false
+  pillarTopCapDetailStrength?: number; // 0..100 (%), default 55
   shadowIntensity?: number; // 0..150 (%), legacy compat
   bloomIntensity?: number; // 0..150 (%), default 25 (strength ~0.2 on highlights)
   lightingPreset?: SceneLightingPresetId; // default 'goldenHour'
@@ -325,6 +361,20 @@ export interface VideoTemplateConfig {
   rankNumberSizeFrac?: number; // 0.15..0.50 (x W), default 0.22
   rankGlowStrength?: number; // 0..100, default 25
   pillarLabelLayout?: PillarLabelLayoutId; // default 'topStack'
+  textStyle?: TextStyleId; // default 'classic' (saved-project safe)
+  textPremiumEnabled?: boolean; // quick compare toggle between classic and last premium style
+  textLastPremiumStyle?: Exclude<TextStyleId, 'classic'>; // default 'brushedGold'
+  textValueColor?: string;
+  textNameColor?: string;
+  textUnitColor?: string;
+  textRankColor?: string;
+  textOutlineColor?: string;
+  textMatchPillarColor?: boolean; // auto contrasting tone from pillar
+  textMetalness?: number; // 0..1
+  textRoughness?: number; // 0..1
+  textBevelSize?: number; // 0..1
+  textShadowStrength?: number; // 0..1
+  textOutlineThickness?: number; // 0..1 (0 removes outline/edge line)
   showVerifiedBadge?: boolean; // default false
   infoCardEnabled?: boolean; // default false
   infoCardCorner?: InfoCardCorner; // default 'bottomRight'
@@ -345,7 +395,13 @@ export interface VideoTemplateConfig {
   realComparisonFitToRange?: boolean; // default false (true scale, unclamped)
   stepStartPct?: number; // 5..60 (%), default 20
   stepGrowthPct?: number; // 0..40 (%), default 10
-  minNeighbourGapPct?: number; // 0..25 (%), default 6
+  minNeighbourGapPct?: number; // 0..25 (%), default 3
+  doublingRowSize?: number; // 2..12 pillars per row, default 5
+  doublingRowWidthFactor?: number; // 1.2..3.0 per row, default 2.0
+  proportionalGrowthExp?: number; // 0..1 width-follows-height exponent, default 0.6
+  equalSlabHeightRatio?: number; // 0.05..0.60 of Tallest pillar, default 0.15
+  wallMaxDepth?: number; // 6..120 world units cap, default 36
+  showMagnitudeTierLines?: boolean; // default false
   unitMode?: UnitMode; // default 'auto'
   unitPreset?: UnitPresetId; // 'auto' or manual preset: thousand/million/billion/trillion/custom
   unitValue?: number; // manual absolute unit value (e.g. 1_000_000)

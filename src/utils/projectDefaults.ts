@@ -22,6 +22,8 @@ export const GENERAL_DEFAULT_CONFIG_KEYS: ReadonlyArray<keyof VideoTemplateConfi
   'pillarGraniteVariant',
   'pillarMicroDetail',
   'pillarBrushedTopBand',
+  'pillarReliefTexture',
+  'pillarReliefDepth',
   // Lighting & Effects
   'shadowIntensity',
   'bloomIntensity',

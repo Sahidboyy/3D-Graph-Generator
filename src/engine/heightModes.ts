@@ -40,15 +40,50 @@ export const HEIGHT_MODES: readonly HeightModeDef[] = [
     description: 'Each rank step grows by a fixed % to tallest; widths preserve exact volume.',
     isTrueScale: false,
   },
+  {
+    id: 'doublingRows',
+    label: 'Doubling Rows',
+    shortLabel: 'Doubling Rows',
+    description: 'Rows share one width and grow by a fixed factor; heights preserve exact volume.',
+    isTrueScale: true,
+  },
+  {
+    id: 'proportionalGrowth',
+    label: 'Proportional Growth',
+    shortLabel: 'Proportional',
+    description: 'Width scales with height raised to a power; Shape sets tallest H/W.',
+    isTrueScale: true,
+  },
+  {
+    id: 'equalHeightSlabs',
+    label: 'Equal Height Slabs',
+    shortLabel: 'Equal Slabs',
+    description: 'Uniform slab height; footprint area carries the full value.',
+    isTrueScale: true,
+  },
+  {
+    id: 'wallMode',
+    label: 'Wall Mode',
+    shortLabel: 'Wall Mode',
+    description: 'Fixed front width; depth extends away from camera to carry volume.',
+    isTrueScale: true,
+  },
+  {
+    id: 'magnitudeTiers',
+    label: 'Magnitude Tiers',
+    shortLabel: 'Mag Tiers',
+    description: 'Groups values by powers of 10 with 1.6x wider steps per tier.',
+    isTrueScale: true,
+  },
 ];
 
 export const DEFAULT_HEIGHT_MODE: ScaleCurve = 'realComparison';
-export const DEFAULT_UNIT_CUBE_SIDE = 2.0;
-export const DEFAULT_MIN_HEIGHT = 6.0;
-export const DEFAULT_MAX_HEIGHT = 40.0;
+export const DEFAULT_UNIT_CUBE_SIDE = 2.2;
+export const DEFAULT_MIN_HEIGHT = 6.6;
+export const DEFAULT_MAX_HEIGHT = 44.0;
 export const DEFAULT_STEP_START_PCT = 20;
 export const DEFAULT_STEP_GROWTH_PCT = 10;
-export const DEFAULT_MIN_NEIGHBOUR_GAP_PCT = 6;
+export const DEFAULT_MIN_NEIGHBOUR_GAP_PCT = 3;
 export const REAL_DATA_LOOK_WBASE = 4.0;
 export const DEFAULT_REAL_DATA_LOOK_BETA = 0.7;
 export const DEFAULT_REAL_DATA_LOOK_WIDTH_RANGE = 2.6;
@@ -60,17 +95,23 @@ export const DEFAULT_REAL_DATA_CURVE_EXPONENT = 0.9;
 export const DEFAULT_REAL_DATA_WIDTH_CONTRAST = 1.5;
 export const DEFAULT_REAL_DATA_SLENDERNESS_MIN = 2.4;
 export const DEFAULT_REAL_DATA_SLENDERNESS_MAX = 4.2;
-export const DEFAULT_REAL_COMPARISON_SLENDERNESS_TARGET = 2.2;
+export const DEFAULT_REAL_COMPARISON_SLENDERNESS_TARGET = 1.5;
 export const REAL_COMPARISON_AUTO_A_MIN = 0.12;
 export const REAL_COMPARISON_AUTO_A_MAX = 0.30;
 export const DEFAULT_POWER_EXPONENT = 0.42;
-export const DEFAULT_FIXED_STEP_UNITS = 1.0;
+export const DEFAULT_FIXED_STEP_UNITS = 1.1;
 export const DEFAULT_MULTIPLIER_FACTOR = 1.25;
-export const DEFAULT_MAX_HEIGHT_CAP = 26;
+export const DEFAULT_MAX_HEIGHT_CAP = 44;
 export const DEFAULT_HEIGHT_EXAGGERATION = 1.0;
 export const DEFAULT_FOOTPRINT_SCALE = 1.0;
-export const DEFAULT_HEIGHT_MULTIPLIER = 1.0;
+export const DEFAULT_HEIGHT_MULTIPLIER = 3.30;
 export const DEFAULT_WIDTH_MULTIPLIER = 1.0;
+export const DEFAULT_DOUBLING_ROW_SIZE = 5;
+export const DEFAULT_DOUBLING_ROW_WIDTH_FACTOR = 2.0;
+export const DEFAULT_PROPORTIONAL_GROWTH_EXP = 0.6;
+export const DEFAULT_EQUAL_SLAB_HEIGHT_RATIO = 0.15;
+export const DEFAULT_WALL_MAX_DEPTH = 36;
+export const DEFAULT_MAGNITUDE_TIER_WIDTH_FACTOR = 1.6;
 export const TALLEST_SLENDERNESS_WARNING_THRESHOLD = 12;
 export const DEFAULT_BLEND_PERCENT = 50;
 export const MAX_WIDTH_GROWTH_EXPONENT = 1 / 3; // 0.3333... (true scaled cube)
@@ -155,6 +196,16 @@ export interface ResolvedHeightPlan {
   powerExponent: number;
   fixedStepUnits: number;
   multiplierFactor: number;
+  doublingRowSize: number;
+  doublingRowWidthFactor: number;
+  doublingRowsGuardTriggered: boolean;
+  doublingRowsGuardNote: string | null;
+  proportionalGrowthExp: number;
+  equalSlabHeightRatio: number;
+  wallMaxDepth: number;
+  showMagnitudeTierLines: boolean;
+  magnitudeTiers: number[];
+  tierBoundaryIndices: number[];
   showRatioLabels: boolean;
   maxHeightCapEnabled: boolean;
   maxHeightCap: number;
@@ -186,6 +237,11 @@ export interface ResolvedHeightPlan {
 export function normalizeScaleCurve(curve?: ScaleCurve | string): ScaleCurve {
   if (curve === 'fixedStep') return 'fixedStep';
   if (curve === 'growingStep') return 'growingStep';
+  if (curve === 'doublingRows') return 'doublingRows';
+  if (curve === 'proportionalGrowth') return 'proportionalGrowth';
+  if (curve === 'equalHeightSlabs') return 'equalHeightSlabs';
+  if (curve === 'wallMode') return 'wallMode';
+  if (curve === 'magnitudeTiers') return 'magnitudeTiers';
   return 'realComparison';
 }
 
@@ -586,7 +642,7 @@ export function computeAllPillarHeightPlan(config: VideoTemplateConfig): Resolve
     typeof config.maxPillarHeight === 'number' &&
     Number.isFinite(config.maxPillarHeight) &&
     config.maxPillarHeight > 0
-      ? clamp(config.maxPillarHeight, 1.0, 200.0)
+      ? clamp(config.maxPillarHeight, 1.0, 400.0)
       : DEFAULT_MAX_HEIGHT;
 
   const realComparisonSlendernessTarget = clamp(
@@ -595,7 +651,7 @@ export function computeAllPillarHeightPlan(config: VideoTemplateConfig): Resolve
       ? config.realComparisonSlendernessTarget
       : DEFAULT_REAL_COMPARISON_SLENDERNESS_TARGET,
     1.5,
-    6.0
+    8.0
   );
   const stepStartPct = clamp(
     typeof config.stepStartPct === 'number' && Number.isFinite(config.stepStartPct)
@@ -615,8 +671,8 @@ export function computeAllPillarHeightPlan(config: VideoTemplateConfig): Resolve
     typeof config.heightMultiplier === 'number' && Number.isFinite(config.heightMultiplier)
       ? config.heightMultiplier
       : DEFAULT_HEIGHT_MULTIPLIER,
-    1.0,
-    4.0
+    0.1,
+    20.0
   );
   const minNeighbourGapPct = clamp(
     typeof config.minNeighbourGapPct === 'number' && Number.isFinite(config.minNeighbourGapPct)
@@ -635,6 +691,48 @@ export function computeAllPillarHeightPlan(config: VideoTemplateConfig): Resolve
   const showCubeCountBadge = Boolean(config.showCubeCountBadge);
   const showStepLine = Boolean(config.showStepLine);
   const showRatioLabels = Boolean(config.showRealRatioLabels);
+
+  const doublingRowSize = Math.round(
+    clamp(
+      typeof config.doublingRowSize === 'number' && Number.isFinite(config.doublingRowSize)
+        ? config.doublingRowSize
+        : DEFAULT_DOUBLING_ROW_SIZE,
+      2,
+      12
+    )
+  );
+  const doublingRowWidthFactor = clamp(
+    typeof config.doublingRowWidthFactor === 'number' &&
+      Number.isFinite(config.doublingRowWidthFactor)
+      ? config.doublingRowWidthFactor
+      : DEFAULT_DOUBLING_ROW_WIDTH_FACTOR,
+    1.2,
+    3.0
+  );
+  const proportionalGrowthExp = clamp(
+    typeof config.proportionalGrowthExp === 'number' &&
+      Number.isFinite(config.proportionalGrowthExp)
+      ? config.proportionalGrowthExp
+      : DEFAULT_PROPORTIONAL_GROWTH_EXP,
+    0,
+    1
+  );
+  const equalSlabHeightRatio = clamp(
+    typeof config.equalSlabHeightRatio === 'number' &&
+      Number.isFinite(config.equalSlabHeightRatio)
+      ? config.equalSlabHeightRatio
+      : DEFAULT_EQUAL_SLAB_HEIGHT_RATIO,
+    0.05,
+    0.6
+  );
+  const wallMaxDepth = clamp(
+    typeof config.wallMaxDepth === 'number' && Number.isFinite(config.wallMaxDepth)
+      ? config.wallMaxDepth
+      : DEFAULT_WALL_MAX_DEPTH,
+    6,
+    120
+  );
+  const showMagnitudeTierLines = Boolean(config.showMagnitudeTierLines);
 
   if (count === 0) {
     return {
@@ -671,6 +769,16 @@ export function computeAllPillarHeightPlan(config: VideoTemplateConfig): Resolve
       powerExponent: DEFAULT_POWER_EXPONENT,
       fixedStepUnits: DEFAULT_FIXED_STEP_UNITS,
       multiplierFactor: DEFAULT_MULTIPLIER_FACTOR,
+      doublingRowSize,
+      doublingRowWidthFactor,
+      doublingRowsGuardTriggered: false,
+      doublingRowsGuardNote: null,
+      proportionalGrowthExp,
+      equalSlabHeightRatio,
+      wallMaxDepth,
+      showMagnitudeTierLines,
+      magnitudeTiers: [],
+      tierBoundaryIndices: [],
       showRatioLabels,
       maxHeightCapEnabled: false,
       maxHeightCap: DEFAULT_MAX_HEIGHT_CAP,
@@ -744,15 +852,203 @@ export function computeAllPillarHeightPlan(config: VideoTemplateConfig): Resolve
     false
   );
 
-  // Step 1: Decide mode heights and unit cube side s0
+  // Magnitude tier indices (orders of magnitude: 1-9, 10-99, 100-999, ...)
+  const rawOrderExps = values.map((v) =>
+    v > 0 ? Math.floor(Math.log10(v)) : -999
+  );
+  const minPosExp = rawOrderExps.filter((e) => e > -999);
+  const baseOrderExp = minPosExp.length > 0 ? Math.min(...minPosExp) : 0;
+  const magnitudeTiers = rawOrderExps.map((e) =>
+    e <= -999 ? 0 : Math.max(0, e - baseOrderExp)
+  );
+  const tierBoundaryIndices: number[] = [];
+  for (let i = 1; i < count; i++) {
+    if (magnitudeTiers[i] !== magnitudeTiers[i - 1]) {
+      tierBoundaryIndices.push(i);
+    }
+  }
+
+  // Step 1: Decide mode heights, footprint ratios, and unit cube side s0
   const modeHeights = new Array<number>(count).fill(targetTallest);
   let s0 = DEFAULT_UNIT_CUBE_SIDE;
+  let doublingRowsGuardTriggered = false;
+  let doublingRowsGuardNote: string | null = null;
+  let lockedGroupWidths: number[] | null = null;
+  let wallFixedWidth: number | null = null;
 
   if (mode === 'realComparison') {
     const expH = 1 - 2 * realSolver.a;
     s0 = Math.max(0.05, targetTallest / Math.pow(Math.max(1e-6, rMax), expH));
     for (let i = 0; i < count; i++) {
       modeHeights[i] = Math.max(0.01, s0 * Math.pow(ratiosR[i], expH));
+    }
+  } else if (mode === 'proportionalGrowth') {
+    // W_i = c * H_i^p and H_i * W_i^2 = r_i * s0^3 => H_i proportional to r_i^(1 / (1 + 2p))
+    // Shape slider sets H/W of tallest pillar; scale set so tallest = targetTallest.
+    const expH = 1 / (1 + 2 * proportionalGrowthExp);
+    const wTallest = targetTallest / Math.max(0.5, realComparisonSlendernessTarget);
+    s0 = Math.max(
+      0.05,
+      Math.cbrt((targetTallest * wTallest * wTallest) / Math.max(1e-6, rMax))
+    );
+    for (let i = 0; i < count; i++) {
+      modeHeights[i] = Math.max(
+        0.01,
+        targetTallest * Math.pow(ratiosR[i] / Math.max(1e-6, rMax), expH)
+      );
+    }
+  } else if (mode === 'equalHeightSlabs') {
+    // Uniform height across all pillars; footprint area carries full volume.
+    const multScale = 1 + (heightMultiplier - 1) * 0.25;
+    const slabH = Math.max(0.4, targetTallest * equalSlabHeightRatio * multScale);
+    for (let i = 0; i < count; i++) {
+      modeHeights[i] = slabH;
+    }
+    const targetMedW = Math.max(2.4, slabH * 0.85);
+    s0 = Math.max(
+      0.05,
+      Math.cbrt((targetMedW * targetMedW * slabH) / Math.max(1e-6, rMedian))
+    );
+  } else if (mode === 'doublingRows') {
+    // Group pillars into rows of N in order; row widths multiply by factor per row,
+    // softened by auto-guard so heights never drop below 0.4 * s0 or pancake when value growth is modest.
+    const numRows = Math.ceil(count / doublingRowSize);
+    const rowWidthRaw = new Array<number>(numRows).fill(1);
+    const rowRMin = new Array<number>(numRows).fill(Infinity);
+    const rowRSum = new Array<number>(numRows).fill(0);
+    const rowCounts = new Array<number>(numRows).fill(0);
+    for (let i = 0; i < count; i++) {
+      const g = Math.floor(i / doublingRowSize);
+      rowRMin[g] = Math.min(rowRMin[g], ratiosR[i]);
+      rowRSum[g] += ratiosR[i];
+      rowCounts[g] += 1;
+    }
+    const rowRAvg = new Array<number>(numRows);
+    for (let g = 0; g < numRows; g++) {
+      rowRAvg[g] = rowRSum[g] / Math.max(1, rowCounts[g]);
+    }
+    const hmEff = 1 + (heightMultiplier - 1) * 0.35;
+    const w0Cap = Math.sqrt(Math.max(1e-6, rowRMin[0]) / 0.4);
+    rowWidthRaw[0] = Math.min(
+      w0Cap,
+      Math.cbrt(rowRAvg[0] / Math.max(0.5, realComparisonSlendernessTarget * hmEff))
+    );
+    const softenedRows: number[] = [];
+    for (let g = 1; g < numRows; g++) {
+      const candW = rowWidthRaw[g - 1] * doublingRowWidthFactor;
+      const hMinGuard = Math.sqrt(Math.max(1e-6, rowRMin[g]) / 0.4);
+      const valRatio = Math.max(1, rowRAvg[g] / Math.max(1e-6, rowRAvg[g - 1]));
+      // Keep footprint area growth <= valRatio^0.75 (width <= valRatio^0.375) so later rows keep rising instead of crashing wider/shorter
+      const valSupportedW = rowWidthRaw[g - 1] * Math.pow(valRatio, 0.375);
+      const guardW = Math.min(hMinGuard, valSupportedW);
+      if (candW > guardW + 1e-6) {
+        rowWidthRaw[g] = Math.max(rowWidthRaw[g - 1], Math.min(hMinGuard, guardW));
+        softenedRows.push(g + 1);
+      } else {
+        rowWidthRaw[g] = candW;
+      }
+    }
+    if (softenedRows.length > 0) {
+      doublingRowsGuardTriggered = true;
+      doublingRowsGuardNote = `Auto-guard softened width factor on row${softenedRows.length > 1 ? 's' : ''} ${softenedRows.join(', ')} to preserve slab proportions and towering heights.`;
+    }
+    const rawH = new Array<number>(count);
+    let maxRawH = 0.01;
+    for (let i = 0; i < count; i++) {
+      const g = Math.floor(i / doublingRowSize);
+      const h = Math.max(0.01, ratiosR[i] / Math.max(1e-6, rowWidthRaw[g] * rowWidthRaw[g]));
+      rawH[i] = h;
+      if (h > maxRawH) maxRawH = h;
+    }
+    // Scale the whole set uniformly so tallest equals targetTallest and volumeCheck stays 1.00
+    const uniformScale = targetTallest / maxRawH;
+    s0 = Math.max(0.05, uniformScale);
+    lockedGroupWidths = new Array<number>(count);
+    for (let i = 0; i < count; i++) {
+      const g = Math.floor(i / doublingRowSize);
+      modeHeights[i] = rawH[i] * uniformScale;
+      lockedGroupWidths[i] = rowWidthRaw[g] * uniformScale;
+    }
+  } else if (mode === 'magnitudeTiers') {
+    // Group by order of magnitude; constant width inside each tier, 1.6x wider per tier step.
+    const tierRMin = new Map<number, number>();
+    let tier0RSum = 0;
+    let tier0Count = 0;
+    for (let i = 0; i < count; i++) {
+      const t = magnitudeTiers[i];
+      tierRMin.set(t, Math.min(tierRMin.get(t) ?? Infinity, ratiosR[i]));
+      if (t === 0) {
+        tier0RSum += ratiosR[i];
+        tier0Count += 1;
+      }
+    }
+    const rTier0 = tier0Count > 0 ? tier0RSum / tier0Count : rMin;
+    const hmEff = 1 + (heightMultiplier - 1) * 0.35;
+    const w0Raw = Math.cbrt(
+      rTier0 / Math.max(0.5, DEFAULT_REAL_COMPARISON_SLENDERNESS_TARGET * hmEff)
+    );
+    const tierWidthRaw = new Map<number, number>();
+    const rawH = new Array<number>(count);
+    let maxRawH = 0.01;
+    for (let i = 0; i < count; i++) {
+      const t = magnitudeTiers[i];
+      if (!tierWidthRaw.has(t)) {
+        const nomW = w0Raw * Math.pow(DEFAULT_MAGNITUDE_TIER_WIDTH_FACTOR, t);
+        const minR = tierRMin.get(t) ?? ratiosR[i];
+        // Prevent any tier pillar from collapsing below 0.35x unit cube
+        const safeW = Math.min(nomW, Math.sqrt(Math.max(1e-6, minR) / 0.35));
+        tierWidthRaw.set(t, Math.max(0.2, safeW));
+      }
+      const w = tierWidthRaw.get(t)!;
+      const h = Math.max(0.01, ratiosR[i] / Math.max(1e-6, w * w));
+      rawH[i] = h;
+      if (h > maxRawH) maxRawH = h;
+    }
+    const uniformScale = targetTallest / maxRawH;
+    s0 = Math.max(0.05, uniformScale);
+    lockedGroupWidths = new Array<number>(count);
+    for (let i = 0; i < count; i++) {
+      const w = tierWidthRaw.get(magnitudeTiers[i])!;
+      modeHeights[i] = rawH[i] * uniformScale;
+      lockedGroupWidths[i] = w * uniformScale;
+    }
+  } else if (mode === 'wallMode') {
+    // Fixed width (Shape sets base H/W at median), depth extends along Z to carry volume, capped by wallMaxDepth.
+    const rawH = new Array<number>(count);
+    for (let i = 0; i < count; i++) {
+      rawH[i] =
+        targetTallest * Math.pow(ratiosR[i] / Math.max(1e-6, rMax), 0.55);
+    }
+    const rawHMed =
+      count % 2 === 1
+        ? rawH[sortedByVal[midIdx]]
+        : Math.sqrt(
+            rawH[sortedByVal[Math.max(0, midIdx - 1)]] * rawH[sortedByVal[midIdx]]
+          );
+    const baseWFixed = Math.max(1.2, rawHMed / Math.max(0.5, realComparisonSlendernessTarget));
+    const rawHMin = Math.min(...rawH);
+    const rawS0 = Math.max(
+      0.05,
+      Math.cbrt((rawHMin * baseWFixed * baseWFixed) / Math.max(1e-6, rMin))
+    );
+    const rawS0Cubed = rawS0 * rawS0 * rawS0;
+
+    // Enforce wallMaxDepth by transferring excess volume into height before scaling tallest to targetTallest
+    const postCapH = new Array<number>(count);
+    let maxPostCapH = 0.01;
+    for (let i = 0; i < count; i++) {
+      const vol = ratiosR[i] * rawS0Cubed;
+      const rawD = vol / Math.max(1e-6, baseWFixed * rawH[i]);
+      const cappedD = Math.min(wallMaxDepth, Math.max(0.2, rawD));
+      const h = vol / Math.max(1e-6, baseWFixed * cappedD);
+      postCapH[i] = h;
+      if (h > maxPostCapH) maxPostCapH = h;
+    }
+    const uniformScale = targetTallest / maxPostCapH;
+    s0 = Math.max(0.05, rawS0 * uniformScale);
+    wallFixedWidth = Math.max(0.4, baseWFixed * uniformScale);
+    for (let i = 0; i < count; i++) {
+      modeHeights[i] = Math.max(0.01, postCapH[i] * uniformScale);
     }
   } else {
     // 'fixedStep' or 'growingStep': assign shared step indices 0..K in ascending value order
@@ -804,17 +1100,34 @@ export function computeAllPillarHeightPlan(config: VideoTemplateConfig): Resolve
     );
   }
 
-  // Step 2: Apply height multiplier anchored to the smallest pillar: h' = hSmallest + (h - hSmallest) * m
+  // Step 2: Apply height multiplier.
+  // - Grouped-width modes (doublingRows, magnitudeTiers) already fold hmEff into base width before uniform normalization so tallest === targetTallest and volumeCheck === 1.00.
+  // - Equal Height Slabs already applied heightMultiplier uniformly across all slabs.
+  // - All other modes stretch height differences anchored at hSmallest.
   const hasHeightMult = Math.abs(heightMultiplier - 1) > 1e-4;
   const hSmallest = Math.min(...modeHeights);
-  const heights = modeHeights.map((h) =>
-    Math.max(0.01, hSmallest + (h - hSmallest) * heightMultiplier)
-  );
+  let heights: number[];
+  if (
+    mode === 'doublingRows' ||
+    mode === 'magnitudeTiers' ||
+    mode === 'equalHeightSlabs'
+  ) {
+    heights = modeHeights.slice();
+  } else {
+    heights = modeHeights.map((h) =>
+      Math.max(0.01, hSmallest + (h - hSmallest) * heightMultiplier)
+    );
+  }
 
   // Step 3: Enforce minimum gap between neighbours in ascending value order (equal values stay equal)
   const gapFrac = minNeighbourGapPct / 100;
   let gapAdjusted = false;
-  if (count > 1) {
+  if (
+    count > 1 &&
+    mode !== 'equalHeightSlabs' &&
+    mode !== 'doublingRows' &&
+    mode !== 'magnitudeTiers'
+  ) {
     for (let k = 1; k < sortedByVal.length; k++) {
       const prevIdx = sortedByVal[k - 1];
       const curIdx = sortedByVal[k];
@@ -830,7 +1143,7 @@ export function computeAllPillarHeightPlan(config: VideoTemplateConfig): Resolve
     }
   }
 
-  // Step 4: Single rule for width & depth from exact cube volume: width = depth = sqrt((r * s0^3) / height)
+  // Step 4: Solve dimensions from exact cube volume: height * width * depth = r * s0^3
   const unitCubeSide = s0;
   const s0Cubed = Math.pow(s0, 3);
   const dims: PillarDimensions[] = [];
@@ -838,10 +1151,30 @@ export function computeAllPillarHeightPlan(config: VideoTemplateConfig): Resolve
   const isCapped: boolean[] = [];
 
   for (let i = 0; i < count; i++) {
-    const finalH = Math.max(0.01, heights[i]);
     const vol = ratiosR[i] * s0Cubed;
-    const finalW = Math.max(0.01, Math.sqrt(vol / finalH));
-    const finalD = finalW;
+    let finalW: number;
+    let finalD: number;
+    let finalH: number;
+
+    if (wallFixedWidth !== null) {
+      finalW = wallFixedWidth;
+      finalH = Math.max(0.01, heights[i]);
+      const rawD = vol / Math.max(1e-6, finalW * finalH);
+      if (rawD > wallMaxDepth) {
+        finalD = wallMaxDepth;
+        finalH = Math.max(0.01, vol / Math.max(1e-6, finalW * finalD));
+      } else {
+        finalD = Math.max(0.01, rawD);
+      }
+    } else if (lockedGroupWidths !== null) {
+      finalW = lockedGroupWidths[i];
+      finalD = finalW;
+      finalH = Math.max(0.01, vol / Math.max(1e-6, finalW * finalD));
+    } else {
+      finalH = Math.max(0.01, heights[i]);
+      finalW = Math.max(0.01, Math.sqrt(vol / finalH));
+      finalD = finalW;
+    }
 
     dims.push({
       width: finalW,
@@ -878,7 +1211,7 @@ export function computeAllPillarHeightPlan(config: VideoTemplateConfig): Resolve
         : ''
     );
 
-    const volume = finalH * finalW * finalW;
+    const volume = finalH * finalW * finalD;
     const expectedVolume = s0Cubed * ratiosR[i];
     debugRows.push({
       index: i,
@@ -962,6 +1295,16 @@ export function computeAllPillarHeightPlan(config: VideoTemplateConfig): Resolve
     powerExponent: DEFAULT_POWER_EXPONENT,
     fixedStepUnits: DEFAULT_FIXED_STEP_UNITS,
     multiplierFactor: DEFAULT_MULTIPLIER_FACTOR,
+    doublingRowSize,
+    doublingRowWidthFactor,
+    doublingRowsGuardTriggered,
+    doublingRowsGuardNote,
+    proportionalGrowthExp,
+    equalSlabHeightRatio,
+    wallMaxDepth,
+    showMagnitudeTierLines,
+    magnitudeTiers,
+    tierBoundaryIndices,
     showRatioLabels,
     maxHeightCapEnabled: false,
     maxHeightCap: DEFAULT_MAX_HEIGHT_CAP,

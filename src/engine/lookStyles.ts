@@ -4,6 +4,7 @@ import type {
   PillarGraniteVariant,
   PillarMarbleVariant,
   PillarMetalVariant,
+  PillarReliefTextureId,
   PillarSolidFinish,
   PillarStyleId,
   RankingItem,
@@ -93,6 +94,23 @@ export const DEFAULT_PILLAR_MARBLE_VARIANT: PillarMarbleVariant = 'white';
 export const DEFAULT_PILLAR_GRANITE_VARIANT: PillarGraniteVariant = 'fine';
 export const DEFAULT_PILLAR_MICRO_DETAIL = 60;
 export const DEFAULT_PILLAR_BRUSHED_TOP_BAND = true;
+export const DEFAULT_PILLAR_RELIEF_TEXTURE: PillarReliefTextureId = 'auto';
+export const DEFAULT_PILLAR_RELIEF_DEPTH = 100;
+
+export const PILLAR_RELIEF_TEXTURE_OPTIONS: readonly {
+  id: PillarReliefTextureId;
+  label: string;
+}[] = [
+  { id: 'auto', label: 'Match Material' },
+  { id: 'off', label: 'Flat (Off)' },
+  { id: 'brick', label: 'Brick Masonry' },
+  { id: 'stone', label: 'Granite / Stone' },
+  { id: 'sandstone', label: 'Sandstone Blocks' },
+  { id: 'slate', label: 'Layered Slate' },
+  { id: 'tiles', label: 'Architectural Tiles' },
+  { id: 'wood', label: 'Wood Planks' },
+  { id: 'metal', label: 'Brushed Metal' },
+];
 
 export const GRANITE_VARIANT_OPTIONS: readonly {
   id: PillarGraniteVariant;
@@ -482,7 +500,7 @@ export const PILLAR_STYLES: readonly PillarStyleDef[] = [
   {
     id: 'moneyStack',
     label: 'Money Stack',
-    subtitle: 'Stacked fictional banknotes with paper band & single-bill top',
+    subtitle: 'Stacked $100 banknotes with paper band & tiled bill tops',
     tone: 'mid',
     roughness: 0.72,
     metalness: 0.04,
@@ -892,6 +910,20 @@ export function isValidGraniteVariant(val: unknown): val is PillarGraniteVariant
   return val === 'fine' || val === 'coarse';
 }
 
+export function isValidReliefTexture(val: unknown): val is PillarReliefTextureId {
+  return (
+    val === 'auto' ||
+    val === 'off' ||
+    val === 'brick' ||
+    val === 'stone' ||
+    val === 'sandstone' ||
+    val === 'slate' ||
+    val === 'tiles' ||
+    val === 'wood' ||
+    val === 'metal'
+  );
+}
+
 export interface EffectiveLookSettings {
   /** True when orthogonal Floor + Pillar style system owns the visual scene instead of legacy themes (cash/cyber/gold/etc.) */
   usesCustomLook: boolean;
@@ -912,6 +944,8 @@ export interface EffectiveLookSettings {
   pillarGraniteVariant: PillarGraniteVariant;
   pillarMicroDetail: number; // 0..100
   pillarBrushedTopBand: boolean;
+  pillarReliefTexture: PillarReliefTextureId;
+  pillarReliefDepth: number; // 0..200
   floorDef: FloorStyleDef;
   pillarDef: PillarStyleDef;
 }
@@ -1005,6 +1039,16 @@ export function resolveEffectiveLook(config: VideoTemplateConfig): EffectiveLook
     typeof config.pillarBrushedTopBand === 'boolean'
       ? config.pillarBrushedTopBand
       : DEFAULT_PILLAR_BRUSHED_TOP_BAND;
+  const pillarReliefTexture: PillarReliefTextureId = isValidReliefTexture(config.pillarReliefTexture)
+    ? config.pillarReliefTexture
+    : DEFAULT_PILLAR_RELIEF_TEXTURE;
+  const pillarReliefDepth = clamp(
+    typeof config.pillarReliefDepth === 'number' && Number.isFinite(config.pillarReliefDepth)
+      ? Math.round(config.pillarReliefDepth)
+      : DEFAULT_PILLAR_RELIEF_DEPTH,
+    0,
+    200
+  );
 
   const isDefaultBoldTiles =
     usesCustomLook &&
@@ -1032,6 +1076,8 @@ export function resolveEffectiveLook(config: VideoTemplateConfig): EffectiveLook
     pillarGraniteVariant,
     pillarMicroDetail,
     pillarBrushedTopBand,
+    pillarReliefTexture,
+    pillarReliefDepth,
     floorDef,
     pillarDef,
   };
@@ -1243,5 +1289,7 @@ export function buildResetLookPatch(): Partial<VideoTemplateConfig> {
     pillarGraniteVariant: DEFAULT_PILLAR_GRANITE_VARIANT,
     pillarMicroDetail: DEFAULT_PILLAR_MICRO_DETAIL,
     pillarBrushedTopBand: DEFAULT_PILLAR_BRUSHED_TOP_BAND,
+    pillarReliefTexture: DEFAULT_PILLAR_RELIEF_TEXTURE,
+    pillarReliefDepth: DEFAULT_PILLAR_RELIEF_DEPTH,
   };
 }

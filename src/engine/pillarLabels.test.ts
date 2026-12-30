@@ -54,19 +54,19 @@ test('Top stack is the default label layout with flush 1.0*W picture alignment, 
   });
   assert.ok(
     Math.abs(heroFlag.poleFlagW - computeRooftopFlagWidth(13.0, 1.0)) < 1e-6,
-    'wide pillar rooftop flag must use sublinearly damped sizing'
+    'wide pillar rooftop flag must scale linearly with pillar width'
   );
   assert.ok(
-    heroFlag.poleFlagW > top.poleFlagW * 1.8 && heroFlag.poleFlagW < 8.6,
-    `wide pillar flag (${heroFlag.poleFlagW.toFixed(2)}) should scale visibly larger than small pillar (${top.poleFlagW.toFixed(2)}) without ballooning`
+    Math.abs(heroFlag.poleFlagW / top.poleFlagW - 13.0 / 5.0) < 1e-6,
+    `wide pillar flag (${heroFlag.poleFlagW.toFixed(2)}) must scale linearly (${(13 / 5).toFixed(2)}x) with small pillar (${top.poleFlagW.toFixed(2)})`
   );
   assert.ok(
     Math.abs(heroFlag.poleFlagW / heroFlag.poleFlagH - 5 / 3) < 1e-6,
     'rooftop flag must use rectangular roofFlagAspectRatio rather than front club logo ratio'
   );
   assert.ok(
-    heroFlag.poleFlagW / heroFlag.shaftW < top.poleFlagW / top.shaftW,
-    'wider pillar flag width fraction should damp downward as towers grow larger'
+    Math.abs(heroFlag.poleFlagW / heroFlag.shaftW - top.poleFlagW / top.shaftW) < 1e-6,
+    'rooftop flag width fraction must match rank number linear scaling across pillar sizes'
   );
   assert.ok(Math.abs(heroFlag.rankHeight - 6.5) < 1e-6, 'rankHeight should scale at 0.5*W');
 
