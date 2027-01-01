@@ -15,6 +15,7 @@ export interface ClothSim {
   pos: Float32Array;
   prev: Float32Array;
   pinned: Uint8Array;
+  invMass: Float32Array;
   constraints: ClothConstraint[];
   constraintA: Int32Array;
   constraintB: Int32Array;
@@ -28,10 +29,14 @@ export interface ClothSim {
 
 const REFERENCE_CLOTH_WIDTH = 1.85;
 const FIXED_STEP_DT = 1 / 60;
-const SEEK_PREROLL_SEC = 1.2;
+const INV_FIXED_DT = 60;
+const SEEK_PREROLL_SEC = 2.0;
 const SEEK_PREROLL_STEPS = Math.round(SEEK_PREROLL_SEC / FIXED_STEP_DT);
-const VERLET_DAMPING = 0.992;
-const CONSTRAINT_ITERS = 3;
+// Real physical gravity acceleration (m/s^2), scaled proportionally to flag width for scale invariance
+const GRAVITY_ACCEL = -9.81;
+// Subtle internal fabric hysteresis damping (air drag itself comes from real relative-velocity aerodynamics)
+const STRUCTURAL_DAMPING = 0.986;
+const CONSTRAINT_ITERS = 5;
 
 function buildConstraintArrays(
   cols: number,
@@ -87,7 +92,7 @@ function buildConstraintArrays(
     constraintA[i] = k.a;
     constraintB[i] = k.b;
     constraintRestLen[i] = k.restLen;
-    constraintStiff[i] = k.kind === 0 ? 1.0 : k.kind === 1 ? 0.98 : 0.3;
+    constraintStiff[i] = k.kind === 0 ? 1.0 : k.kind === 1 ? 0.95 : 0.28;
   }
 
   return {
@@ -127,6 +132,7 @@ function stepPhysicsSubstep(sim: ClothSim, t: number): void {
     pos,
     prev,
     pinned,
+    invMass,
     constraints,
     constraintA,
     constraintB,
@@ -145,7 +151,30 @@ function stepPhysicsSubstep(sim: ClothSim, t: number): void {
   const dt = FIXED_STEP_DT;
   const dt2 = dt * dt;
 
-  // 1. Velocity Verlet integration + gravity and travelling normal-projected wind force
+  // Scale physical accelerations with flag width so small and large flags share the same dynamic feel
+  const clothScale = safeW / REFERENCE_CLOTH_WIDTH;
+  const maxRelSpeed = 28.0 * clothScale;
+  // Real physical gravity (-9.81 m/s^2 scaled for cloth units) gives the unsupported fly end a natural downward drape
+  const gravityY = GRAVITY_ACCEL * clothScale * 0.14;
+
+  // Atmospheric gust envelope (non-repeating layered frequencies representing natural wind gusts & lulls)
+  const gust =
+    1.0 +
+    0.22 * Math.sin(t * 0.71 + phase * 0.9) +
+    0.12 * Math.sin(t * 1.57 + phase * 1.8) +
+    0.05 * Math.sin(t * 2.83 + phase * 2.4);
+  const gustClamped = Math.max(0.65, Math.min(1.38, gust));
+
+  // Real brisk breeze blowing primarily along +X (m/s scaled to cloth units)
+  const baseWindX = 9.4 * gustClamped * clothScale;
+  const poleWakeOmega = 5.1;
+  const wakeK = 6.8 / safeW;
+  const aeroScale = 0.068 / clothScale; // keeps quadratic drag F ~ |v_rel|*v_rel scale-invariant
+  const cDragNormal = 3.0 * aeroScale;
+  const cDragTangent = 1.35 * aeroScale;
+  const poleR = safeH * 0.025;
+
+  // 1. Velocity Verlet integration with real gravity, inertia, spatial wind field & relative-velocity quadratic drag
   for (let r = 0; r <= rows; r++) {
     const vNorm = r * invRows;
     const vCentered = vNorm - 0.5;
@@ -154,14 +183,6 @@ function stepPhysicsSubstep(sim: ClothSim, t: number): void {
 
     const rPrev = r > 0 ? r - 1 : 0;
     const rNext = r < rows ? r + 1 : rows;
-
-    const rawWdx = 1;
-    const rawWdy = 0.05;
-    const rawWdz = 0.35 * Math.sin(t * 2.3 + phase + r * 0.4);
-    const invWindLen = 1 / Math.hypot(rawWdx, rawWdy, rawWdz);
-    const wdx = rawWdx * invWindLen;
-    const wdy = rawWdy * invWindLen;
-    const wdz = rawWdz * invWindLen;
 
     for (let c = 0; c <= cols; c++) {
       const pIdx = rowOff + c;
@@ -180,7 +201,15 @@ function stepPhysicsSubstep(sim: ClothSim, t: number): void {
       const y = pos[i3 + 1];
       const z = pos[i3 + 2];
 
-      // Local grid tangent vectors for aerodynamic normal drag
+      // Real instantaneous vertex velocity (units/sec)
+      const dxStep = x - prev[i3];
+      const dyStep = y - prev[i3 + 1];
+      const dzStep = z - prev[i3 + 2];
+      const velX = dxStep * INV_FIXED_DT;
+      const velY = dyStep * INV_FIXED_DT;
+      const velZ = dzStep * INV_FIXED_DT;
+
+      // Actual surface normal from current deformed cloth neighbors
       const cPrev = c > 0 ? c - 1 : 0;
       const cNext = c < cols ? c + 1 : cols;
       const iU0 = (rowOff + cPrev) * 3;
@@ -210,26 +239,64 @@ function stepPhysicsSubstep(sim: ClothSim, t: number): void {
         nz = 1;
       }
 
-      const u = c * invCols;
-      const windT = t - u * 0.35;
-      const windBase = Math.max(
-        2.4,
-        6.0 +
-          2.5 * Math.sin(windT * 0.6 + phase) +
-          1.2 * Math.sin(windT * 1.9 + phase * 1.7)
-      );
-      const windLocal =
-        windBase * (0.85 + 0.3 * Math.sin(windT * 3.1 + r * 0.5 + phase));
-      const flutter = 0.7 + 0.6 * u * u;
-      const dotNW = nx * wdx + ny * wdy + nz * wdz;
-      const windNormalAccel = windLocal * dotNW * flutter;
-      const ax = windNormalAccel * nx + 0.35 * windLocal;
-      const ay = -4.0 + windNormalAccel * ny;
-      const az = windNormalAccel * nz;
+      // Spatial wind velocity field W(x, y, z, t):
+      // Steady +X breeze + mild vertical updraft gusts + von Karman vortex shedding behind the cylindrical pole
+      const u = Math.max(0, Math.min(1, x / safeW));
+      const wakeEnv = Math.min(1, u * 1.4) * (0.55 + 0.45 * u);
+      const yNorm = y / safeH;
 
-      const nextX = x + (x - prev[i3]) * VERLET_DAMPING + ax * dt2;
-      const nextY = y + (y - prev[i3 + 1]) * VERLET_DAMPING + ay * dt2;
-      const nextZ = z + (z - prev[i3 + 2]) * VERLET_DAMPING + az * dt2;
+      const turbX = 1.2 * clothScale * Math.sin(x * wakeK * 0.75 - t * 3.1 + yNorm * 1.6 + phase);
+      const turbY =
+        (0.95 * Math.sin(x * wakeK * 0.65 - t * 3.5 + yNorm * 1.4 + phase * 1.3) +
+          0.45 * Math.cos(x * wakeK * 1.3 - t * 5.9 - yNorm * 2.2 + phase * 0.7)) *
+        clothScale *
+        wakeEnv;
+      // Alternating vortices shed off the flagpole drive natural travelling cloth flutter through real aerodynamic drag
+      const vortexZ =
+        (5.2 * Math.sin(x * wakeK - t * poleWakeOmega + yNorm * 0.35 + phase) +
+          2.1 * Math.sin(x * wakeK * 1.85 - t * poleWakeOmega * 1.68 - yNorm * 0.8 + phase * 1.7) +
+          0.9 * Math.sin(x * wakeK * 2.9 - t * poleWakeOmega * 2.45 + yNorm * 1.4 + phase * 2.3)) *
+        clothScale *
+        gustClamped *
+        wakeEnv;
+
+      // Subtle atmospheric cross-breeze drift shifts the whole flag organically side-to-side
+      const crossDriftZ =
+        (0.95 * Math.sin(t * 0.93 + phase * 1.1) + 0.45 * Math.sin(t * 1.91 + phase * 2.2)) *
+        clothScale;
+
+      const windX = baseWindX + turbX;
+      const windY = turbY;
+      const windZ = vortexZ + crossDriftZ;
+
+      // Relative air velocity over the moving fabric element: v_rel = W(x, y, z, t) - v_cloth
+      const relX = windX - velX;
+      const relY = windY - velY;
+      const relZ = windZ - velZ;
+      let relSpeed = Math.hypot(relX, relY, relZ);
+      if (relSpeed > maxRelSpeed) {
+        relSpeed = maxRelSpeed;
+      }
+
+      // Quadratic aerodynamic form drag (normal pressure) + skin friction (tangential shear)
+      const vDotN = relX * nx + relY * ny + relZ * nz;
+      const dragN = cDragNormal * relSpeed * vDotN;
+      const dragT = cDragTangent * relSpeed;
+
+      const tanX = relX - vDotN * nx;
+      const tanY = relY - vDotN * ny;
+      const tanZ = relZ - vDotN * nz;
+
+      const invM = invMass[pIdx];
+      // Total acceleration = gravity + (aerodynamic normal pressure + tangential skin friction) * invMass
+      const ax = (dragN * nx + dragT * tanX) * invM;
+      const ay = gravityY + (dragN * ny + dragT * tanY) * invM;
+      const az = (dragN * nz + dragT * tanZ) * invM;
+
+      // Velocity Verlet position step with minimal internal fabric hysteresis damping
+      const nextX = x + dxStep * STRUCTURAL_DAMPING + ax * dt2;
+      const nextY = y + dyStep * STRUCTURAL_DAMPING + ay * dt2;
+      const nextZ = z + dzStep * STRUCTURAL_DAMPING + az * dt2;
 
       prev[i3] = x;
       prev[i3 + 1] = y;
@@ -240,12 +307,22 @@ function stepPhysicsSubstep(sim: ClothSim, t: number): void {
     }
   }
 
-  // 2. Relax structural, diagonal shear, and bending springs to preserve exact cloth rectangle
+  // 2. Inverse-mass-weighted Gauss-Seidel constraint relaxation (alternating sweep eliminates sag bias)
   const numConstraints = constraintA.length;
   for (let iter = 0; iter < CONSTRAINT_ITERS; iter++) {
-    for (let k = 0; k < numConstraints; k++) {
+    const forward = (iter & 1) === 0;
+    const startK = forward ? 0 : numConstraints - 1;
+    const endK = forward ? numConstraints : -1;
+    const stepK = forward ? 1 : -1;
+
+    for (let k = startK; k !== endK; k += stepK) {
       const a = constraintA[k];
       const b = constraintB[k];
+      const wa = invMass[a];
+      const wb = invMass[b];
+      const wSum = wa + wb;
+      if (wSum <= 1e-9) continue;
+
       const ia = a * 3;
       const ib = b * 3;
       const dx = pos[ib] - pos[ia];
@@ -254,34 +331,22 @@ function stepPhysicsSubstep(sim: ClothSim, t: number): void {
       const dist = Math.hypot(dx, dy, dz);
       if (dist < 1e-7) continue;
 
-      const diff = ((dist - constraintRestLen[k]) / dist) * constraintStiff[k];
-      const pinA = pinned[a];
-      const pinB = pinned[b];
-      if (pinA && pinB) continue;
-
-      if (pinA) {
-        pos[ib] -= dx * diff;
-        pos[ib + 1] -= dy * diff;
-        pos[ib + 2] -= dz * diff;
-      } else if (pinB) {
-        pos[ia] += dx * diff;
-        pos[ia + 1] += dy * diff;
-        pos[ia + 2] += dz * diff;
-      } else {
-        const half = diff * 0.5;
-        const cx = dx * half;
-        const cy = dy * half;
-        const cz = dz * half;
-        pos[ia] += cx;
-        pos[ia + 1] += cy;
-        pos[ia + 2] += cz;
-        pos[ib] -= cx;
-        pos[ib + 1] -= cy;
-        pos[ib + 2] -= cz;
+      const corr = ((dist - constraintRestLen[k]) / dist) * (constraintStiff[k] / wSum);
+      if (wa > 0) {
+        const fa = wa * corr;
+        pos[ia] += dx * fa;
+        pos[ia + 1] += dy * fa;
+        pos[ia + 2] += dz * fa;
+      }
+      if (wb > 0) {
+        const fb = wb * corr;
+        pos[ib] -= dx * fb;
+        pos[ib + 1] -= dy * fb;
+        pos[ib + 2] -= dz * fb;
       }
     }
 
-    // Keep hoist column strictly pinned and prevent vertices from passing behind the pole
+    // Enforce hoist pinning and solid cylindrical flagpole collision so cloth wraps outside the pole
     for (let r = 0; r <= rows; r++) {
       const restY = (r * invRows - 0.5) * safeH;
       const rowOff = r * stride;
@@ -292,51 +357,67 @@ function stepPhysicsSubstep(sim: ClothSim, t: number): void {
 
       for (let c = 1; c <= cols; c++) {
         const pi = (rowOff + c) * 3;
-        if (pos[pi] < 0) {
-          pos[pi] = 0;
+        const px = pos[pi];
+        const pz = pos[pi + 2];
+        if (px < poleR) {
+          const rad = Math.hypot(px, pz);
+          if (px < 0) {
+            pos[pi] = 0;
+          }
+          if (rad < poleR && rad > 1e-5) {
+            const push = poleR / rad;
+            pos[pi] = Math.max(0, px * push);
+            pos[pi + 2] = pz * push;
+          }
         }
       }
     }
   }
 
-  // 3. Stretch limit: pull back any structural edge longer than 1.06 * rest length
-  for (let k = 0; k < numConstraints; k++) {
-    if (constraints[k].kind !== 0) continue;
-    const a = constraintA[k];
-    const b = constraintB[k];
-    const maxLen = constraintRestLen[k] * 1.06;
-    const ia = a * 3;
-    const ib = b * 3;
-    const dx = pos[ib] - pos[ia];
-    const dy = pos[ib + 1] - pos[ia + 1];
-    const dz = pos[ib + 2] - pos[ia + 2];
-    const dist = Math.hypot(dx, dy, dz);
-    if (dist <= maxLen || dist < 1e-7) continue;
+  // 3. Inextensible woven cloth stretch limit (four alternating sweeps keep fabric length accurate without rubber creep)
+  for (let pass = 0; pass < 4; pass++) {
+    const forward = (pass & 1) === 0;
+    const startK = forward ? 0 : numConstraints - 1;
+    const endK = forward ? numConstraints : -1;
+    const stepK = forward ? 1 : -1;
+    for (let k = startK; k !== endK; k += stepK) {
+      if (constraints[k].kind !== 0) continue;
+      const a = constraintA[k];
+      const b = constraintB[k];
+      const maxLen = constraintRestLen[k] * 1.015;
+      const ia = a * 3;
+      const ib = b * 3;
+      const dx = pos[ib] - pos[ia];
+      const dy = pos[ib + 1] - pos[ia + 1];
+      const dz = pos[ib + 2] - pos[ia + 2];
+      const dist = Math.hypot(dx, dy, dz);
+      if (dist <= maxLen || dist < 1e-7) continue;
 
-    const pinA = pinned[a];
-    const pinB = pinned[b];
-    if (pinA && pinB) continue;
+      const pinA = pinned[a];
+      const pinB = pinned[b];
+      if (pinA && pinB) continue;
 
-    const corr = (dist - maxLen) / dist;
-    if (pinA) {
-      pos[ib] -= dx * corr;
-      pos[ib + 1] -= dy * corr;
-      pos[ib + 2] -= dz * corr;
-    } else if (pinB) {
-      pos[ia] += dx * corr;
-      pos[ia + 1] += dy * corr;
-      pos[ia + 2] += dz * corr;
-    } else {
-      const half = corr * 0.5;
-      const cx = dx * half;
-      const cy = dy * half;
-      const cz = dz * half;
-      pos[ia] += cx;
-      pos[ia + 1] += cy;
-      pos[ia + 2] += cz;
-      pos[ib] -= cx;
-      pos[ib + 1] -= cy;
-      pos[ib + 2] -= cz;
+      const corr = (dist - maxLen) / dist;
+      if (pinA) {
+        pos[ib] -= dx * corr;
+        pos[ib + 1] -= dy * corr;
+        pos[ib + 2] -= dz * corr;
+      } else if (pinB) {
+        pos[ia] += dx * corr;
+        pos[ia + 1] += dy * corr;
+        pos[ia + 2] += dz * corr;
+      } else {
+        const half = corr * 0.5;
+        const cx = dx * half;
+        const cy = dy * half;
+        const cz = dz * half;
+        pos[ia] += cx;
+        pos[ia + 1] += cy;
+        pos[ia + 2] += cz;
+        pos[ib] -= cx;
+        pos[ib + 1] -= cy;
+        pos[ib + 2] -= cz;
+      }
     }
   }
 }
@@ -390,30 +471,36 @@ function updateClothNormals(sim: ClothSim): void {
 function updateClothFoldColors(sim: ClothSim): void {
   const { cols, rows, pos, width, geometry } = sim;
   const colorAttr = geometry.attributes.color as THREE.BufferAttribute | undefined;
+  const normalAttr = geometry.attributes.normal as THREE.BufferAttribute | undefined;
   const colors = colorAttr ? (colorAttr.array as Float32Array) : null;
-  if (!colors) return;
+  const norms = normalAttr ? (normalAttr.array as Float32Array) : null;
+  if (!colors || !norms) return;
 
   const stride = cols + 1;
-  const denom = Math.max(1e-6, 0.035 * width);
+  const denom = Math.max(1e-6, 0.032 * width);
   const invCols = 1 / cols;
 
+  // Real 3D normal-projected mean curvature ambient occlusion (concave folds darken regardless of orientation)
   for (let r = 1; r < rows; r++) {
     const rowOff = r * stride;
     const prevRowOff = (r - 1) * stride;
     const nextRowOff = (r + 1) * stride;
     for (let c = 1; c < cols; c++) {
       const i3 = (rowOff + c) * 3;
-      const z = pos[i3 + 2];
-      const lap =
-        z -
-        0.25 *
-          (pos[(rowOff + c - 1) * 3 + 2] +
-            pos[(rowOff + c + 1) * 3 + 2] +
-            pos[(prevRowOff + c) * 3 + 2] +
-            pos[(nextRowOff + c) * 3 + 2]);
-      const ao = Math.min(1, Math.max(0, Math.abs(lap) / denom));
+      const iL = (rowOff + c - 1) * 3;
+      const iR = (rowOff + c + 1) * 3;
+      const iD = (prevRowOff + c) * 3;
+      const iU = (nextRowOff + c) * 3;
+      const lx = pos[i3] - 0.25 * (pos[iL] + pos[iR] + pos[iD] + pos[iU]);
+      const ly = pos[i3 + 1] - 0.25 * (pos[iL + 1] + pos[iR + 1] + pos[iD + 1] + pos[iU + 1]);
+      const lz = pos[i3 + 2] - 0.25 * (pos[iL + 2] + pos[iR + 2] + pos[iD + 2] + pos[iU + 2]);
+      const curvature = lx * norms[i3] + ly * norms[i3 + 1] + lz * norms[i3 + 2];
+      const normK = Math.max(-1, Math.min(1, curvature / denom));
+      const valleyDark = normK < 0 ? -normK * 0.28 : 0;
+      const crestLift = normK > 0 ? normK * 0.06 : 0;
+      const creaseAo = Math.min(1, Math.hypot(lx, ly, lz) / denom) * 0.14;
       const u = c * invCols;
-      const shade = (1 - 0.55 * ao) * (0.88 + 0.12 * u);
+      const shade = Math.max(0.56, Math.min(1.05, (1 - valleyDark - creaseAo + crestLift) * (0.91 + 0.09 * u)));
       colors[i3] = shade;
       colors[i3 + 1] = shade;
       colors[i3 + 2] = shade;
@@ -470,11 +557,13 @@ export function createFlagClothSim(
   const prev = new Float32Array(numVerts * 3);
   const normals = new Float32Array(numVerts * 3);
   const pinned = new Uint8Array(numVerts);
+  const invMass = new Float32Array(numVerts);
   const uvs = new Float32Array(numVerts * 2);
 
   for (let r = 0; r <= safeRows; r++) {
     const vNorm = r / safeRows; // 0 = bottom, 1 = top
     const y = (vNorm - 0.5) * safeH;
+    const isEdgeV = r === 0 || r === safeRows;
     for (let c = 0; c <= safeCols; c++) {
       const uNorm = c / safeCols; // 0 = hoist (pinned), 1 = fly edge
       const idx = r * (safeCols + 1) + c;
@@ -488,7 +577,14 @@ export function createFlagClothSim(
       normals[idx * 3 + 2] = 1;
       uvs[idx * 2] = uNorm;
       uvs[idx * 2 + 1] = vNorm;
-      if (c === 0) pinned[idx] = 1;
+      if (c === 0) {
+        pinned[idx] = 1;
+        invMass[idx] = 0;
+      } else {
+        // Real vertex mass weighting: free edge hems carry slightly less inertia so fly corners respond crisply
+        const isFlyEdge = c === safeCols;
+        invMass[idx] = isEdgeV && isFlyEdge ? 1.15 : isEdgeV || isFlyEdge ? 1.07 : 1.0;
+      }
     }
   }
 
@@ -521,6 +617,7 @@ export function createFlagClothSim(
     pos,
     prev,
     pinned,
+    invMass,
     constraints: built.constraints,
     constraintA: built.constraintA,
     constraintB: built.constraintB,

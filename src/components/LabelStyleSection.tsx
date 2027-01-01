@@ -3,6 +3,7 @@ import { Type } from 'lucide-react';
 import type {
   InfoCardCorner,
   PillarLabelLayoutId,
+  TextBackgroundStyleId,
   TextStyleId,
   VideoTemplateConfig,
 } from '../types/template';
@@ -11,12 +12,15 @@ import {
   DEFAULT_INFO_CARD_ENABLED,
   DEFAULT_PILLAR_LABEL_LAYOUT,
   DEFAULT_SHOW_VERIFIED_BADGE,
+  DEFAULT_TEXT_BACKGROUND_STYLE,
   DEFAULT_TEXT_STYLE,
   INFO_CARD_CORNER_OPTIONS,
   normalizeInfoCardCorner,
   normalizePillarLabelLayout,
   PILLAR_LABEL_LAYOUT_OPTIONS,
+  resolveTextBackgroundSettings,
   resolveTextStyleSettings,
+  TEXT_BACKGROUND_OPTIONS,
   TEXT_STYLE_OPTIONS,
 } from '../engine/pillarLabels';
 
@@ -38,6 +42,10 @@ export const LabelStyleSection: React.FC<LabelStyleSectionProps> = ({
   const bevelId = useId();
   const shadowId = useId();
   const outlineThickId = useId();
+  const textBgStyleId = useId();
+  const textBgOpacityId = useId();
+  const textBgPaddingId = useId();
+  const textBgRadiusId = useId();
   const infoToggleId = useId();
   const verifiedToggleId = useId();
 
@@ -48,6 +56,7 @@ export const LabelStyleSection: React.FC<LabelStyleSectionProps> = ({
   const infoCardCorner: InfoCardCorner = normalizeInfoCardCorner(config.infoCardCorner);
   const showVerifiedBadge = Boolean(config.showVerifiedBadge ?? DEFAULT_SHOW_VERIFIED_BADGE);
   const textCfg = resolveTextStyleSettings(config);
+  const textBgCfg = resolveTextBackgroundSettings(config);
 
   const hasTextCustomizations =
     textCfg.style !== DEFAULT_TEXT_STYLE ||
@@ -62,7 +71,13 @@ export const LabelStyleSection: React.FC<LabelStyleSectionProps> = ({
     config.textRoughness !== undefined ||
     config.textBevelSize !== undefined ||
     config.textShadowStrength !== undefined ||
-    config.textOutlineThickness !== undefined;
+    config.textOutlineThickness !== undefined ||
+    textBgCfg.style !== DEFAULT_TEXT_BACKGROUND_STYLE ||
+    textBgCfg.hasCustomColor ||
+    textBgCfg.hasCustomBorderColor ||
+    config.textBackgroundOpacity !== undefined ||
+    config.textBackgroundPadding !== undefined ||
+    config.textBackgroundRadius !== undefined;
 
   const isDirty =
     labelLayout !== DEFAULT_PILLAR_LABEL_LAYOUT ||
@@ -266,6 +281,12 @@ export const LabelStyleSection: React.FC<LabelStyleSectionProps> = ({
                 textBevelSize: undefined,
                 textShadowStrength: undefined,
                 textOutlineThickness: undefined,
+                textBackgroundStyle: DEFAULT_TEXT_BACKGROUND_STYLE,
+                textBackgroundColor: undefined,
+                textBackgroundBorderColor: undefined,
+                textBackgroundOpacity: undefined,
+                textBackgroundPadding: undefined,
+                textBackgroundRadius: undefined,
               })
             }
             className="text-[10px] text-zinc-400 hover:text-white px-1.5 py-0.5 rounded border border-zinc-800 bg-[#09090b]"
@@ -414,6 +435,179 @@ export const LabelStyleSection: React.FC<LabelStyleSectionProps> = ({
             );
           })}
         </div>
+      </div>
+
+      <div
+        className="border border-zinc-800/80 rounded-lg p-2.5 bg-[#09090b]/60 flex flex-col gap-2.5"
+        data-testid="text-background-controls"
+      >
+        <div>
+          <label htmlFor={textBgStyleId} className="text-zinc-400 font-medium block mb-1">
+            Text background
+          </label>
+          <select
+            id={textBgStyleId}
+            data-testid="text-background-style-select"
+            value={textBgCfg.style}
+            onChange={(e) =>
+              onPatchConfig({
+                textBackgroundStyle: e.target.value as TextBackgroundStyleId,
+                textBackgroundOpacity: undefined,
+                textBackgroundPadding: undefined,
+                textBackgroundRadius: undefined,
+              })
+            }
+            className="w-full bg-[#09090b] border border-zinc-800 rounded-lg px-2.5 py-1.5 text-zinc-100 focus:outline-none focus:border-zinc-500"
+          >
+            {TEXT_BACKGROUND_OPTIONS.map((opt) => (
+              <option key={opt.id} value={opt.id}>
+                {opt.label}
+              </option>
+            ))}
+          </select>
+        </div>
+
+        {textBgCfg.enabled && (
+          <>
+            <div className="flex flex-col gap-1.5 border-t border-zinc-800/70 pt-2">
+              <div className="flex items-center justify-between gap-2 text-[11px]">
+                <span className="text-zinc-300">Background colour</span>
+                <div className="flex items-center gap-1.5">
+                  <input
+                    type="color"
+                    aria-label="Text background colour"
+                    data-testid="text-bg-color-picker"
+                    value={textBgCfg.color}
+                    onChange={(e) => onPatchConfig({ textBackgroundColor: e.target.value })}
+                    className="w-7 h-6 rounded border border-zinc-800 bg-[#09090b] cursor-pointer p-0.5"
+                  />
+                  <button
+                    type="button"
+                    data-testid="text-bg-color-reset"
+                    disabled={!textBgCfg.hasCustomColor}
+                    onClick={() => onPatchConfig({ textBackgroundColor: undefined })}
+                    className={`text-[10px] px-1.5 py-0.5 rounded border ${
+                      textBgCfg.hasCustomColor
+                        ? 'border-zinc-700 text-zinc-200 hover:text-white bg-zinc-900 cursor-pointer'
+                        : 'border-zinc-800/60 text-zinc-600 bg-transparent cursor-default'
+                    }`}
+                  >
+                    Reset
+                  </button>
+                </div>
+              </div>
+
+              {(textBgCfg.style === 'boxed' ||
+                textBgCfg.style === 'translucent' ||
+                textBgCfg.style === 'banner') && (
+                <div className="flex items-center justify-between gap-2 text-[11px]">
+                  <span className="text-zinc-300">
+                    {textBgCfg.style === 'banner' ? 'Accent lines' : 'Border colour'}
+                  </span>
+                  <div className="flex items-center gap-1.5">
+                    <input
+                      type="color"
+                      aria-label="Text background border colour"
+                      data-testid="text-bg-border-color-picker"
+                      value={textBgCfg.borderColor}
+                      onChange={(e) => onPatchConfig({ textBackgroundBorderColor: e.target.value })}
+                      className="w-7 h-6 rounded border border-zinc-800 bg-[#09090b] cursor-pointer p-0.5"
+                    />
+                    <button
+                      type="button"
+                      data-testid="text-bg-border-color-reset"
+                      disabled={!textBgCfg.hasCustomBorderColor}
+                      onClick={() => onPatchConfig({ textBackgroundBorderColor: undefined })}
+                      className={`text-[10px] px-1.5 py-0.5 rounded border ${
+                        textBgCfg.hasCustomBorderColor
+                          ? 'border-zinc-700 text-zinc-200 hover:text-white bg-zinc-900 cursor-pointer'
+                          : 'border-zinc-800/60 text-zinc-600 bg-transparent cursor-default'
+                      }`}
+                    >
+                      Reset
+                    </button>
+                  </div>
+                </div>
+              )}
+            </div>
+
+            <div className="flex flex-col gap-2 border-t border-zinc-800/70 pt-2">
+              <div>
+                <div className="flex items-center justify-between text-[11px] mb-0.5">
+                  <label htmlFor={textBgOpacityId} className="text-zinc-300 font-medium">
+                    Opacity
+                  </label>
+                  <span className="text-zinc-200 font-semibold tabular-nums">
+                    {Math.round(textBgCfg.opacity * 100)}%
+                  </span>
+                </div>
+                <input
+                  id={textBgOpacityId}
+                  data-testid="text-bg-opacity-slider"
+                  type="range"
+                  min={10}
+                  max={100}
+                  step={1}
+                  value={Math.round(textBgCfg.opacity * 100)}
+                  onChange={(e) =>
+                    onPatchConfig({ textBackgroundOpacity: parseInt(e.target.value, 10) / 100 })
+                  }
+                  className="w-full accent-[#d4af37] cursor-pointer"
+                />
+              </div>
+
+              <div>
+                <div className="flex items-center justify-between text-[11px] mb-0.5">
+                  <label htmlFor={textBgPaddingId} className="text-zinc-300 font-medium">
+                    Padding
+                  </label>
+                  <span className="text-zinc-200 font-semibold tabular-nums">
+                    {Math.round(textBgCfg.padding * 100)}%
+                  </span>
+                </div>
+                <input
+                  id={textBgPaddingId}
+                  data-testid="text-bg-padding-slider"
+                  type="range"
+                  min={0}
+                  max={100}
+                  step={1}
+                  value={Math.round(textBgCfg.padding * 100)}
+                  onChange={(e) =>
+                    onPatchConfig({ textBackgroundPadding: parseInt(e.target.value, 10) / 100 })
+                  }
+                  className="w-full accent-[#d4af37] cursor-pointer"
+                />
+              </div>
+
+              {textBgCfg.style !== 'banner' && textBgCfg.style !== 'gradient' && (
+                <div>
+                  <div className="flex items-center justify-between text-[11px] mb-0.5">
+                    <label htmlFor={textBgRadiusId} className="text-zinc-300 font-medium">
+                      Corner radius
+                    </label>
+                    <span className="text-zinc-200 font-semibold tabular-nums">
+                      {Math.round(textBgCfg.radius * 100)}%
+                    </span>
+                  </div>
+                  <input
+                    id={textBgRadiusId}
+                    data-testid="text-bg-radius-slider"
+                    type="range"
+                    min={0}
+                    max={100}
+                    step={1}
+                    value={Math.round(textBgCfg.radius * 100)}
+                    onChange={(e) =>
+                      onPatchConfig({ textBackgroundRadius: parseInt(e.target.value, 10) / 100 })
+                    }
+                    className="w-full accent-[#d4af37] cursor-pointer"
+                  />
+                </div>
+              )}
+            </div>
+          </>
+        )}
       </div>
 
       <div className="flex items-center justify-between gap-2">

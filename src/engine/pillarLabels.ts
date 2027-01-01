@@ -2,6 +2,7 @@ import type {
   InfoCardCorner,
   PillarLabelLayoutId,
   RankingItem,
+  TextBackgroundStyleId,
   TextStyleId,
   TimelineInfo,
   VideoTemplateConfig,
@@ -369,6 +370,131 @@ export function deriveContrastingPillarTextColor(
     fillHex: rgbTupleToHex(fill[0], fill[1], fill[2]),
     edgeHex: rgbTupleToHex(edge[0], edge[1], edge[2]),
     innerRimHex: rgbTupleToHex(edge[0], edge[1], edge[2]),
+  };
+}
+
+export interface TextBackgroundPresetDefaults {
+  color: string;
+  borderColor: string;
+  opacity: number;
+  padding: number;
+  radius: number;
+}
+
+export const DEFAULT_TEXT_BACKGROUND_STYLE: TextBackgroundStyleId = 'none';
+
+export const TEXT_BACKGROUND_OPTIONS: readonly { id: TextBackgroundStyleId; label: string }[] = [
+  { id: 'none', label: 'Transparent (None)' },
+  { id: 'translucent', label: 'Frosted Glass' },
+  { id: 'solid', label: 'Solid Panel' },
+  { id: 'boxed', label: 'Boxed Border' },
+  { id: 'perLine', label: 'Per-Line Pills' },
+  { id: 'banner', label: 'Full-Width Banner' },
+  { id: 'gradient', label: 'Gradient Fade' },
+];
+
+export const TEXT_BACKGROUND_DEFAULTS: Record<TextBackgroundStyleId, TextBackgroundPresetDefaults> = {
+  none: {
+    color: '#09090b',
+    borderColor: '#ffffff',
+    opacity: 0.78,
+    padding: 0.45,
+    radius: 0.4,
+  },
+  translucent: {
+    color: '#0f172a',
+    borderColor: '#e2e8f0',
+    opacity: 0.56,
+    padding: 0.48,
+    radius: 0.45,
+  },
+  solid: {
+    color: '#09090b',
+    borderColor: '#3f3f46',
+    opacity: 0.94,
+    padding: 0.45,
+    radius: 0.35,
+  },
+  boxed: {
+    color: '#09090b',
+    borderColor: '#ffd21f',
+    opacity: 0.76,
+    padding: 0.5,
+    radius: 0.25,
+  },
+  perLine: {
+    color: '#09090b',
+    borderColor: '#ffffff',
+    opacity: 0.84,
+    padding: 0.42,
+    radius: 0.65,
+  },
+  banner: {
+    color: '#09090b',
+    borderColor: '#ffd21f',
+    opacity: 0.86,
+    padding: 0.42,
+    radius: 0,
+  },
+  gradient: {
+    color: '#09090b',
+    borderColor: '#ffffff',
+    opacity: 0.9,
+    padding: 0.5,
+    radius: 0,
+  },
+};
+
+export function normalizeTextBackgroundStyle(val?: string): TextBackgroundStyleId {
+  if (
+    val === 'none' ||
+    val === 'translucent' ||
+    val === 'solid' ||
+    val === 'boxed' ||
+    val === 'perLine' ||
+    val === 'banner' ||
+    val === 'gradient'
+  ) {
+    return val;
+  }
+  return DEFAULT_TEXT_BACKGROUND_STYLE;
+}
+
+export interface ResolvedTextBackgroundSettings {
+  style: TextBackgroundStyleId;
+  enabled: boolean;
+  defaults: TextBackgroundPresetDefaults;
+  color: string;
+  borderColor: string;
+  opacity: number;
+  padding: number;
+  radius: number;
+  hasCustomColor: boolean;
+  hasCustomBorderColor: boolean;
+}
+
+export function resolveTextBackgroundSettings(
+  config: Partial<VideoTemplateConfig>
+): ResolvedTextBackgroundSettings {
+  const style = normalizeTextBackgroundStyle(config.textBackgroundStyle);
+  const defaults = TEXT_BACKGROUND_DEFAULTS[style];
+  const hasCustomColor =
+    typeof config.textBackgroundColor === 'string' &&
+    /^#[0-9a-f]{6}$/i.test(config.textBackgroundColor.trim());
+  const hasCustomBorderColor =
+    typeof config.textBackgroundBorderColor === 'string' &&
+    /^#[0-9a-f]{6}$/i.test(config.textBackgroundBorderColor.trim());
+  return {
+    style,
+    enabled: style !== 'none',
+    defaults,
+    color: normalizeHexColor(config.textBackgroundColor, defaults.color),
+    borderColor: normalizeHexColor(config.textBackgroundBorderColor, defaults.borderColor),
+    opacity: clampNum(config.textBackgroundOpacity ?? defaults.opacity, 0.1, 1),
+    padding: clampNum(config.textBackgroundPadding ?? defaults.padding, 0, 1),
+    radius: clampNum(config.textBackgroundRadius ?? defaults.radius, 0, 1),
+    hasCustomColor,
+    hasCustomBorderColor,
   };
 }
 

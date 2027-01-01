@@ -8,6 +8,17 @@ export const DEFAULT_BACK_ROW_SCALE_BOOST = 1.0;
 export const DEFAULT_ROW_SPLIT_MODE: RowSplitMode = 'split';
 export const DEFAULT_ROW_SPLIT_RATIO = 0.5;
 export const DEFAULT_ROWS_FOLLOW_RANK_DIRECTION = true;
+export const DEFAULT_SPIRAL_TURNS = 2.0;
+export const DEFAULT_SPIRAL_TIGHTNESS = 1.0;
+export const DEFAULT_CANYON_CORRIDOR_WIDTH = 1.6;
+export const DEFAULT_FAN_CURVE_RADIUS = 32;
+export const DEFAULT_FAN_DEPTH_STAGGER = 0.6;
+export const DEFAULT_DIAG_ANGLE = 35;
+export const DEFAULT_DIAG_STEP_DISTANCE = 1.15;
+export const DEFAULT_RIVER_AMPLITUDE = 6.0;
+export const DEFAULT_RIVER_WAVE_LENGTH = 32.0;
+export const DEFAULT_GRID_COLUMNS = 5;
+export const DEFAULT_GRID_ROW_SPACING = 1.2;
 
 export const LEGACY_PILLARS_PER_ROW = 10;
 export const LEGACY_PILLAR_COL_SPACING = 5.8;
@@ -43,6 +54,23 @@ export interface PillarPlacementOptions {
   rowSplitRatio?: number;
   rowsFollowRankDirection?: boolean;
   unitCubeSide?: number;
+  spiralTurns?: number;
+  spiralTightness?: number;
+  canyonCorridorWidth?: number;
+  fanCurveRadius?: number;
+  fanDepthStagger?: number;
+  diagAngle?: number;
+  diagStepDistance?: number;
+  riverAmplitude?: number;
+  riverWaveLength?: number;
+  gridColumns?: number;
+  gridRowSpacing?: number;
+}
+
+export interface LayoutGuidePoint {
+  x: number;
+  y: number;
+  z: number;
 }
 
 export interface ResolvedPillarLayoutSettings {
@@ -55,6 +83,17 @@ export interface ResolvedPillarLayoutSettings {
   rowSplitMode: RowSplitMode;
   rowSplitRatio: number;
   rowsFollowRankDirection: boolean;
+  spiralTurns: number;
+  spiralTightness: number;
+  canyonCorridorWidth: number;
+  fanCurveRadius: number;
+  fanDepthStagger: number;
+  diagAngle: number;
+  diagStepDistance: number;
+  riverAmplitude: number;
+  riverWaveLength: number;
+  gridColumns: number;
+  gridRowSpacing: number;
 }
 
 export interface ReferenceCubePlacement {
@@ -125,6 +164,8 @@ export function resolvePillarLayoutSettings(
       : isMultiRowGridLayout(layout)
         ? DEFAULT_ROWS_FOLLOW_RANK_DIRECTION
         : false;
+  const numOpt = (v: unknown, def: number, lo: number, hi: number) =>
+    typeof v === 'number' && Number.isFinite(v) ? clampLocal(v, lo, hi) : def;
 
   return {
     layout,
@@ -136,6 +177,17 @@ export function resolvePillarLayoutSettings(
     rowSplitMode,
     rowSplitRatio,
     rowsFollowRankDirection,
+    spiralTurns: numOpt(config?.spiralTurns, DEFAULT_SPIRAL_TURNS, 1.0, 4.0),
+    spiralTightness: numOpt(config?.spiralTightness, DEFAULT_SPIRAL_TIGHTNESS, 0.5, 2.0),
+    canyonCorridorWidth: numOpt(config?.canyonCorridorWidth, DEFAULT_CANYON_CORRIDOR_WIDTH, 0.8, 4.0),
+    fanCurveRadius: numOpt(config?.fanCurveRadius, DEFAULT_FAN_CURVE_RADIUS, 12, 80),
+    fanDepthStagger: numOpt(config?.fanDepthStagger, DEFAULT_FAN_DEPTH_STAGGER, 0, 2.0),
+    diagAngle: numOpt(config?.diagAngle, DEFAULT_DIAG_ANGLE, 10, 75),
+    diagStepDistance: numOpt(config?.diagStepDistance, DEFAULT_DIAG_STEP_DISTANCE, 0.5, 3.0),
+    riverAmplitude: numOpt(config?.riverAmplitude, DEFAULT_RIVER_AMPLITUDE, 0, 24),
+    riverWaveLength: numOpt(config?.riverWaveLength, DEFAULT_RIVER_WAVE_LENGTH, 12, 80),
+    gridColumns: Math.round(numOpt(config?.gridColumns, DEFAULT_GRID_COLUMNS, 2, 12)),
+    gridRowSpacing: numOpt(config?.gridRowSpacing, DEFAULT_GRID_ROW_SPACING, 0.5, 3.0),
   };
 }
 
@@ -154,7 +206,152 @@ export function buildPlacementOptionsFromConfig(
     rowSplitRatio: resolved.rowSplitRatio,
     rowsFollowRankDirection: resolved.rowsFollowRankDirection,
     unitCubeSide: config.unitCubeSide,
+    spiralTurns: resolved.spiralTurns,
+    spiralTightness: resolved.spiralTightness,
+    canyonCorridorWidth: resolved.canyonCorridorWidth,
+    fanCurveRadius: resolved.fanCurveRadius,
+    fanDepthStagger: resolved.fanDepthStagger,
+    diagAngle: resolved.diagAngle,
+    diagStepDistance: resolved.diagStepDistance,
+    riverAmplitude: resolved.riverAmplitude,
+    riverWaveLength: resolved.riverWaveLength,
+    gridColumns: resolved.gridColumns,
+    gridRowSpacing: resolved.gridRowSpacing,
   };
+}
+
+export function resolveSmartAutoLayout(dims: readonly PillarDimensionsLike[]): CameraLayout {
+  const n = dims.length;
+  if (n === 0) return 'singleRow';
+  let minH = Infinity;
+  let maxH = 0;
+  for (const d of dims) {
+    const h = Math.max(0.05, d.height);
+    if (h < minH) minH = h;
+    if (h > maxH) maxH = h;
+  }
+  const spread = minH < Infinity ? maxH / minH : 1;
+  if (n <= 8) return spread >= 4.0 ? 'podiumFan' : 'singleRow';
+  if (n <= 12) return spread >= 3.0 ? 'podiumFan' : 'canyonAvenue';
+  if (n <= 24) return spread >= 5.0 ? 'twoRows' : 'canyonAvenue';
+  if (n <= 29) return spread >= 5.0 ? 'twoRows' : 'sCurveRiver';
+  return spread >= 5.0 ? 'sCurveRiver' : 'cityGrid';
+}
+
+export function isCinematicLayout(layout: CameraLayout): boolean {
+  return (
+    layout === 'spiralInward' ||
+    layout === 'canyonAvenue' ||
+    layout === 'podiumFan' ||
+    layout === 'diagonalStaircase' ||
+    layout === 'sCurveRiver' ||
+    layout === 'cityGrid' ||
+    layout === 'smartAuto'
+  );
+}
+
+/** Exact oriented-rectangle (OBB) edge-to-edge clearance in XZ using 4-axis SAT. */
+function computeObbClearGap(
+  ai: { x: number; z: number; rotY: number; hw: number; hd: number },
+  bi: { x: number; z: number; rotY: number; hw: number; hd: number }
+): { clear: number; nx: number; nz: number } {
+  const ca = Math.cos(ai.rotY);
+  const sa = Math.sin(ai.rotY);
+  const cb = Math.cos(bi.rotY);
+  const sb = Math.sin(bi.rotY);
+  const axes: [number, number][] = [
+    [ca, -sa],
+    [sa, ca],
+    [cb, -sb],
+    [sb, cb],
+  ];
+  const dx = bi.x - ai.x;
+  const dz = bi.z - ai.z;
+
+  let maxSep = -Infinity;
+  let bestNx = 1;
+  let bestNz = 0;
+  let sqPositive = 0;
+  let anyPos = false;
+
+  for (const [ax, az] of axes) {
+    const centerDist = Math.abs(dx * ax + dz * az);
+    const ra =
+      ai.hw * Math.abs(ca * ax - sa * az) + ai.hd * Math.abs(sa * ax + ca * az);
+    const rb =
+      bi.hw * Math.abs(cb * ax - sb * az) + bi.hd * Math.abs(sb * ax + cb * az);
+    const sep = centerDist - (ra + rb);
+    if (sep > 0) {
+      anyPos = true;
+      sqPositive += sep * sep;
+    }
+    if (sep > maxSep) {
+      maxSep = sep;
+      const sign = dx * ax + dz * az >= 0 ? 1 : -1;
+      bestNx = ax * sign;
+      bestNz = az * sign;
+    }
+  }
+  return {
+    clear: anyPos ? Math.max(maxSep, Math.sqrt(sqPositive)) : maxSep,
+    nx: bestNx,
+    nz: bestNz,
+  };
+}
+
+function enforceNonOverlappingObb(
+  dims: readonly PillarDimensionsLike[],
+  placements: PillarPlacement[],
+  minGap: number,
+  fixedIndex = -1
+): void {
+  const n = placements.length;
+  for (let iter = 0; iter < 18; iter++) {
+    let moved = false;
+    for (let i = 0; i < n; i++) {
+      const pi = placements[i];
+      const biScale = pi.scaleBoost ?? 1;
+      const ai = {
+        x: pi.x,
+        z: pi.z,
+        rotY: pi.rotY,
+        hw: dims[i].width * biScale * 0.5,
+        hd: dims[i].depth * biScale * 0.5,
+      };
+      for (let j = i + 1; j < n; j++) {
+        const pj = placements[j];
+        const bjScale = pj.scaleBoost ?? 1;
+        const bi = {
+          x: pj.x,
+          z: pj.z,
+          rotY: pj.rotY,
+          hw: dims[j].width * bjScale * 0.5,
+          hd: dims[j].depth * bjScale * 0.5,
+        };
+        const { clear, nx, nz } = computeObbClearGap(ai, bi);
+        if (clear < minGap) {
+          const push = minGap - clear + 0.01;
+          if (i === fixedIndex) {
+            pj.x += nx * push;
+            pj.z += nz * push;
+          } else if (j === fixedIndex) {
+            pi.x -= nx * push;
+            pi.z -= nz * push;
+          } else {
+            // Keep higher-rank pillars closer to anchor; push earlier (outer) pillars outward
+            pi.x -= nx * push * 0.7;
+            pi.z -= nz * push * 0.7;
+            pj.x += nx * push * 0.3;
+            pj.z += nz * push * 0.3;
+          }
+          ai.x = pi.x;
+          ai.z = pi.z;
+          moved = true;
+        }
+      }
+    }
+    if (!moved) break;
+  }
 }
 
 export function isMacroRowWrapTransition(
@@ -378,10 +575,27 @@ export function computeAllPillarPlacements(
     rowSplitMode: opts.rowSplitMode,
     rowSplitRatio: opts.rowSplitRatio,
     rowsFollowRankDirection: opts.rowsFollowRankDirection,
+    spiralTurns: opts.spiralTurns,
+    spiralTightness: opts.spiralTightness,
+    canyonCorridorWidth: opts.canyonCorridorWidth,
+    fanCurveRadius: opts.fanCurveRadius,
+    fanDepthStagger: opts.fanDepthStagger,
+    diagAngle: opts.diagAngle,
+    diagStepDistance: opts.diagStepDistance,
+    riverAmplitude: opts.riverAmplitude,
+    riverWaveLength: opts.riverWaveLength,
+    gridColumns: opts.gridColumns,
+    gridRowSpacing: opts.gridRowSpacing,
   });
 
   const n = dims.length;
   if (n === 0) return [];
+
+  const effectiveLayout: CameraLayout =
+    layout === 'smartAuto' ? resolveSmartAutoLayout(dims) : layout;
+  if (effectiveLayout !== layout) {
+    return computeAllPillarPlacements(dims, effectiveLayout, opts, panDirectionArg);
+  }
 
   const gapFactor = resolved.pillarGapFactor;
   const baseDir = resolved.panDirection === 'leftToRight' ? 1 : -1;
@@ -415,8 +629,270 @@ export function computeAllPillarPlacements(
     return out;
   }
 
+  // 2b. New Cinematic Layouts (Spiral Inward, Canyon Avenue, Podium Fan, Diagonal Staircase, S-Curve River, City Grid)
+  if (effectiveLayout === 'spiralInward') {
+    const out: PillarPlacement[] = new Array(n);
+    const avgW = dims.reduce((s, d) => s + d.width, 0) / n;
+    const avgD = dims.reduce((s, d) => s + d.depth, 0) / n;
+    const maxW = Math.max(...dims.map((d) => d.width));
+    const maxD = Math.max(...dims.map((d) => d.depth));
+    // #1 alone at the centre
+    out[n - 1] = { x: 0, z: 0, rotY: 0, row: 0, col: n - 1, dir: baseDir, scaleBoost: 1 };
+    const ringClear = Math.max(maxW, maxD) + Math.max(MIN_PILLAR_CLEAR_GAP, gapFactor * Math.max(avgW, avgD));
+    const coilPitch = ringClear * clampLocal(resolved.spiralTightness, 0.5, 2.0);
+    const b = Math.max(ringClear / (Math.PI * 2), coilPitch / (Math.PI * 2));
+    const r0 = Math.max(dims[n - 1].width, dims[n - 1].depth) * 0.5 + ringClear;
+    const targetThetaSpan = resolved.spiralTurns * Math.PI * 2;
+    let theta = 0;
+    for (let i = n - 2; i >= 0; i--) {
+      const r = r0 + b * theta;
+      const wPrev = dims[i + 1].width;
+      const wCurr = dims[i].width;
+      const minStep = 0.5 * (wPrev + wCurr) + Math.max(MIN_PILLAR_CLEAR_GAP, gapFactor * 0.5 * (wPrev + wCurr));
+      const dThetaMin = minStep / Math.max(0.5, Math.hypot(r, b));
+      const dThetaTarget = n > 2 ? targetThetaSpan / (n - 1) : dThetaMin;
+      theta += i === n - 2 ? 0 : Math.max(dThetaMin, dThetaTarget * 0.85);
+      const curR = r0 + b * theta;
+      const ang = baseDir < 0 ? theta : -theta;
+      const x = Math.sin(ang) * curR;
+      const z = Math.cos(ang) * curR;
+      out[i] = {
+        x,
+        z,
+        rotY: Math.atan2(x, z),
+        row: Math.floor(theta / (Math.PI * 2)),
+        col: i,
+        dir: baseDir,
+        scaleBoost: 1,
+      };
+    }
+    enforceNonOverlappingObb(dims, out, MIN_PILLAR_CLEAR_GAP, n - 1);
+    return out;
+  }
+
+  if (effectiveLayout === 'canyonAvenue') {
+    const out: PillarPlacement[] = new Array(n);
+    const avgW = dims.reduce((s, d) => s + d.width, 0) / n;
+    const corridorHalf = Math.max(1.2, 0.5 * resolved.canyonCorridorWidth * avgW);
+    const leftSide: number[] = [];
+    const rightSide: number[] = [];
+    if (resolved.rowSplitMode === 'split') {
+      const leftCount = Math.ceil(n / 2);
+      for (let i = 0; i < n; i++) {
+        if (i < leftCount) leftSide.push(i);
+        else rightSide.push(i);
+      }
+    } else {
+      for (let i = 0; i < n; i++) {
+        if (i % 2 === 0) leftSide.push(i);
+        else rightSide.push(i);
+      }
+    }
+    const placeWall = (bucket: number[], side: -1 | 1, rowIdx: number) => {
+      let curZ = 0;
+      for (let k = 0; k < bucket.length; k++) {
+        const idx = bucket[k];
+        if (k > 0) {
+          const prevIdx = bucket[k - 1];
+          // Rotated ±90° so pillar local width runs along Z
+          const spanPrev = dims[prevIdx].width;
+          const spanCurr = dims[idx].width;
+          const gap = Math.max(MIN_PILLAR_CLEAR_GAP, gapFactor * 0.5 * (spanPrev + spanCurr));
+          curZ -= 0.5 * (spanPrev + spanCurr) + gap;
+        }
+        out[idx] = {
+          x: side * (corridorHalf + dims[idx].depth * 0.5),
+          z: curZ,
+          rotY: side < 0 ? Math.PI * 0.5 : -Math.PI * 0.5,
+          row: rowIdx,
+          col: k,
+          dir: -1,
+          scaleBoost: 1,
+        };
+      }
+    };
+    placeWall(leftSide, -1, 0);
+    placeWall(rightSide, 1, 1);
+    return out;
+  }
+
+  if (effectiveLayout === 'podiumFan') {
+    const out: PillarPlacement[] = new Array(n);
+    const R = Math.max(12, resolved.fanCurveRadius);
+    const stagger = resolved.fanDepthStagger;
+    // #1 at centre back facing viewer (+Z)
+    out[n - 1] = { x: 0, z: 0, rotY: 0, row: 0, col: 0, dir: baseDir, scaleBoost: 1 };
+    let leftArc = 0;
+    let rightArc = 0;
+    let lastLeftIdx = n - 1;
+    let lastRightIdx = n - 1;
+    const maxAngle = 0.44 * Math.PI;
+    let wingRow = 0;
+    for (let step = 1; step < n; step++) {
+      const idx = n - 1 - step;
+      const side = step % 2 === 1 ? -1 : 1;
+      const prevIdx = side < 0 ? lastLeftIdx : lastRightIdx;
+      const prevArc = side < 0 ? leftArc : rightArc;
+      const wPrev = dims[prevIdx].width;
+      const wCurr = dims[idx].width;
+      const gap = Math.max(MIN_PILLAR_CLEAR_GAP, gapFactor * 0.5 * (wPrev + wCurr));
+      const arcStep = 0.5 * (wPrev + wCurr) + gap;
+      const nextArc = prevArc + arcStep;
+      const tier = Math.ceil(step / 2);
+      const rawAng = nextArc / R;
+      let x: number;
+      let z: number;
+      if (rawAng <= maxAngle) {
+        x = side * R * Math.sin(rawAng);
+        z = R * (1 - Math.cos(rawAng)) + tier * stagger;
+      } else {
+        const extra = (rawAng - maxAngle) * R;
+        x = side * (R * Math.sin(maxAngle) + Math.cos(maxAngle) * extra);
+        z = R * (1 - Math.cos(maxAngle)) + Math.sin(maxAngle) * extra + tier * stagger;
+        wingRow = Math.max(wingRow, 1);
+      }
+      const rotY = Math.atan2(-x, Math.max(2, R * 1.15 - z));
+      out[idx] = { x, z, rotY, row: wingRow, col: tier, dir: side, scaleBoost: 1 };
+      if (side < 0) {
+        leftArc = nextArc;
+        lastLeftIdx = idx;
+      } else {
+        rightArc = nextArc;
+        lastRightIdx = idx;
+      }
+    }
+    enforceNonOverlappingObb(dims, out, MIN_PILLAR_CLEAR_GAP, n - 1);
+    return out;
+  }
+
+  if (effectiveLayout === 'diagonalStaircase') {
+    const out: PillarPlacement[] = new Array(n);
+    const rad = (clampLocal(resolved.diagAngle, 10, 75) * Math.PI) / 180;
+    const ux = baseDir * Math.cos(rad);
+    const uz = -Math.sin(rad);
+    const rotY = Math.atan2(baseDir * Math.sin(rad), Math.cos(rad));
+    let curX = 0;
+    let curZ = 0;
+    for (let i = 0; i < n; i++) {
+      if (i > 0) {
+        const wPrev = dims[i - 1].width;
+        const wCurr = dims[i].width;
+        const gap = Math.max(
+          MIN_PILLAR_CLEAR_GAP,
+          gapFactor * resolved.diagStepDistance * 0.5 * (wPrev + wCurr)
+        );
+        const step = 0.5 * (wPrev + wCurr) + gap;
+        curX += ux * step;
+        curZ += uz * step;
+      }
+      out[i] = { x: curX, z: curZ, rotY, row: 0, col: i, dir: baseDir, scaleBoost: 1 };
+    }
+    return out;
+  }
+
+  if (effectiveLayout === 'sCurveRiver') {
+    const out: PillarPlacement[] = new Array(n);
+    const amp = resolved.riverAmplitude;
+    const waveLen = Math.max(12, resolved.riverWaveLength);
+    const k = (Math.PI * 2) / waveLen;
+    let u = 0;
+    const posAt = (val: number) => ({
+      x: baseDir * val,
+      z: -amp * Math.sin(k * val),
+    });
+    const normAt = (val: number) => {
+      const dx = baseDir;
+      const dz = -amp * k * Math.cos(k * val);
+      const len = Math.max(1e-5, Math.hypot(dx, dz));
+      const tx = dx / len;
+      const tz = dz / len;
+      // Pick the unit normal pointing toward +Z (viewer side)
+      let nx = -tz;
+      let nz = tx;
+      if (nz < 0) {
+        nx = -nx;
+        nz = -nz;
+      }
+      return { nx, nz };
+    };
+    for (let i = 0; i < n; i++) {
+      if (i > 0) {
+        const prev = out[i - 1];
+        const wPrev = dims[i - 1].width;
+        const wCurr = dims[i].width;
+        const minDist = 0.5 * (wPrev + wCurr) + Math.max(MIN_PILLAR_CLEAR_GAP, gapFactor * 0.5 * (wPrev + wCurr));
+        let lo = u;
+        let hi = u + minDist;
+        let pHi = posAt(hi);
+        while (Math.hypot(pHi.x - prev.x, pHi.z - prev.z) < minDist) {
+          hi += minDist * 0.5;
+          pHi = posAt(hi);
+        }
+        for (let b = 0; b < 14; b++) {
+          const mid = 0.5 * (lo + hi);
+          const pm = posAt(mid);
+          if (Math.hypot(pm.x - prev.x, pm.z - prev.z) >= minDist) hi = mid;
+          else lo = mid;
+        }
+        u = hi;
+      }
+      const p = posAt(u);
+      const { nx, nz } = normAt(u);
+      out[i] = {
+        x: p.x,
+        z: p.z,
+        rotY: Math.atan2(nx, nz),
+        row: 0,
+        col: i,
+        dir: baseDir,
+        scaleBoost: 1,
+      };
+    }
+    enforceNonOverlappingObb(dims, out, MIN_PILLAR_CLEAR_GAP);
+    return out;
+  }
+
+  if (effectiveLayout === 'cityGrid') {
+    const out: PillarPlacement[] = new Array(n);
+    const cols = Math.max(2, Math.min(12, Math.round(resolved.gridColumns)));
+    const numRows = Math.ceil(n / cols);
+    const avgD = dims.reduce((s, d) => s + d.depth, 0) / n;
+    const colMaxW = new Array<number>(cols).fill(0);
+    const rowMaxD = new Array<number>(numRows).fill(0);
+    for (let i = 0; i < n; i++) {
+      const r = Math.floor(i / cols);
+      const c = i % cols;
+      colMaxW[c] = Math.max(colMaxW[c], dims[i].width);
+      rowMaxD[r] = Math.max(rowMaxD[r], dims[i].depth);
+    }
+    const colX = new Array<number>(cols).fill(0);
+    for (let c = 1; c < cols; c++) {
+      const gap = Math.max(MIN_PILLAR_CLEAR_GAP, gapFactor * 0.5 * (colMaxW[c - 1] + colMaxW[c]));
+      colX[c] = colX[c - 1] + baseDir * (0.5 * (colMaxW[c - 1] + colMaxW[c]) + gap);
+    }
+    const rowZ = new Array<number>(numRows).fill(0);
+    for (let r = 1; r < numRows; r++) {
+      const gapZ = Math.max(MIN_PILLAR_CLEAR_GAP, resolved.gridRowSpacing * avgD);
+      rowZ[r] = rowZ[r - 1] - 0.5 * (rowMaxD[r - 1] + rowMaxD[r]) - gapZ;
+    }
+    for (let i = 0; i < n; i++) {
+      const r = Math.floor(i / cols);
+      const c = i % cols;
+      out[i] = {
+        x: colX[c],
+        z: rowZ[r],
+        rotY: 0,
+        row: r,
+        col: c,
+        dir: baseDir,
+        scaleBoost: 1,
+      };
+    }
+    return out;
+  }
+
   // 3. New Two Rows & Three Rows close multi-row layouts
-  if (layout === 'twoRows' || layout === 'threeRows') {
+  if (effectiveLayout === 'twoRows' || effectiveLayout === 'threeRows') {
     const numRows: 2 | 3 = layout === 'twoRows' ? 2 : 3;
     const rawWidths = dims.map((d) => d.width);
     const rowBuckets = assignRowsForMultiRow(
@@ -722,13 +1198,20 @@ export function computeMinimumPillarClearGap(
       const hwj = dims[j].width * bj * 0.5;
       const hdj = dims[j].depth * bj * 0.5;
 
+      let pairClear: number;
       const dxClear = Math.abs(pi.x - pj.x) - (hwi + hwj);
       const dzClear = Math.abs(pi.z - pj.z) - (hdi + hdj);
-
-      const pairClear =
-        dxClear > 0 && dzClear > 0
-          ? Math.hypot(dxClear, dzClear)
-          : Math.max(dxClear, dzClear);
+      if (Math.abs(pi.rotY) > 1e-4 || Math.abs(pj.rotY) > 1e-4) {
+        pairClear = computeObbClearGap(
+          { x: pi.x, z: pi.z, rotY: pi.rotY, hw: hwi, hd: hdi },
+          { x: pj.x, z: pj.z, rotY: pj.rotY, hw: hwj, hd: hdj }
+        ).clear;
+      } else {
+        pairClear =
+          dxClear > 0 && dzClear > 0
+            ? Math.hypot(dxClear, dzClear)
+            : Math.max(dxClear, dzClear);
+      }
 
       if (pairClear < minClearGap) {
         minClearGap = pairClear;
@@ -749,4 +1232,39 @@ export function computeMinimumPillarClearGap(
     closestPair,
     allClear: minClearGap >= minAllowed - 1e-6,
   };
+}
+
+/**
+ * Exposes a smooth viewing-order guide path (one point per pillar, offset to the viewer side)
+ * so the camera can follow any layout route later without altering the current camera.
+ */
+export function computeLayoutGuidePath(
+  dims: readonly PillarDimensionsLike[],
+  placements: readonly PillarPlacement[],
+  layout: CameraLayout,
+  options?: PillarPlacementOptions
+): LayoutGuidePoint[] {
+  const count = Math.min(dims.length, placements.length);
+  if (count === 0) return [];
+  const effectiveLayout = layout === 'smartAuto' ? resolveSmartAutoLayout(dims) : layout;
+  const avgW = dims.reduce((s, d) => s + d.width, 0) / count;
+  const corridorHalf = Math.max(
+    1.2,
+    0.5 * (options?.canyonCorridorWidth ?? DEFAULT_CANYON_CORRIDOR_WIDTH) * avgW
+  );
+
+  return placements.slice(0, count).map((p, i) => {
+    const d = dims[i];
+    const boost = p.scaleBoost ?? 1;
+    const viewY = Math.max(2.0, d.height * boost * 0.55);
+    if (effectiveLayout === 'canyonAvenue') {
+      return { x: 0, y: viewY, z: p.z + Math.max(2.5, corridorHalf * 0.8) };
+    }
+    const offset = Math.max(4.5, Math.max(d.width, d.depth) * boost * 1.45);
+    return {
+      x: p.x + Math.sin(p.rotY) * offset,
+      y: viewY,
+      z: p.z + Math.cos(p.rotY) * offset,
+    };
+  });
 }

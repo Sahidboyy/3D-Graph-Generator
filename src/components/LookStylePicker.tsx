@@ -28,6 +28,7 @@ import {
   MARBLE_VARIANT_OPTIONS,
   METAL_VARIANT_OPTIONS,
   PILLAR_RELIEF_TEXTURE_OPTIONS,
+  PILLAR_STYLE_CATEGORIES,
   PILLAR_STYLES,
   SOLID_FINISH_OPTIONS,
   buildRandomLookPatch,
@@ -174,12 +175,12 @@ function PillarThumbSvg({ def, accent }: { def: PillarStyleDef; accent: string }
       <polygon
         points="11,5 25,5 25,27 11,27"
         fill={`url(#pgrad-${uid})`}
-        opacity={def.id === 'frostedGlass' ? 0.85 : 1}
+        opacity={def.id === 'frostedGlass' ? 0.85 : def.id === 'pureGlass' ? 0.36 : 1}
       />
       <polygon
         points="25,5 32,8 32,27 25,27"
         fill={def.swatchSecondary}
-        opacity={def.id === 'frostedGlass' ? 0.72 : 0.92}
+        opacity={def.id === 'frostedGlass' ? 0.72 : def.id === 'pureGlass' ? 0.28 : 0.92}
       />
 
       {def.id === 'graniteSpeckle' && (
@@ -291,6 +292,255 @@ function PillarThumbSvg({ def, accent }: { def: PillarStyleDef; accent: string }
           <line x1="11" y1="12" x2="25" y2="12" />
           <line x1="11" y1="19" x2="25" y2="19" />
           <line x1="18" y1="5" x2="18" y2="27" />
+        </g>
+      )}
+
+      {def.id === 'goldPolished' && (
+        <g>
+          <polygon points="12,5 16.5,5 13.5,27 11.4,27" fill="#fef3c7" opacity="0.62" />
+          <polygon points="19.5,5 22,5 19,27 17.2,27" fill="#fde68a" opacity="0.32" />
+        </g>
+      )}
+
+      {def.id === 'goldHammered' && (
+        <g fill="#78350f" opacity="0.28">
+          <circle cx="14" cy="9" r="2.1" />
+          <circle cx="20.5" cy="8.5" r="2.2" />
+          <circle cx="17" cy="14" r="2.3" />
+          <circle cx="13.5" cy="19.5" r="2" />
+          <circle cx="21.5" cy="18.5" r="2.1" />
+          <circle cx="16.5" cy="24" r="2" />
+          <circle cx="22.5" cy="24.5" r="1.6" />
+          <circle cx="14.5" cy="8.4" r="0.9" fill="#fef08a" opacity="0.6" />
+          <circle cx="17.6" cy="13.3" r="0.9" fill="#fef08a" opacity="0.55" />
+          <circle cx="22" cy="17.8" r="0.8" fill="#fef08a" opacity="0.5" />
+        </g>
+      )}
+
+      {def.id === 'silverBrushed' && (
+        <g stroke="#ffffff" strokeWidth="0.55" opacity="0.42">
+          <line x1="11" y1="8.5" x2="25" y2="8.5" />
+          <line x1="11" y1="11.5" x2="25" y2="11.5" opacity="0.6" />
+          <line x1="11" y1="14.5" x2="25" y2="14.5" />
+          <line x1="11" y1="17.5" x2="25" y2="17.5" opacity="0.5" />
+          <line x1="11" y1="20.5" x2="25" y2="20.5" />
+          <line x1="11" y1="23.5" x2="25" y2="23.5" opacity="0.6" />
+        </g>
+      )}
+
+      {def.id === 'chromeMirror' && (
+        <g>
+          <rect x="11" y="5" width="14" height="6" fill="#e0f2fe" opacity="0.55" />
+          <rect x="11" y="11" width="14" height="3.5" fill="#1e293b" opacity="0.55" />
+          <rect x="11" y="14.5" width="14" height="12.5" fill="#cbd5e1" opacity="0.35" />
+          <polygon points="12.2,5 15.8,5 12.8,27 11.2,27" fill="#ffffff" opacity="0.72" />
+        </g>
+      )}
+
+      {def.id === 'corrugatedIron' && (
+        <g>
+          <line x1="13" y1="5" x2="13" y2="27" stroke="#0f172a" strokeWidth="1.2" opacity="0.38" />
+          <line x1="16.5" y1="5" x2="16.5" y2="27" stroke="#0f172a" strokeWidth="1.2" opacity="0.38" />
+          <line x1="20" y1="5" x2="20" y2="27" stroke="#0f172a" strokeWidth="1.2" opacity="0.38" />
+          <line x1="23.5" y1="5" x2="23.5" y2="27" stroke="#0f172a" strokeWidth="1.2" opacity="0.38" />
+          <line x1="14.2" y1="5" x2="14.2" y2="27" stroke="#ffffff" strokeWidth="0.6" opacity="0.35" />
+          <line x1="17.7" y1="5" x2="17.7" y2="27" stroke="#ffffff" strokeWidth="0.6" opacity="0.35" />
+          <line x1="21.2" y1="5" x2="21.2" y2="27" stroke="#ffffff" strokeWidth="0.6" opacity="0.35" />
+        </g>
+      )}
+
+      {def.id === 'romanMarble' && (
+        <g>
+          <line x1="13.2" y1="5" x2="13.2" y2="27" stroke="#94a3b8" strokeWidth="1.1" opacity="0.45" />
+          <line x1="16.2" y1="5" x2="16.2" y2="27" stroke="#94a3b8" strokeWidth="1.1" opacity="0.45" />
+          <line x1="19.2" y1="5" x2="19.2" y2="27" stroke="#94a3b8" strokeWidth="1.1" opacity="0.45" />
+          <line x1="22.2" y1="5" x2="22.2" y2="27" stroke="#94a3b8" strokeWidth="1.1" opacity="0.45" />
+          <path d="M11 11 Q16 14 25 9" stroke="#94a3b8" strokeWidth="0.6" fill="none" opacity="0.45" />
+        </g>
+      )}
+
+      {def.id === 'castleStone' && (
+        <g stroke="#292524" strokeWidth="0.7" opacity="0.72">
+          <line x1="11" y1="10" x2="25" y2="10" />
+          <line x1="11" y1="16" x2="25" y2="16" />
+          <line x1="11" y1="22" x2="25" y2="22" />
+          <line x1="17" y1="5" x2="17" y2="10" />
+          <line x1="14.5" y1="10" x2="14.5" y2="16" />
+          <line x1="21" y1="10" x2="21" y2="16" />
+          <line x1="18.5" y1="16" x2="18.5" y2="22" />
+          <line x1="15" y1="22" x2="15" y2="27" />
+        </g>
+      )}
+
+      {def.id === 'cobblestone' && (
+        <g stroke="#334155" strokeWidth="0.75" fill="none" opacity="0.78">
+          <rect x="11.6" y="6" width="5.2" height="4.2" rx="1.2" />
+          <rect x="17.8" y="6" width="6.2" height="4.2" rx="1.2" />
+          <rect x="11.6" y="11.4" width="7.2" height="4.4" rx="1.2" />
+          <rect x="19.8" y="11.4" width="4.4" height="4.4" rx="1.2" />
+          <rect x="11.6" y="17" width="4.8" height="4.2" rx="1.2" />
+          <rect x="17.4" y="17" width="6.6" height="4.2" rx="1.2" />
+          <rect x="11.6" y="22.4" width="6.8" height="3.8" rx="1.2" />
+          <rect x="19.4" y="22.4" width="4.8" height="3.8" rx="1.2" />
+        </g>
+      )}
+
+      {def.id === 'terracotta' && (
+        <g stroke="#7c2d12" strokeWidth="0.8" opacity="0.65">
+          <line x1="11" y1="12.5" x2="25" y2="12.5" />
+          <line x1="11" y1="20" x2="25" y2="20" />
+          <line x1="18" y1="5" x2="18" y2="27" />
+        </g>
+      )}
+
+      {def.id === 'travertine' && (
+        <g stroke="#a8a29e" strokeWidth="0.65" opacity="0.6">
+          <line x1="11" y1="8.5" x2="25" y2="8.5" />
+          <line x1="13" y1="12.5" x2="22" y2="12.5" />
+          <line x1="11" y1="16" x2="25" y2="16" />
+          <line x1="12" y1="20.5" x2="24" y2="20.5" />
+          <line x1="14" y1="24" x2="21" y2="24" />
+        </g>
+      )}
+
+      {def.id === 'mossyStone' && (
+        <g>
+          <g stroke="#292524" strokeWidth="0.7" opacity="0.68">
+            <line x1="11" y1="11.5" x2="25" y2="11.5" />
+            <line x1="11" y1="19" x2="25" y2="19" />
+            <line x1="18.5" y1="5" x2="18.5" y2="11.5" />
+            <line x1="15" y1="11.5" x2="15" y2="19" />
+            <line x1="20" y1="19" x2="20" y2="27" />
+          </g>
+          <ellipse cx="14.5" cy="11.5" rx="3" ry="1.3" fill="#4d7c0f" opacity="0.78" />
+          <ellipse cx="21.5" cy="19" rx="2.8" ry="1.2" fill="#65a30d" opacity="0.72" />
+          <circle cx="12.5" cy="23.5" r="1.4" fill="#3f6212" opacity="0.7" />
+        </g>
+      )}
+
+      {def.id === 'marbleMosaic' && (
+        <g>
+          <rect x="12" y="6" width="5.5" height="5.5" fill="#e2e8f0" opacity="0.75" />
+          <rect x="18.5" y="6" width="5.5" height="5.5" fill="#64748b" opacity="0.65" />
+          <rect x="12" y="13" width="5.5" height="5.5" fill="#475569" opacity="0.65" />
+          <rect x="18.5" y="13" width="5.5" height="5.5" fill="#cbd5e1" opacity="0.75" />
+          <rect x="12" y="20" width="5.5" height="5.5" fill="#f1f5f9" opacity="0.75" />
+          <rect x="18.5" y="20" width="5.5" height="5.5" fill="#334155" opacity="0.65" />
+        </g>
+      )}
+
+      {def.id === 'obsidian' && (
+        <g>
+          <polygon points="12,6 18,5 15,15 11,13" fill="#475569" opacity="0.45" />
+          <polygon points="19,8 25,11 22,22 16,18" fill="#334155" opacity="0.4" />
+          <line x1="12" y1="6" x2="15" y2="15" stroke="#94a3b8" strokeWidth="0.55" opacity="0.55" />
+          <line x1="19" y1="8" x2="22" y2="22" stroke="#cbd5e1" strokeWidth="0.5" opacity="0.38" />
+        </g>
+      )}
+
+      {def.id === 'oakWood' && (
+        <g stroke="#78350f" strokeWidth="0.65" opacity="0.58">
+          <line x1="15.6" y1="5" x2="15.6" y2="27" />
+          <line x1="20.3" y1="5" x2="20.3" y2="27" />
+          <line x1="13" y1="5" x2="13" y2="27" strokeOpacity="0.45" />
+          <line x1="18" y1="5" x2="18" y2="27" strokeOpacity="0.45" />
+          <line x1="22.8" y1="5" x2="22.8" y2="27" strokeOpacity="0.45" />
+          <ellipse cx="18" cy="14" rx="1" ry="1.8" fill="none" strokeWidth="0.55" />
+        </g>
+      )}
+
+      {def.id === 'walnutWood' && (
+        <g stroke="#3e2723" strokeWidth="0.7" opacity="0.62">
+          <path d="M13 5 Q14 14 12.8 27" fill="none" />
+          <path d="M17.2 5 Q16.2 13 18.2 27" fill="none" />
+          <path d="M21.8 5 Q23 15 21.2 27" fill="none" />
+          <ellipse cx="17.2" cy="19" rx="1.2" ry="2.2" fill="none" strokeWidth="0.55" />
+        </g>
+      )}
+
+      {def.id === 'darkPlanks' && (
+        <g>
+          <line x1="15.5" y1="5" x2="15.5" y2="27" stroke="#0c0a09" strokeWidth="0.85" opacity="0.78" />
+          <line x1="20.5" y1="5" x2="20.5" y2="27" stroke="#0c0a09" strokeWidth="0.85" opacity="0.78" />
+          <line x1="13" y1="5" x2="13" y2="27" stroke="#78350f" strokeWidth="0.4" opacity="0.35" />
+          <line x1="18" y1="5" x2="18" y2="27" stroke="#78350f" strokeWidth="0.4" opacity="0.35" />
+        </g>
+      )}
+
+      {def.id === 'parquetWood' && (
+        <g stroke="#78350f" strokeWidth="0.6" opacity="0.62" fill="none">
+          <path d="M11 10 L18 6 L25 10" />
+          <path d="M11 15 L18 11 L25 15" />
+          <path d="M11 20 L18 16 L25 20" />
+          <path d="M11 25 L18 21 L25 25" />
+          <line x1="18" y1="5" x2="18" y2="27" strokeWidth="0.5" />
+        </g>
+      )}
+
+      {def.id === 'leather' && (
+        <g fill="#451a03" opacity="0.35">
+          <circle cx="13.5" cy="8.5" r="0.7" />
+          <circle cx="17.5" cy="10" r="0.7" />
+          <circle cx="22" cy="8" r="0.7" />
+          <circle cx="14.5" cy="14" r="0.75" />
+          <circle cx="19.5" cy="15.5" r="0.7" />
+          <circle cx="23" cy="13.5" r="0.65" />
+          <circle cx="13" cy="20.5" r="0.7" />
+          <circle cx="18" cy="22" r="0.75" />
+          <circle cx="22.5" cy="21" r="0.7" />
+          <line x1="11.8" y1="6.5" x2="24.2" y2="6.5" stroke="#d6d3d1" strokeWidth="0.45" strokeDasharray="1.4 1.2" opacity="0.55" />
+        </g>
+      )}
+
+      {def.id === 'amethystGeode' && (
+        <g>
+          <polygon points="12,13 15,7 18,12 15,17" fill="#c084fc" opacity="0.78" />
+          <polygon points="17,11 21,6 24,13 20,16" fill="#e9d5ff" opacity="0.68" />
+          <polygon points="12,21 16,15 20,22 15,26" fill="#a855f7" opacity="0.82" />
+          <polygon points="18,22 22,16 25,23 21,26" fill="#d8b4fe" opacity="0.62" />
+        </g>
+      )}
+
+      {def.id === 'pureGlass' && (
+        <g>
+          <rect x="11.3" y="5.3" width="13.4" height="21.4" fill="none" stroke="#1e293b" strokeWidth="0.9" opacity="0.85" />
+          <polyline points="25,5.3 31.7,8.2 31.7,26.7 25,26.7" fill="none" stroke="#1e293b" strokeWidth="0.8" opacity="0.75" />
+          <polygon points="12.5,6 16.5,6 12.8,26 11.8,26" fill="#ffffff" opacity="0.68" />
+          <polygon points="19.5,6 21,6 18,26 16.8,26" fill="#bae6fd" opacity="0.42" />
+        </g>
+      )}
+
+      {def.id === 'pixelCobble' && (
+        <g shapeRendering="crispEdges">
+          <rect x="11" y="5" width="4.6" height="4.4" fill="#9ca3af" />
+          <rect x="15.6" y="5" width="4.8" height="4.4" fill="#6b7280" />
+          <rect x="20.4" y="5" width="4.6" height="4.4" fill="#8b929e" />
+          <rect x="11" y="9.4" width="6.5" height="4.4" fill="#52525b" />
+          <rect x="17.5" y="9.4" width="7.5" height="4.4" fill="#9ca3af" />
+          <rect x="11" y="13.8" width="4.6" height="4.4" fill="#737373" />
+          <rect x="15.6" y="13.8" width="5.2" height="4.4" fill="#a3a3a3" />
+          <rect x="20.8" y="13.8" width="4.2" height="4.4" fill="#52525b" />
+          <rect x="11" y="18.2" width="7.2" height="4.4" fill="#9ca3af" />
+          <rect x="18.2" y="18.2" width="6.8" height="4.4" fill="#6b7280" />
+          <rect x="11" y="22.6" width="5" height="4.4" fill="#6b7280" />
+          <rect x="16" y="22.6" width="4.6" height="4.4" fill="#a1a1aa" />
+          <rect x="20.6" y="22.6" width="4.4" height="4.4" fill="#52525b" />
+        </g>
+      )}
+
+      {def.id === 'pixelWood' && (
+        <g shapeRendering="crispEdges">
+          <rect x="11" y="5" width="14" height="5.5" fill="#b4814b" />
+          <rect x="11" y="9.8" width="14" height="1" fill="#6d4723" />
+          <rect x="11" y="10.8" width="14" height="5.2" fill="#9e6d3a" />
+          <rect x="11" y="15.3" width="14" height="1" fill="#6d4723" />
+          <rect x="11" y="16.3" width="14" height="5.3" fill="#be8c54" />
+          <rect x="11" y="20.9" width="14" height="1" fill="#6d4723" />
+          <rect x="11" y="21.9" width="14" height="5.1" fill="#a67441" />
+          <rect x="17" y="5" width="1" height="4.8" fill="#6d4723" />
+          <rect x="14" y="10.8" width="1" height="4.5" fill="#6d4723" />
+          <rect x="21" y="16.3" width="1" height="4.6" fill="#6d4723" />
+          <rect x="15.5" y="21.9" width="1" height="5.1" fill="#6d4723" />
         </g>
       )}
     </svg>
@@ -592,34 +842,45 @@ export const LookStylePicker: React.FC<LookStylePickerProps> = ({
             role="listbox"
             aria-label="Pillar Material"
             data-testid="pillar-style-listbox"
-            className="absolute left-0 right-0 z-30 mt-1 max-h-64 overflow-y-auto rounded-lg border border-zinc-700 bg-[#121215] p-1 shadow-xl"
+            className="absolute left-0 right-0 z-30 mt-1 max-h-80 overflow-y-auto rounded-lg border border-zinc-700 bg-[#121215] p-1 shadow-xl"
           >
-            {PILLAR_STYLES.map((p) => {
-              const selected = p.id === look.pillarStyle;
+            {PILLAR_STYLE_CATEGORIES.map((cat) => {
+              const items = PILLAR_STYLES.filter((p) => p.category === cat.id);
+              if (items.length === 0) return null;
               return (
-                <button
-                  key={p.id}
-                  type="button"
-                  role="option"
-                  aria-selected={selected}
-                  data-testid={`pillar-option-${p.id}`}
-                  onClick={() => handleSelectPillar(p.id)}
-                  className={`w-full flex items-center gap-2.5 rounded-md px-2 py-1.5 text-left transition-colors ${
-                    selected
-                      ? 'bg-[#dc2626]/20 text-white'
-                      : 'text-zinc-300 hover:bg-zinc-800/80 hover:text-white'
-                  }`}
-                >
-                  <PillarThumbSvg def={p} accent={look.pillarAccentColor} />
-                  <div className="min-w-0 flex-1">
-                    <div className="text-xs font-medium leading-tight truncate">
-                      {p.label}
-                    </div>
-                    <div className="text-[10px] text-zinc-400 leading-tight truncate">
-                      {p.subtitle}
-                    </div>
+                <div key={cat.id} className="mb-1.5 last:mb-0">
+                  <div className="px-2 py-1 text-[10px] font-semibold uppercase tracking-wider text-zinc-400 sticky top-0 bg-[#121215]/95 backdrop-blur-sm border-b border-zinc-800/80 mb-0.5">
+                    {cat.label}
                   </div>
-                </button>
+                  {items.map((p) => {
+                    const selected = p.id === look.pillarStyle;
+                    return (
+                      <button
+                        key={p.id}
+                        type="button"
+                        role="option"
+                        aria-selected={selected}
+                        data-testid={`pillar-option-${p.id}`}
+                        onClick={() => handleSelectPillar(p.id)}
+                        className={`w-full flex items-center gap-2.5 rounded-md px-2 py-1.5 text-left transition-colors ${
+                          selected
+                            ? 'bg-[#dc2626]/20 text-white'
+                            : 'text-zinc-300 hover:bg-zinc-800/80 hover:text-white'
+                        }`}
+                      >
+                        <PillarThumbSvg def={p} accent={look.pillarAccentColor} />
+                        <div className="min-w-0 flex-1">
+                          <div className="text-xs font-medium leading-tight truncate">
+                            {p.label}
+                          </div>
+                          <div className="text-[10px] text-zinc-400 leading-tight truncate">
+                            {p.subtitle}
+                          </div>
+                        </div>
+                      </button>
+                    );
+                  })}
+                </div>
               );
             })}
           </div>

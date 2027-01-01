@@ -1336,14 +1336,15 @@ export function createPooledText3DLine(
     material: THREE.Material;
     zOffset?: number;
     verticalCenter?: boolean;
-  }
+  },
+  verticalCenter?: boolean
 ): Text3DLineController {
   const group = new THREE.Group();
   const placeholderGeo = cache.getGeometry('0') ?? undefined;
   const slots: THREE.Mesh[] = [];
   const outlineSlots: THREE.Mesh[] = [];
   const outlineZ = outline?.zOffset ?? -0.028;
-  const charY = outline?.verticalCenter ? -0.5 : 0;
+  const charY = (verticalCenter ?? outline?.verticalCenter) ? -0.5 : 0;
 
   for (let i = 0; i < maxChars; i++) {
     const m = new THREE.Mesh(placeholderGeo, materials);

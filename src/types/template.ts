@@ -42,7 +42,29 @@ export type PillarStyleId =
   | 'rustedMetal'
   | 'patinaCopper'
   | 'darkWood'
-  | 'brick';
+  | 'brick'
+  | 'goldPolished'
+  | 'goldHammered'
+  | 'silverBrushed'
+  | 'chromeMirror'
+  | 'corrugatedIron'
+  | 'castleStone'
+  | 'romanMarble'
+  | 'cobblestone'
+  | 'terracotta'
+  | 'travertine'
+  | 'mossyStone'
+  | 'marbleMosaic'
+  | 'obsidian'
+  | 'oakWood'
+  | 'walnutWood'
+  | 'darkPlanks'
+  | 'parquetWood'
+  | 'leather'
+  | 'amethystGeode'
+  | 'pureGlass'
+  | 'pixelCobble'
+  | 'pixelWood';
 
 export type PillarSolidFinish = 'matte' | 'satin' | 'gloss';
 export type PillarMetalVariant = 'chrome' | 'steel' | 'gold' | 'copper' | 'titanium';
@@ -77,6 +99,13 @@ export type CameraLayout =
   | 'singleRow'
   | 'twoRows'
   | 'threeRows'
+  | 'spiralInward'
+  | 'canyonAvenue'
+  | 'podiumFan'
+  | 'diagonalStaircase'
+  | 'sCurveRiver'
+  | 'cityGrid'
+  | 'smartAuto'
   | 'linear'
   | 'zigzag'
   | 'arc'
@@ -251,6 +280,15 @@ export type TextStyleId =
   | 'mattePaint'
   | 'glassInlay';
 
+export type TextBackgroundStyleId =
+  | 'none'
+  | 'translucent'
+  | 'solid'
+  | 'boxed'
+  | 'perLine'
+  | 'banner'
+  | 'gradient';
+
 export type InfoCardCorner = 'topLeft' | 'topRight' | 'bottomLeft' | 'bottomRight';
 
 export type PillarReliefTextureId =
@@ -322,6 +360,17 @@ export interface VideoTemplateConfig {
   rowSplitMode?: RowSplitMode; // 'split' (smaller in front, larger in back) | 'alternate'
   rowSplitRatio?: number; // front-row split fraction (0.2..0.8, default auto)
   rowsFollowRankDirection?: boolean; // default true on twoRows/threeRows; false = serpentine wrap
+  spiralTurns?: number; // 1..4, default 2.0
+  spiralTightness?: number; // 0.5..2.0, default 1.0
+  canyonCorridorWidth?: number; // 0.8..4.0 (× avg width), default 1.6
+  fanCurveRadius?: number; // 12..80, default 32
+  fanDepthStagger?: number; // 0..2.0, default 0.6
+  diagAngle?: number; // 10..75 deg, default 35
+  diagStepDistance?: number; // 0.5..3.0, default 1.15
+  riverAmplitude?: number; // 0..24, default 6.0
+  riverWaveLength?: number; // 12..80, default 32.0
+  gridColumns?: number; // 2..12, default 5
+  gridRowSpacing?: number; // 0.5..3.0, default 1.2
   cameraStyle?: CameraStyleId;
   cameraDirectorEnabled?: boolean; // default true (auto-directs camera styles by rank)
   cameraDirectorIntensity?: number; // 0.5..1.5, default 1.0
@@ -375,6 +424,12 @@ export interface VideoTemplateConfig {
   textBevelSize?: number; // 0..1
   textShadowStrength?: number; // 0..1
   textOutlineThickness?: number; // 0..1 (0 removes outline/edge line)
+  textBackgroundStyle?: TextBackgroundStyleId; // default 'none' (saved-project safe)
+  textBackgroundColor?: string;
+  textBackgroundBorderColor?: string;
+  textBackgroundOpacity?: number; // 0.1..1
+  textBackgroundPadding?: number; // 0..1
+  textBackgroundRadius?: number; // 0..1
   showVerifiedBadge?: boolean; // default false
   infoCardEnabled?: boolean; // default false
   infoCardCorner?: InfoCardCorner; // default 'bottomRight'
